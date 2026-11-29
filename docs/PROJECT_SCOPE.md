@@ -32,3 +32,25 @@ The cycle model is a transparent constant-property approximation. The twin repre
 
 On 2 November 2026, the user changed the earlier no-digital-twin exclusion. TurbineIQ now includes a **synthetic, offline digital-twin demonstrator**. No real-time connection, industrial interface, or control capability was added.
 
+
+## Scope change: real-twin roadmap (29 November 2026)
+
+The user changed the project goal from a synthetic *shadow* to a **real digital twin** of a GE 6B.03-class single-shaft unit. A twin here means four things: the physics model is continuously recalibrated to sensor data, it estimates states that are not measured (component health), it predicts, and its output feeds back to the asset. See [REAL_TWIN_ROADMAP.md](REAL_TWIN_ROADMAP.md).
+
+**Now in scope:**
+
+- A real-gas TESPy model of the 6B.03 gas path, calibrated to the public GE Vernova catalog rating ([GE_6B03_CALIBRATION.md](GE_6B03_CALIBRATION.md)).
+- A separate plant-simulator process that holds hidden degradation and plays the role of the physical machine. The twin sees only its noisy sensor stream.
+- Estimation of component health parameters from sensor data (state estimation), with uncertainty.
+- Prognostics and recommendations such as offline-wash timing, inlet-filter change and load setpoints.
+- A command channel from the twin to the **simulator only**, so the loop is closed and the twin's benefit can be measured against the simulator's hidden truth.
+- A local message bus, time-series store and dashboards (Docker Compose: Mosquitto, TimescaleDB, Grafana).
+- Later, advisory operation on recorded or historian data from a real unit, with the owner's written permission.
+
+**Still excluded:**
+
+- Any connection that writes to a real DCS, SCADA, PLC, turbine controller or protection system. On real data the twin is advisory only, and people make the decisions.
+- OEM-confidential documents, maps, limits or manuals. Every calibrated value is an *effective* model parameter derived from public data, not an OEM specification or an operating limit.
+- Publishing any employer or customer data.
+
+The earlier exclusions on physical synchronization and inferring machine health are superseded by this section. The safety and confidentiality exclusions stand.

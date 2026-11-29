@@ -1,0 +1,15 @@
+apiVersion: 1
+datasources:
+  - name: TurbineIQ TimescaleDB
+    type: grafana-postgresql-datasource
+    uid: turbineiq-timescaledb
+    url: timescaledb:5432
+    user: $TURBINEIQ_DB_USER
+    isDefault: true
+    jsonData:
+      database: $TURBINEIQ_DB_NAME
+      sslmode: disable
+      timescaledb: true
+      postgresVersion: 1600
+    secureJsonData:
+      password: $TURBINEIQ_DB_PASSWORD
