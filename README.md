@@ -2,14 +2,16 @@
 
 TurbineIQ is a local-first prototype for exploring a **simplified, single-shaft, open-cycle industrial gas turbine**. It combines deterministic engineering calculations, reproducible synthetic operating scenarios, an offline synthetic digital-twin demonstrator, data checks, cited technical-document search, and a single tool-using assistant. A cloud language model is optional; engineering and data processing stay local.
 
-This is an educational and analytical prototype. Its synthetic twin is not synchronized to a physical asset. It is not an OEM performance model, maintenance authorization system, or control system.
+This is an educational and analytical prototype. It is not an OEM performance model, maintenance authorization system, or control system.
+
+**Roadmap: from shadow to real twin.** Since 29 November 2026 the project is moving from a synthetic shadow to a real digital twin of a GE 6B.03-class unit. The twin is recalibrated to sensor data, estimates component health, predicts, and closes the loop on a separate plant simulator. On real data it will be advisory only. Phase 1 adds a real-gas TESPy gas-path model calibrated to the public 6B.03 catalog rating, plus a local Docker environment. See the [real-twin roadmap](docs/REAL_TWIN_ROADMAP.md) and [6B.03 calibration](docs/GE_6B03_CALIBRATION.md).
 
 ## Scope boundaries
 
 - Demonstration operating data is generated locally from documented assumptions and a fixed random seed.
 - The offline twin mirrors selected states from that generated scenario and compares model output with a synthetic observation.
 - No real turbine data, OEM specifications, operating limits, or confidential FieldCore material is included.
-- No physical-turbine synchronization, live industrial connectivity, DCS/SCADA/PLC interface, remote control, or autonomous maintenance action is included.
+- No DCS/SCADA/PLC interface, remote control of a real machine, or autonomous maintenance action is included or planned. Live connectivity is limited to the local simulator bus. Real-unit data, when used, is advisory only.
 - The cloud model can only request an allow-listed local tool. It cannot run code or write files.
 - Sending a question or retrieved document excerpts to a cloud LLM requires an explicit UI choice.
 
@@ -51,6 +53,23 @@ blender --background --python models/build_ge_6b03_reference.py
 
 Cloud LLM support is optional. If no API key is configured, the deterministic local assistant remains available. Install the `cloud` extra and copy `.env.example` to `.env` only if you want to configure the provider; never commit credentials. The app asks before sending a question and tool results to the cloud. Document excerpts require a separate opt-in.
 
+## Start the twin environment (Phase 1)
+
+With Docker Desktop running:
+
+```powershell
+copy .env.example .env   # then change the local passwords
+docker compose up -d
+```
+
+This starts Mosquitto on `127.0.0.1:1883`, TimescaleDB on `127.0.0.1:5432` (schema in `infra/timescaledb/001_schema.sql`) and Grafana on `http://127.0.0.1:3000` with the database already connected. Stop it with `docker compose down`. Add `-v` only if you want to delete the stored data.
+
+Run the 6B.03 calibration:
+
+```powershell
+python -c "from turbineiq.engineering.ge6b03 import calibrate_to_catalog as c; r=c(); print(r.parameters); print(r.relative_errors)"
+```
+
 ## Verify
 
 ```powershell
@@ -62,7 +81,7 @@ ruff check src tests
 
 ```text
 app.py                       Streamlit entry point
-src/turbineiq/engineering/   Brayton-cycle model and validation
+src/turbineiq/engineering/   Brayton-cycle model; ge6b03.py = TESPy real-gas 6B.03 model + calibration
 src/turbineiq/synthetic/     Seeded scenario generator
 src/turbineiq/analytics/     Data-quality checks and anomaly flags
 src/turbineiq/twin/         Synthetic-only digital-twin state views
@@ -73,7 +92,8 @@ src/turbineiq/api/           Local FastAPI endpoints for the browser workspace
 frontend/                    React, TypeScript, Three.js / React Three Fiber workspace
 tests/                       Unit and integration tests
 data/documents/              Public-domain or clearly synthetic demo notes only
-docs/                        Scope, research notes, backlog, and demo guide
+docs/                        Scope, roadmap, calibration, research notes, backlog, and demo guide
+infra/ + docker-compose.yml   Local MQTT broker, TimescaleDB schema, Grafana provisioning
 ```
 
 The local prototype includes an interactive synthetic replay, a local API, cited retrieval, and a bounded assistant. See the [backlog](docs/DEVELOPMENT_BACKLOG.md), [scope](docs/PROJECT_SCOPE.md), and [GitHub reuse review](docs/OPEN_SOURCE_REVIEW.md).

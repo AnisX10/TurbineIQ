@@ -1,0 +1,57 @@
+# Local twin environment: message bus, time-series store and engineering dashboards.
+# Start with:  docker compose up -d      Stop with:  docker compose down
+# Everything binds to localhost only. Change the default passwords in .env before
+# exposing anything beyond your own machine.
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0.20
+    container_name: turbineiq-mosquitto
+    ports:
+      - "127.0.0.1:1883:1883"
+    volumes:
+      - ./infra/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    restart: unless-stopped
+
+  timescaledb:
+    image: timescale/timescaledb:2.17.2-pg16
+    container_name: turbineiq-timescaledb
+    environment:
+      POSTGRES_DB: ${TURBINEIQ_DB_NAME:-turbineiq}
+      POSTGRES_USER: ${TURBINEIQ_DB_USER:-turbineiq}
+      POSTGRES_PASSWORD: ${TURBINEIQ_DB_PASSWORD:-turbineiq-local}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - ./infra/timescaledb/001_schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - timescale-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    container_name: turbineiq-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: ${TURBINEIQ_GRAFANA_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${TURBINEIQ_GRAFANA_PASSWORD:-turbineiq-local}
+      TURBINEIQ_DB_NAME: ${TURBINEIQ_DB_NAME:-turbineiq}
+      TURBINEIQ_DB_USER: ${TURBINEIQ_DB_USER:-turbineiq}
+      TURBINEIQ_DB_PASSWORD: ${TURBINEIQ_DB_PASSWORD:-turbineiq-local}
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  mosquitto-data:
+  timescale-data:
+  grafana-data:

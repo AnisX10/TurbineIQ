@@ -13,6 +13,8 @@ The original MVP milestones, synthetic twin, and local React/API workspace are i
 9. **Complete — integration, tests, and documentation** — setup guide, scope, architecture, supplemental digital-twin research, privacy boundaries, and demo guide. Original MVP checkpoint: 56 passed.
 10. **Complete — interactive browser workspace** — local FastAPI endpoints, React/TypeScript workbench, Three.js component selection, time-aligned output chart, local cited evidence, and selected-snapshot assistant context. Browser lint/build pass; final Python suite: 66 passed. A Blender GLB can be loaded locally when available; the workspace currently uses an interactive geometry scaffold.
 
+11. **Complete: real-twin Phase 1.** The scope was changed to a real twin. Added a Docker environment (Mosquitto, TimescaleDB with a twin schema, Grafana with the datasource provisioned) and a TESPy real-gas 6B.03 gas-path model calibrated to the public catalog rating (gate 1). See `docs/REAL_TWIN_ROADMAP.md`.
+
 ## Acceptance target
 
 From a clean install, the browser app and local API start, run deterministic engineering calculations, display a synthetic asset state aligned to a reproducible scenario, show reference/plant/observed output and an explainable residual result, retrieve cited document passages, and explain the selected sample without cloud access. Cloud mode is optional and was not exercised against a live provider during local verification.
