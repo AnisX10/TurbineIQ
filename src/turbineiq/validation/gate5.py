@@ -1,6 +1,9 @@
 """Gate 5: does the twin's maintenance advice beat a fixed calendar?
 
-    python -m turbineiq.validation.gate5 [--days 365] [--seeds 4] [--out results.json]
+    python -m turbineiq.validation.gate5 [--days 365] [--seeds 4] [--out data/generated/gate5]
+
+Finished runs are appended to ``<out>/runs.jsonl``; a rerun skips them, so
+an interrupted run can simply be started again.
 
 One simulated year per run, telemetry every 4 h. Policies:
 
@@ -41,7 +44,7 @@ import json
 import logging
 import os
 import statistics
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -254,17 +257,43 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--first-seed", type=int, default=101)
     parser.add_argument("--environments", nargs="+", default=list(ENVIRONMENTS))
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
-    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=Path("data/generated/gate5"),
+        help="folder for runs.jsonl (one line per finished run) and summary.json",
+    )
     args = parser.parse_args(argv)
+    args.out.mkdir(parents=True, exist_ok=True)
+    log = args.out / "runs.jsonl"
+
+    # Resume: runs already in runs.jsonl are not repeated.
+    results = [PolicyResult(**json.loads(line)) for line in _lines(log)]
+    done = {(r.policy, r.environment, r.days, r.seed) for r in results}
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     # Twin runs take about four times longer; start them first.
-    jobs = [(p, e, args.days, s) for p in POLICIES for s in seeds for e in args.environments]
-    results = []
+    every = [(p, e, args.days, s) for p in POLICIES for s in seeds for e in args.environments]
+    jobs = [job for job in every if job not in done]
+    print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        for result in pool.map(_run, jobs):
+        futures = [pool.submit(_run, job) for job in jobs]
+        for future in as_completed(futures):
+            result = future.result()
             results.append(result)
-            print(json.dumps(asdict(result)), flush=True)
-    summary = summarise(results)
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(asdict(result)) + "\n")
+            print(
+                f"done {result.policy} {result.environment} seed {result.seed}: "
+                f"{result.net_margin_usd:,.0f} USD",
+                flush=True,
+            )
+
+    wanted = [
+        r
+        for r in results
+        if r.days == args.days and r.seed in seeds and r.environment in args.environments
+    ]
+    summary = summarise(wanted)
     for environment, rows in summary.items():
         for reference in ("calendar_30d", "calendar_60d"):
             r = rows.get(reference)
@@ -275,11 +304,13 @@ def main(argv: list[str] | None = None) -> None:
                     f"won {r['seeds_won']}/{r['seeds']}"
                 )
         print(f"{environment}: {rows['verdict']}")
-    if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(
-            json.dumps({"results": [asdict(r) for r in results], "summary": summary}, indent=1)
-        )
+    (args.out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+
+
+def _lines(path: Path) -> list[str]:
+    if not path.exists():
+        return []
+    return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 if __name__ == "__main__":
