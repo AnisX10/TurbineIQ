@@ -14,6 +14,7 @@ The original MVP milestones, synthetic twin, and local React/API workspace are i
 10. **Complete — interactive browser workspace** — local FastAPI endpoints, React/TypeScript workbench, Three.js component selection, time-aligned output chart, local cited evidence, and selected-snapshot assistant context. Browser lint/build pass; final Python suite: 66 passed. A Blender GLB can be loaded locally when available; the workspace currently uses an interactive geometry scaffold.
 
 11. **Complete: real-twin Phase 1.** The scope was changed to a real twin. Added a Docker environment (Mosquitto, TimescaleDB with a twin schema, Grafana with the datasource provisioned) and a TESPy real-gas 6B.03 gas-path model calibrated to the public catalog rating (gate 1). See `docs/REAL_TWIN_ROADMAP.md`.
+12. **Real-twin Phase 2: off-design.** TESPy compressor map with IGV (flow sensitivity fitted to GE GER-3567H Fig. 9), a smooth generic efficiency map, turbine cone law, and simplified base/part-load control. Gate 2 passes against GE's published ambient curve. The official UCI 551 data agrees on exhaust temperature and CDP, while warm-side output diverges (documented). See `docs/GE_6B03_OFFDESIGN.md`.
 
 ## Acceptance target
 

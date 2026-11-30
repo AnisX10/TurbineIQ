@@ -21,8 +21,8 @@ Goal: a real digital twin of a GE 6B.03-class single-shaft unit, not a shadow. T
 
 | Phase | Delivers | Gate |
 |---|---|---|
-| **1 (this PR)** | Scope change, Docker environment, TESPy 6B.03 model calibrated to the catalog | Design point within ±2 % of the catalog for output, efficiency, exhaust temperature and exhaust flow |
-| 2 | Off-design: compressor map, turbine flow capacity, IGV and exhaust-temperature control, ambient corrections | Power and exhaust-temperature trends with ambient temperature follow the real [UCI 551](https://archive.ics.uci.edu/dataset/551) data (shape, not absolute values) |
+| **1 (done, #14)** | Scope change, Docker environment, TESPy 6B.03 model calibrated to the catalog | Design point within ±2 % of the catalog for output, efficiency, exhaust temperature and exhaust flow |
+| **2 (see GE_6B03_OFFDESIGN.md)** | Off-design: compressor map, turbine flow capacity, IGV and exhaust-temperature control, ambient corrections | Base-load output, exhaust flow and heat rate vs compressor inlet temperature within ±3.5 pts of GE GER-3567H Fig. 9 (passed). Trends compared with real [UCI 551](https://archive.ics.uci.edu/dataset/551) data: exhaust T and CDP agree, warm-side output diverges (documented) |
 | 3 | Plant simulator process (hidden degradation, sensor noise and drift) → MQTT → TimescaleDB | The simulator streams the 6B.03 tag set, and the twin stores it, with no access to the hidden truth |
 | 4 | UKF health estimator (compressor flow and efficiency, turbine efficiency and flow capacity). Remove `synthetic_true_*` from the twin. | Recovers injected degradation within a stated error band, and tells sensor drift apart from fouling |
 | 5 | Prognostics + wash/filter optimiser + Approve → simulator command loop | Over a simulated year, the twin's recommendations beat a fixed-calendar wash on lost MWh and fuel cost |

@@ -81,7 +81,8 @@ ruff check src tests
 
 ```text
 app.py                       Streamlit entry point
-src/turbineiq/engineering/   Brayton-cycle model; ge6b03.py = TESPy real-gas 6B.03 model + calibration
+src/turbineiq/engineering/   Brayton-cycle model; ge6b03.py = TESPy 6B.03 model + calibration; offdesign.py = off-design + load control
+src/turbineiq/validation/    Gate checks against public data (UCI 551)
 src/turbineiq/synthetic/     Seeded scenario generator
 src/turbineiq/analytics/     Data-quality checks and anomaly flags
 src/turbineiq/twin/         Synthetic-only digital-twin state views

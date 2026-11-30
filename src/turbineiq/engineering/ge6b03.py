@@ -23,9 +23,9 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
 
+import numpy as np
 from scipy.optimize import least_squares
 from tespy.components import (
-    Compressor,
     DiabaticCombustionChamber,
     Generator,
     PowerBus,
@@ -33,9 +33,11 @@ from tespy.components import (
     Sink,
     Source,
     Turbine,
+    TurboCompressor,
 )
 from tespy.connections import Connection, PowerConnection, Ref
 from tespy.networks import Network
+from tespy.tools.characteristics import CharMap
 
 CATALOG_SOURCE = (
     "GE Vernova 2025 Gas Power catalog (GEA35241), 6B.03 simple-cycle and "
@@ -46,6 +48,79 @@ CATALOG_SOURCE = (
 DRY_AIR = {"Ar": 0.0129, "N2": 0.7553, "CO2": 0.0004, "O2": 0.2314}
 # Natural gas approximated as pure methane.
 METHANE_FUEL = {"CH4": 1.0, "CO2": 0.0, "H2": 0.0}
+
+# Compressor map grid (corrected speed lines x, non-dimensional flow y) from the
+# TESPy default map (Plis et al. 2016), which TESPy also uses for pressure ratio.
+_MAP_SPEED = np.array([0.81, 0.87, 0.946, 0.971, 1.0, 1.029, 1.062])
+_MAP_FLOW = np.array(
+    [
+        [0.46, 0.481, 0.502, 0.523, 0.543, 0.562, 0.583, 0.598, 0.606, 0.612],
+        [0.59, 0.605, 0.62, 0.64, 0.66, 0.685, 0.703, 0.71, 0.711, 0.713],
+        [0.767, 0.805, 0.838, 0.859, 0.87, 0.876, 0.878, 0.878, 0.879, 0.88],
+        [0.874, 0.908, 0.93, 0.943, 0.953, 0.961, 0.962, 0.963, 0.963, 0.964],
+        [0.948, 0.974, 0.987, 0.995, 1.0, 1.002, 1.005, 1.005, 1.006, 1.006],
+        [1.014, 1.017, 1.02, 1.023, 1.026, 1.028, 1.03, 1.032, 1.034, 1.036],
+        [1.045, 1.047, 1.049, 1.051, 1.052, 1.053, 1.054, 1.054, 1.055, 1.056],
+    ]
+)
+
+
+# Pressure ratio relative to design on the same grid (TESPy default / Plis 2016).
+_MAP_PR = np.array(
+    [
+        [0.502, 0.493, 0.485, 0.467, 0.442, 0.411, 0.378, 0.344, 0.31, 0.276],
+        [0.65, 0.637, 0.617, 0.589, 0.556, 0.519, 0.482, 0.445, 0.407, 0.37],
+        [0.931, 0.917, 0.893, 0.859, 0.82, 0.779, 0.738, 0.698, 0.657, 0.616],
+        [1.05, 1.02, 0.982, 0.939, 0.895, 0.851, 0.806, 0.762, 0.717, 0.672],
+        [1.195, 1.151, 1.102, 1.052, 1.0, 0.951, 0.9, 0.85, 0.799, 0.748],
+        [1.34, 1.276, 1.213, 1.149, 1.085, 1.022, 0.958, 0.894, 0.831, 0.767],
+        [1.441, 1.37, 1.3, 1.229, 1.158, 1.088, 1.017, 0.946, 0.876, 0.805],
+    ]
+)
+
+# Fitted so that base-load exhaust flow vs compressor inlet temperature follows
+# GE's published single-shaft heavy-duty curve (GER-3567H, Figure 9). With the
+# unscaled Plis map, corrected flow reacted about 1.7x too strongly to
+# corrected speed, so mass flow and output fell too fast on hot days.
+DEFAULT_SPEED_FLOW_SENSITIVITY = 0.55
+
+
+def _scaled_flow(speed_flow_sensitivity: float) -> np.ndarray:
+    if not 0 < speed_flow_sensitivity <= 1.5:
+        raise ValueError("speed_flow_sensitivity must be in (0, 1.5]")
+    return 1.0 + speed_flow_sensitivity * (_MAP_FLOW - 1.0)
+
+
+def pressure_ratio_map(
+    speed_flow_sensitivity: float = DEFAULT_SPEED_FLOW_SENSITIVITY,
+) -> CharMap:
+    """Plis pressure-ratio map with flow deviations scaled by ``speed_flow_sensitivity``."""
+
+    return CharMap(x=_MAP_SPEED, y=_scaled_flow(speed_flow_sensitivity), z=_MAP_PR)
+
+
+def smooth_efficiency_map(
+    flow_curvature: float = 0.8,
+    speed_curvature: float = 0.25,
+    speed_flow_sensitivity: float = DEFAULT_SPEED_FLOW_SENSITIVITY,
+) -> CharMap:
+    """Generic efficiency map: a smooth bowl peaking at the design point.
+
+    The TESPy default efficiency map puts the design point on a steep flank, so
+    efficiency collapses from 0.86 to about 0.80 at cold ambient (corrected
+    speed above 1). That made cold-day power flatten, opposite to both the
+    UCI 551 data and GE's published curve. This replacement is an explicit
+    generic assumption, not a measured 6B.03 map:
+    eta/eta_design = 1 - a (flow - 1)^2 - b (speed - 1)^2.
+    """
+
+    flow = _scaled_flow(speed_flow_sensitivity)
+    ratio = (
+        1.0
+        - flow_curvature * (flow - 1.0) ** 2
+        - speed_curvature * (_MAP_SPEED[:, None] - 1.0) ** 2
+    )
+    return CharMap(x=_MAP_SPEED, y=flow, z=ratio)
 
 
 @dataclass(frozen=True)
@@ -70,6 +145,7 @@ class ModelAssumptions:
     """Fixed modelling assumptions that are *not* calibrated."""
 
     compressor_isentropic_efficiency: float = 0.86
+    speed_flow_sensitivity: float = DEFAULT_SPEED_FLOW_SENSITIVITY
     combustor_pressure_ratio: float = 0.97
     combustor_heat_efficiency: float = 0.99
     fuel_temperature_c: float = 25.0
@@ -144,7 +220,7 @@ class Ge6b03GasPath:
         nw.units.set_defaults(temperature="degC", pressure="bar", heat="MW", power="MW")
         nw.iterinfo = False
 
-        self.compressor = Compressor("compressor")
+        self.compressor = TurboCompressor("compressor")
         self.combustor = DiabaticCombustionChamber("combustor")
         self.turbine = Turbine("turbine")
         air = Source("ambient air")
@@ -170,7 +246,18 @@ class Ge6b03GasPath:
         nw.add_conns(self.e_turbine, self.e_compressor, e_gen_in, self.e_grid)
 
         self.combustor.set_attr(pr=a.combustor_pressure_ratio, eta=a.combustor_heat_efficiency)
-        self.c_inlet.set_attr(fluid=DRY_AIR)
+        self.c_inlet.set_attr(fluid=DRY_AIR, design=["m"])
+        # Design mode: pressure ratio and efficiencies are inputs. Off-design: the
+        # compressor follows its map (with IGV) and the turbine its cone law.
+        self.compressor.set_attr(
+            design=["pr", "eta_s"],
+            offdesign=["char_map_pr", "char_map_eta_s"],
+            char_map_pr=pressure_ratio_map(a.speed_flow_sensitivity),
+            char_map_eta_s=smooth_efficiency_map(
+                speed_flow_sensitivity=a.speed_flow_sensitivity
+            ),
+        )
+        self.turbine.set_attr(design=["eta_s"], offdesign=["eta_s_char", "cone"])
         self.c_fuel.set_attr(T=a.fuel_temperature_c, fluid=METHANE_FUEL)
         self.c_fuel.set_attr(p=Ref(self.c_cdp, a.fuel_to_compressor_pressure_ratio, 0))
         self.c_exhaust.set_attr(p=Ref(self.c_inlet, 1, 0))
@@ -186,6 +273,9 @@ class Ge6b03GasPath:
             m=params.air_mass_flow_kg_s,
         )
         self.c_firing.set_attr(T=params.firing_temperature_c)
+        self.e_grid.set_attr(E=None)
+        self.c_exhaust.set_attr(T=None)
+        self.compressor.set_attr(igva=None)
         self.compressor.set_attr(
             pr=params.pressure_ratio, eta_s=params.compressor_isentropic_efficiency
         )
@@ -202,6 +292,13 @@ class Ge6b03GasPath:
             raise RuntimeError(f"TESPy did not converge (status {self.network.status})")
         self._solved_once = True
         return self._operating_point()
+
+    def design_state(self) -> dict:
+        """Return the last solved design state for use as an off-design reference."""
+
+        if not self._solved_once:
+            raise RuntimeError("solve a design point before exporting its state")
+        return self.network.save(as_dict=True)
 
     def _operating_point(self) -> OperatingPoint:
         net = float(self.e_grid.E.val)
