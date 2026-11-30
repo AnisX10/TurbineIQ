@@ -37,6 +37,8 @@ class SensorModel:
 
     seed: int = 7
     drift_per_hour: dict[str, float] = field(default_factory=dict)
+    # Drift starts after this many hours (0 = from the start).
+    drift_start_h: float = 0.0
 
     def __post_init__(self) -> None:
         unknown = set(self.drift_per_hour) - set(TAGS)
@@ -68,6 +70,7 @@ class SensorModel:
                 continue
             value = float(true_values[tag])
             sigma = spec.noise_std * abs(value) if spec.relative else spec.noise_std
-            drift = self.drift_per_hour.get(tag, 0.0) * self._elapsed_h
+            drifting_h = max(self._elapsed_h - self.drift_start_h, 0.0)
+            drift = self.drift_per_hour.get(tag, 0.0) * drifting_h
             readings[tag] = value + drift + float(self._rng.normal(0.0, sigma))
         return readings

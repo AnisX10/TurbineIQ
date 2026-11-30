@@ -4,7 +4,10 @@
 
 Subscribes to telemetry and command acks, updates the UKF on every running
 sample, writes estimates to ``health_estimate`` and publishes them on
-``turbineiq/<asset>/health`` for the UI.
+``turbineiq/<asset>/health`` for the UI. On first start it learns a baseline
+from the first 48 running samples and saves it under
+``data/generated/baseline/``; ``--rebaseline`` starts over (after an
+overhaul, for example).
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import logging
 import os
 import signal
 import threading
+from pathlib import Path
 
 from turbineiq.plant.bus import (
     TOPIC_ROOT,
@@ -25,6 +29,7 @@ from turbineiq.plant.bus import (
 )
 from turbineiq.plant.simulator import ASSET_ID
 
+from .baseline import BaselineModel
 from .estimator import UPDATED, HealthEstimate, HealthEstimator
 from .ingest import database_dsn
 
@@ -38,11 +43,27 @@ def health_topic(asset_id: str) -> str:
 class HealthService:
     """Glue between the bus, the estimator and the store; no I/O of its own."""
 
-    def __init__(self, estimator: HealthEstimator, asset_id: str = ASSET_ID) -> None:
+    def __init__(
+        self,
+        estimator: HealthEstimator,
+        asset_id: str = ASSET_ID,
+        baseline_path: Path | None = None,
+    ) -> None:
         self.estimator = estimator
         self.asset_id = asset_id
+        self.baseline_path = baseline_path
         self.latest: HealthEstimate | None = None
         self._lock = threading.Lock()
+
+    def start(self, baseline_samples: int = 48, rebaseline: bool = False) -> str:
+        """Load a saved baseline, or start learning one. Returns what it did."""
+
+        path = self.baseline_path
+        if path is not None and path.exists() and not rebaseline:
+            self.estimator.baseline = BaselineModel.load(path)
+            return f"loaded {self.estimator.baseline.label}"
+        self.estimator.begin_baseline(baseline_samples)
+        return f"learning a baseline from the next {baseline_samples} running samples"
 
     def on_telemetry(self, payload: bytes) -> HealthEstimate | None:
         try:
@@ -52,7 +73,12 @@ class HealthService:
         if message["asset_id"] != self.asset_id:
             return None
         with self._lock:
+            had_baseline = self.estimator.baseline
             self.latest = self.estimator.update(message)
+            fitted = self.estimator.baseline
+            if self.baseline_path is not None and fitted is not None and fitted is not had_baseline:
+                fitted.save(self.baseline_path)
+                _log.info("saved %s to %s", fitted.label, self.baseline_path)
         return self.latest
 
     def on_ack(self, payload: bytes) -> None:
@@ -76,9 +102,19 @@ def main(argv: list[str] | None = None) -> None:
         "--port", type=int, default=int(os.environ.get("TURBINEIQ_MQTT_PORT", 1883))
     )
     parser.add_argument("--asset", default=ASSET_ID)
+    parser.add_argument("--baseline-dir", type=Path, default=Path("data/generated/baseline"))
+    parser.add_argument("--baseline-samples", type=int, default=48)
+    parser.add_argument(
+        "--rebaseline", action="store_true", help="discard the saved baseline and learn a new one"
+    )
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("TESPyLogger").setLevel(logging.WARNING)
 
-    service = HealthService(HealthEstimator(), args.asset)
+    service = HealthService(
+        HealthEstimator(), args.asset, baseline_path=args.baseline_dir / f"{args.asset}.json"
+    )
+    print(service.start(args.baseline_samples, args.rebaseline))
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())

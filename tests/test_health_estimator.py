@@ -112,7 +112,10 @@ def test_offline_samples_only_widen_uncertainty(plant_model, twin_model) -> None
     telemetry, _ = sim.step()
     offline = estimator.update(telemetry.to_message())
     assert offline.status == NO_GAS_PATH_DATA
-    assert offline.mean["turbine_efficiency_delta"] == first.mean["turbine_efficiency_delta"]
+    # Predict-only: the mean does not move (up to unscented-transform rounding).
+    assert offline.mean["turbine_efficiency_delta"] == pytest.approx(
+        first.mean["turbine_efficiency_delta"], abs=1e-12
+    )
     # The wash re-opens compressor health uncertainty, not turbine health.
     assert offline.std["compressor_flow_delta"] > 5 * first.std["compressor_flow_delta"]
     assert offline.std["turbine_efficiency_delta"] < 1.01 * first.std["turbine_efficiency_delta"]

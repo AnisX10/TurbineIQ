@@ -43,6 +43,8 @@ from turbineiq.engineering.offdesign import Ge6b03OffDesign, HealthState
 from turbineiq.plant.bus import validate_telemetry
 from turbineiq.plant.sensors import TAGS
 
+from .baseline import BaselineModel, fit_baseline
+
 HEALTH_PARAMETERS = (
     "compressor_flow_delta",
     "compressor_efficiency_delta",
@@ -56,6 +58,7 @@ MODEL_REV = "ge6b03-ukf-v1"
 _HEALTH_BOUNDS = (-0.25, 0.08)
 
 UPDATED = "updated"
+BASELINING = "baselining"
 NO_GAS_PATH_DATA = "no_gas_path_data"
 SOLVER_FAULT = "solver_fault"
 
@@ -70,6 +73,9 @@ class EstimatorConfig:
     process_std_per_sqrt_h: tuple[float, float, float] = (1.5e-4, 1.5e-4, 3e-5)
     # Uncertainty re-opened on compressor health after an offline wash.
     wash_reset_std: float = 0.02
+    # Health uncertainty right after a baseline is fitted (health is zero by
+    # definition at the reference period).
+    baseline_initial_std: float = 0.002
     # Parity test: window length (updates) and alarm threshold (in sigma).
     parity_window: int = 48
     parity_threshold: float = 5.0
@@ -113,6 +119,13 @@ class HealthEstimate:
     parity_statistic: float | None = None
     alarm: SensorAlarm | None = None
     excluded_sensors: tuple[str, ...] = ()
+    # What the health deltas are relative to: the model's new-and-clean
+    # machine ("model") or a fitted baseline period.
+    reference: str = "model"
+
+    @property
+    def model_rev(self) -> str:
+        return MODEL_REV if self.reference == "model" else f"{MODEL_REV}+{self.reference}"
 
     def health_state(self, inlet_pressure_loss_mbar: float = 0.0) -> HealthState:
         return HealthState(**self.mean, inlet_pressure_loss_mbar=inlet_pressure_loss_mbar)
@@ -121,7 +134,7 @@ class HealthEstimate:
         """Rows for the ``health_estimate`` table."""
 
         return [
-            (self.time, asset_id, name, self.mean[name], self.std[name], MODEL_REV)
+            (self.time, asset_id, name, self.mean[name], self.std[name], self.model_rev)
             for name in HEALTH_PARAMETERS
         ]
 
@@ -135,7 +148,8 @@ class HealthEstimate:
             "parity_statistic": self.parity_statistic,
             "alarm": None if self.alarm is None else self.alarm.to_dict(),
             "excluded_sensors": list(self.excluded_sensors),
-            "model_rev": MODEL_REV,
+            "reference": self.reference,
+            "model_rev": self.model_rev,
         }
 
 
@@ -147,6 +161,7 @@ class HealthEstimator:
         offdesign: Ge6b03OffDesign | None = None,
         config: EstimatorConfig | None = None,
         initial_health: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        baseline: BaselineModel | None = None,
     ) -> None:
         self.config = config or EstimatorConfig()
         # The twin owns its own model instance; it never shares the plant's.
@@ -164,6 +179,28 @@ class HealthEstimator:
         self._parity_vector: np.ndarray | None = None
         self._last_time: datetime | None = None
         self.alarm: SensorAlarm | None = None
+        self.baseline = baseline
+        self._baseline_target = 0
+        self._baseline_samples: list[tuple[datetime, dict[str, float], np.ndarray]] = []
+
+    # -- baseline ---------------------------------------------------------------
+
+    @property
+    def baselining(self) -> bool:
+        return self._baseline_target > 0
+
+    def begin_baseline(self, samples: int = 48) -> None:
+        """Treat the next ``samples`` running samples as the reference condition.
+
+        Choose a period with the unit in its reference state (commissioning,
+        after an overhaul) and covering the usual load and ambient range.
+        Health updates pause while the samples are collected.
+        """
+
+        if samples < 8:
+            raise ValueError("a baseline needs at least 8 samples")
+        self._baseline_target = samples
+        self._baseline_samples = []
 
     # -- events from the twin's own side ---------------------------------------
 
@@ -210,6 +247,8 @@ class HealthEstimator:
 
         inputs = {tag: float(tags[tag]) for tag in INPUT_TAGS}
         z = np.array([tags[tag] for tag in MEASURED_TAGS], dtype=float)
+        if self.baselining:
+            return self._collect_baseline(time, inputs, z)
         x_prior, p_prior = self.ukf.x.copy(), self.ukf.P.copy()
         try:
             if self._input_gain is None:
@@ -233,7 +272,36 @@ class HealthEstimator:
 
     # -- filter internals -------------------------------------------------------
 
+    def _collect_baseline(
+        self, time: datetime, inputs: dict[str, float], z: np.ndarray
+    ) -> HealthEstimate:
+        try:
+            reference = self._model_prediction(np.zeros(3), inputs)
+        except RuntimeError:
+            return self._estimate(time, SOLVER_FAULT)
+        self._baseline_samples.append((time, inputs, z - reference))
+        if len(self._baseline_samples) < self._baseline_target:
+            return self._estimate(time, BASELINING)
+        times, inputs_list, residuals = zip(*self._baseline_samples, strict=True)
+        self.baseline = fit_baseline(MEASURED_TAGS, list(inputs_list), list(residuals), list(times))
+        self._baseline_target = 0
+        self._baseline_samples = []
+        # Health is zero at the reference period by definition.
+        self.ukf.x = np.zeros(3)
+        self.ukf.P = np.diag(np.full(3, self.config.baseline_initial_std**2))
+        self._input_gain = None
+        self._window.clear()
+        self._parity_vector = None
+        self.alarm = None
+        return self._estimate(time, UPDATED)
+
     def _hx(self, x: np.ndarray, inputs: dict[str, float]) -> np.ndarray:
+        prediction = self._model_prediction(x, inputs)
+        if self.baseline is not None:
+            prediction = prediction + self.baseline.offset(inputs)
+        return prediction
+
+    def _model_prediction(self, x: np.ndarray, inputs: dict[str, float]) -> np.ndarray:
         lo, hi = _HEALTH_BOUNDS
         health = HealthState(
             compressor_flow_delta=float(np.clip(x[0], lo, hi)),
@@ -360,6 +428,7 @@ class HealthEstimator:
             parity_statistic=statistic,
             alarm=self.alarm,
             excluded_sensors=tuple(sorted(self._excluded)),
+            reference="model" if self.baseline is None else self.baseline.label,
         )
 
 
