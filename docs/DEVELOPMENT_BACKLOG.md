@@ -15,7 +15,8 @@ The original MVP milestones, synthetic twin, and local React/API workspace are i
 
 11. **Complete: real-twin Phase 1.** The scope was changed to a real twin. Added a Docker environment (Mosquitto, TimescaleDB with a twin schema, Grafana with the datasource provisioned) and a TESPy real-gas 6B.03 gas-path model calibrated to the public catalog rating (gate 1). See `docs/REAL_TWIN_ROADMAP.md`.
 12. **Complete: real-twin Phase 2 (off-design).** TESPy compressor map with IGV (flow sensitivity fitted to GE GER-3567H Fig. 9), a smooth generic efficiency map, turbine cone law, and simplified base/part-load control. Gate 2 passes against GE's published ambient curve. The official UCI 551 data agrees on exhaust temperature and CDP, while warm-side output diverges (documented). See `docs/GE_6B03_OFFDESIGN.md`.
-13. **Real-twin Phase 3: plant simulator.** A separate simulator process with hidden degradation (compressor fouling, wear, inlet filter loading), sensor noise and drift, and an allowlisted command set. It streams sensor tags over MQTT, and the twin ingests them into TimescaleDB. A strict message contract stops hidden truth from reaching the twin. See `docs/PLANT_SIMULATOR.md`.
+13. **Complete: real-twin Phase 3 (plant simulator).** A separate simulator process with hidden degradation (compressor fouling, wear, inlet filter loading), sensor noise and drift, and an allowlisted command set. It streams sensor tags over MQTT, and the twin ingests them into TimescaleDB. A strict message contract stops hidden truth from reaching the twin. See `docs/PLANT_SIMULATOR.md`.
+14. **Real-twin Phase 4: health estimator.** A UKF (filterpy) over the TESPy model estimates compressor flow, compressor efficiency and turbine efficiency from bus telemetry only. A parity test on the one spare measurement raises sensor-drift alarms. The service writes `health_estimate` rows and publishes on MQTT. See `docs/HEALTH_ESTIMATOR.md`.
 
 ## Acceptance target
 

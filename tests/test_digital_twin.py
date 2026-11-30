@@ -71,14 +71,15 @@ def test_compressor_drift_is_compared_to_fixed_reference_model() -> None:
     last = twin.snapshot_at(twin.sample_count - 1)
 
     assert first.compressor_efficiency_assumption == last.compressor_efficiency_assumption
-    assert last.synthetic_true_compressor_efficiency < first.synthetic_true_compressor_efficiency
+    # The hidden scenario parameter never reaches the twin view.
+    assert "synthetic_true_compressor_efficiency" not in last.to_dict()
     assert last.synthetic_observed_power_kw < last.model_electrical_power_kw
     assert last.power_residual_kw < 0
     assert last.scenario_perturbation_label == "synthetic_compressor_efficiency_drift"
 
     compressor = next(item for item in last.components if item.component_id == "compressor")
     assert compressor.status == "scenario_perturbation"
-    assert compressor.metrics[0].reference_value == last.compressor_efficiency_assumption
+    assert compressor.metrics[0].value == last.compressor_efficiency_assumption
 
 
 def test_run_payload_contains_timeline_and_component_provenance() -> None:
@@ -93,4 +94,4 @@ def test_run_payload_contains_timeline_and_component_provenance() -> None:
         for component in payload["snapshot"]["components"]
         if component["component_id"] == "compressor"
     )
-    assert compressor["metrics"][0]["provenance"] == "Known synthetic scenario truth"
+    assert compressor["metrics"][0]["provenance"] == "Fixed model assumption"

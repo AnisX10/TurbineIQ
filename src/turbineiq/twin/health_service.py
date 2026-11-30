@@ -1,0 +1,122 @@
+"""Run the health estimator on live bus telemetry.
+
+    python -m turbineiq.twin.health_service
+
+Subscribes to telemetry and command acks, updates the UKF on every running
+sample, writes estimates to ``health_estimate`` and publishes them on
+``turbineiq/<asset>/health`` for the UI.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import signal
+import threading
+
+from turbineiq.plant.bus import (
+    TOPIC_ROOT,
+    ContractError,
+    ack_topic,
+    decode_telemetry,
+    telemetry_topic,
+)
+from turbineiq.plant.simulator import ASSET_ID
+
+from .estimator import UPDATED, HealthEstimate, HealthEstimator
+from .ingest import database_dsn
+
+_log = logging.getLogger(__name__)
+
+
+def health_topic(asset_id: str) -> str:
+    return f"{TOPIC_ROOT}/{asset_id}/health"
+
+
+class HealthService:
+    """Glue between the bus, the estimator and the store; no I/O of its own."""
+
+    def __init__(self, estimator: HealthEstimator, asset_id: str = ASSET_ID) -> None:
+        self.estimator = estimator
+        self.asset_id = asset_id
+        self.latest: HealthEstimate | None = None
+        self._lock = threading.Lock()
+
+    def on_telemetry(self, payload: bytes) -> HealthEstimate | None:
+        try:
+            message = decode_telemetry(payload)
+        except ContractError:
+            return None
+        if message["asset_id"] != self.asset_id:
+            return None
+        with self._lock:
+            self.latest = self.estimator.update(message)
+        return self.latest
+
+    def on_ack(self, payload: bytes) -> None:
+        try:
+            ack = json.loads(payload)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return
+        command = ack.get("command") if isinstance(ack, dict) else None
+        if ack.get("accepted") and isinstance(command, dict):
+            with self._lock:
+                self.estimator.on_maintenance(str(command.get("command")))
+
+
+def main(argv: list[str] | None = None) -> None:
+    import paho.mqtt.client as mqtt
+    import psycopg
+
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--host", default=os.environ.get("TURBINEIQ_MQTT_HOST", "127.0.0.1"))
+    parser.add_argument(
+        "--port", type=int, default=int(os.environ.get("TURBINEIQ_MQTT_PORT", 1883))
+    )
+    parser.add_argument("--asset", default=ASSET_ID)
+    args = parser.parse_args(argv)
+
+    service = HealthService(HealthEstimator(), args.asset)
+    stop = threading.Event()
+    signal.signal(signal.SIGINT, lambda *_: stop.set())
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+
+    with psycopg.connect(database_dsn()) as connection:
+        client = mqtt.Client(
+            mqtt.CallbackAPIVersion.VERSION2, client_id=f"turbineiq-health-{args.asset}"
+        )
+
+        def on_message(c, _userdata, msg) -> None:
+            if msg.topic == ack_topic(args.asset):
+                service.on_ack(msg.payload)
+                return
+            estimate = service.on_telemetry(msg.payload)
+            if estimate is None or estimate.status != UPDATED:
+                return
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO health_estimate "
+                    "(time, asset_id, parameter, value, std_dev, model_rev) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    estimate.rows(args.asset),
+                )
+            connection.commit()
+            c.publish(health_topic(args.asset), json.dumps(estimate.to_dict()), qos=1)
+            if estimate.alarm is not None:
+                _log.warning("sensor alarm: %s", estimate.alarm.to_dict())
+
+        client.on_message = on_message
+        client.on_connect = lambda c, *_: c.subscribe(
+            [(telemetry_topic(args.asset), 1), (ack_topic(args.asset), 1)]
+        )
+        client.connect(args.host, args.port, keepalive=30)
+        client.loop_start()
+        stop.wait()
+        client.loop_stop()
+        client.disconnect()
+
+
+if __name__ == "__main__":
+    main()

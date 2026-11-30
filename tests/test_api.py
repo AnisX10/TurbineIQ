@@ -94,8 +94,9 @@ def test_assistant_explains_server_recomputed_selected_twin_sample() -> None:
     result = response.json()
     assert result["mode"] == "local"
     assert "compressor-efficiency drift" in result["answer"]
-    assert "81.2%" in result["answer"]
-    assert "85.0% reference" in result["answer"]
+    # The hidden scenario efficiency (81.2 %) must not reach the assistant.
+    assert "81.2%" not in result["answer"]
+    assert "85.0%" in result["answer"]
     assert "not a fault diagnosis" in result["answer"]
     assert result["tool_calls"][0]["name"] == "inspect_synthetic_twin_snapshot"
     assert result["tool_calls"][0]["result"]["snapshot"]["seed"] == 42

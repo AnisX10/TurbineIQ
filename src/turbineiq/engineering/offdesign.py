@@ -174,23 +174,29 @@ class Ge6b03OffDesign:
         gp.c_inlet.set_attr(T=ambient_temperature_c, p=inlet_pressure)
         # The stack discharges to ambient even when the inlet filter loses pressure.
         gp.c_exhaust.set_attr(p=ambient_pressure_bar)
-        gp.compressor.set_attr(igva="var" if igv_closure_deg is None else igv_closure_deg)
-        gp.c_firing.set_attr(T=firing_temperature_c)
-        gp.e_grid.set_attr(E=net_output_mw)
-        gp.c_exhaust.set_attr(T=exhaust_temperature_c)
-
-        gp.network.solve(
-            "offdesign",
-            design_path=self._design_state,
-            init_previous=self._warm,
-            block_solve_fluid_composition=False,
-        )
-        if gp.network.status == 2 and _stalled_at_tolerance(gp.network):
-            # The compressor map is piecewise linear, so Newton can stall on a
-            # kink with residuals already negligible. Accept that iterate.
-            gp.network._postprocess()
-            gp.network.status = 0
-        if gp.network.status != 0:
+        requested = (igv_closure_deg, firing_temperature_c, net_output_mw, exhaust_temperature_c)
+        self._set_specs(*requested)
+        converged = self._run()
+        if not converged and self._warm:
+            # A warm start from a distant previous state can fall into a
+            # non-physical root; retry from the design state.
+            self._warm = False
+            converged = self._run()
+        if not converged and (net_output_mw is not None or exhaust_temperature_c is not None):
+            # Output or exhaust-temperature specs are harder to start cold (and
+            # the Newton path depends on TESPy's internal variable order). Anchor
+            # on a firing-temperature solve first, then switch specs warm.
+            anchor_igv = 0.0 if igv_closure_deg is None else igv_closure_deg
+            self._set_specs(anchor_igv, self.limits.firing_temperature_limit_c, None, None)
+            if self._run():
+                self._warm = True
+                self._set_specs(*requested)
+                converged = self._run()
+        if not converged:
+            self._warm = False
+            self._set_specs(*requested)
+            converged = self._run(robust=True)
+        if not converged:
             self._warm = False
             raise RuntimeError(f"off-design solve did not converge (status {gp.network.status})")
         self._warm = True
@@ -203,6 +209,50 @@ class Ge6b03OffDesign:
             turbine_isentropic_efficiency=float(gp.turbine.eta_s.val),
             mode=mode,
         )
+
+    def _set_specs(
+        self,
+        igv_closure_deg: float | None,
+        firing_temperature_c: float | None,
+        net_output_mw: float | None,
+        exhaust_temperature_c: float | None,
+    ) -> None:
+        gp = self._gas_path
+        gp.compressor.set_attr(igva="var" if igv_closure_deg is None else igv_closure_deg)
+        gp.c_firing.set_attr(T=firing_temperature_c)
+        gp.e_grid.set_attr(E=net_output_mw)
+        gp.c_exhaust.set_attr(T=exhaust_temperature_c)
+
+    def _run(self, *, robust: bool = False) -> bool:
+        """One TESPy off-design solve; True only for a clean convergence.
+
+        A cold solve starts from the design state explicitly, so values left
+        behind by a failed solve are not reused.
+        """
+
+        network = self._gas_path.network
+        try:
+            network.solve(
+                "offdesign",
+                design_path=self._design_state,
+                init_path=None if self._warm else self._design_state,
+                init_previous=self._warm,
+                block_solve_fluid_composition=False,
+                robust_relax=robust,
+            )
+        except ValueError:
+            # A diverging Newton step can push CoolProp outside its valid
+            # range (for example hundreds of bar); treat it as a failed solve.
+            network.status = 99
+            return False
+        if network.status == 2 and _stalled_at_tolerance(network):
+            # The compressor map is piecewise linear, so Newton can stall on a
+            # kink with residuals already negligible. Accept that iterate.
+            network._postprocess()
+            network.status = 0
+        # Status 1 means TESPy converged but a component left its valid range
+        # (for example lambda < 1 in the combustor): a non-physical root.
+        return network.status == 0
 
     # -- simplified control ---------------------------------------------------
 
@@ -254,13 +304,16 @@ class Ge6b03OffDesign:
         lower = self.limits.minimum_firing_temperature_c
 
         def shortfall(firing_c: float) -> float:
-            return self.solve(
-                ambient_temperature_c,
-                ambient_pressure_bar,
-                igv_closure_deg=closure,
-                firing_temperature_c=firing_c,
-                mode=FIRING_REDUCTION,
-            ).point.net_output_mw - demand_mw
+            return (
+                self.solve(
+                    ambient_temperature_c,
+                    ambient_pressure_bar,
+                    igv_closure_deg=closure,
+                    firing_temperature_c=firing_c,
+                    mode=FIRING_REDUCTION,
+                ).point.net_output_mw
+                - demand_mw
+            )
 
         # March down in small steps so every solve starts close to the last
         # converged state, then refine inside the bracket.

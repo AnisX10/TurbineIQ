@@ -26,7 +26,6 @@ export interface TwinSnapshot {
   ambient_temperature_c: number
   ambient_pressure_kpa: number
   compressor_efficiency_assumption: number
-  synthetic_true_compressor_efficiency: number
   compressor_discharge_temperature_k: number
   reference_compressor_discharge_temperature_k: number
   turbine_inlet_temperature_k: number
