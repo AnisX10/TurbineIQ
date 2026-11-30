@@ -65,24 +65,62 @@ _MAP_FLOW = np.array(
 )
 
 
+# Pressure ratio relative to design on the same grid (TESPy default / Plis 2016).
+_MAP_PR = np.array(
+    [
+        [0.502, 0.493, 0.485, 0.467, 0.442, 0.411, 0.378, 0.344, 0.31, 0.276],
+        [0.65, 0.637, 0.617, 0.589, 0.556, 0.519, 0.482, 0.445, 0.407, 0.37],
+        [0.931, 0.917, 0.893, 0.859, 0.82, 0.779, 0.738, 0.698, 0.657, 0.616],
+        [1.05, 1.02, 0.982, 0.939, 0.895, 0.851, 0.806, 0.762, 0.717, 0.672],
+        [1.195, 1.151, 1.102, 1.052, 1.0, 0.951, 0.9, 0.85, 0.799, 0.748],
+        [1.34, 1.276, 1.213, 1.149, 1.085, 1.022, 0.958, 0.894, 0.831, 0.767],
+        [1.441, 1.37, 1.3, 1.229, 1.158, 1.088, 1.017, 0.946, 0.876, 0.805],
+    ]
+)
+
+# Fitted so that base-load exhaust flow vs compressor inlet temperature follows
+# GE's published single-shaft heavy-duty curve (GER-3567H, Figure 9). With the
+# unscaled Plis map, corrected flow reacted about 1.7x too strongly to
+# corrected speed, so mass flow and output fell too fast on hot days.
+DEFAULT_SPEED_FLOW_SENSITIVITY = 0.55
+
+
+def _scaled_flow(speed_flow_sensitivity: float) -> np.ndarray:
+    if not 0 < speed_flow_sensitivity <= 1.5:
+        raise ValueError("speed_flow_sensitivity must be in (0, 1.5]")
+    return 1.0 + speed_flow_sensitivity * (_MAP_FLOW - 1.0)
+
+
+def pressure_ratio_map(
+    speed_flow_sensitivity: float = DEFAULT_SPEED_FLOW_SENSITIVITY,
+) -> CharMap:
+    """Plis pressure-ratio map with flow deviations scaled by ``speed_flow_sensitivity``."""
+
+    return CharMap(x=_MAP_SPEED, y=_scaled_flow(speed_flow_sensitivity), z=_MAP_PR)
+
+
 def smooth_efficiency_map(
-    flow_curvature: float = 0.8, speed_curvature: float = 0.25
+    flow_curvature: float = 0.8,
+    speed_curvature: float = 0.25,
+    speed_flow_sensitivity: float = DEFAULT_SPEED_FLOW_SENSITIVITY,
 ) -> CharMap:
     """Generic efficiency map: a smooth bowl peaking at the design point.
 
     The TESPy default efficiency map puts the design point on a steep flank, so
     efficiency collapses from 0.86 to about 0.80 at cold ambient (corrected
-    speed above 1). That made cold-day power flatten, opposite to the real
-    UCI 551 data. This replacement is an explicit generic assumption, not a
-    measured 6B.03 map: eta/eta_design = 1 - a (flow - 1)^2 - b (speed - 1)^2.
+    speed above 1). That made cold-day power flatten, opposite to both the
+    UCI 551 data and GE's published curve. This replacement is an explicit
+    generic assumption, not a measured 6B.03 map:
+    eta/eta_design = 1 - a (flow - 1)^2 - b (speed - 1)^2.
     """
 
+    flow = _scaled_flow(speed_flow_sensitivity)
     ratio = (
         1.0
-        - flow_curvature * (_MAP_FLOW - 1.0) ** 2
+        - flow_curvature * (flow - 1.0) ** 2
         - speed_curvature * (_MAP_SPEED[:, None] - 1.0) ** 2
     )
-    return CharMap(x=_MAP_SPEED, y=_MAP_FLOW, z=ratio)
+    return CharMap(x=_MAP_SPEED, y=flow, z=ratio)
 
 
 @dataclass(frozen=True)
@@ -107,6 +145,7 @@ class ModelAssumptions:
     """Fixed modelling assumptions that are *not* calibrated."""
 
     compressor_isentropic_efficiency: float = 0.86
+    speed_flow_sensitivity: float = DEFAULT_SPEED_FLOW_SENSITIVITY
     combustor_pressure_ratio: float = 0.97
     combustor_heat_efficiency: float = 0.99
     fuel_temperature_c: float = 25.0
@@ -213,7 +252,10 @@ class Ge6b03GasPath:
         self.compressor.set_attr(
             design=["pr", "eta_s"],
             offdesign=["char_map_pr", "char_map_eta_s"],
-            char_map_eta_s=smooth_efficiency_map(),
+            char_map_pr=pressure_ratio_map(a.speed_flow_sensitivity),
+            char_map_eta_s=smooth_efficiency_map(
+                speed_flow_sensitivity=a.speed_flow_sensitivity
+            ),
         )
         self.turbine.set_attr(design=["eta_s"], offdesign=["eta_s_char", "cone"])
         self.c_fuel.set_attr(T=a.fuel_temperature_c, fluid=METHANE_FUEL)

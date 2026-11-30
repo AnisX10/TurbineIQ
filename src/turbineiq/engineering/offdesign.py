@@ -28,6 +28,7 @@ from scipy.optimize import brentq
 from .ge6b03 import (
     CalibrationResult,
     Ge6b03GasPath,
+    ModelAssumptions,
     OperatingPoint,
     calibrate_to_catalog,
 )
@@ -65,9 +66,13 @@ class OffDesignPoint:
 class Ge6b03OffDesign:
     """Solve off-design states around the calibrated design point."""
 
-    def __init__(self, calibration: CalibrationResult | None = None) -> None:
-        self.calibration = calibration or calibrate_to_catalog()
-        self._gas_path = Ge6b03GasPath()
+    def __init__(
+        self,
+        calibration: CalibrationResult | None = None,
+        assumptions: ModelAssumptions | None = None,
+    ) -> None:
+        self.calibration = calibration or calibrate_to_catalog(assumptions=assumptions)
+        self._gas_path = Ge6b03GasPath(assumptions)
         self._gas_path.solve(self.calibration.parameters)
         self._design_state = self._gas_path.design_state()
         self.limits = ControlLimits(
@@ -199,12 +204,28 @@ class Ge6b03OffDesign:
                 mode=FIRING_REDUCTION,
             ).point.net_output_mw - demand_mw
 
-        if shortfall(lower) > 0:
+        # March down in small steps so every solve starts close to the last
+        # converged state, then refine inside the bracket.
+        previous = upper
+        bracket = None
+        firing_c = upper
+        while firing_c > lower + 1e-9:
+            firing_c = max(firing_c - FIRING_STEP_C, lower)
+            try:
+                gap = shortfall(firing_c)
+            except RuntimeError:
+                break
+            if gap <= 0:
+                bracket = (firing_c, previous)
+                break
+            previous = firing_c
+        if bracket is None:
             raise ValueError(
-                f"demand {demand_mw:.1f} MW is below the modelled turndown at "
-                f"{lower:.0f} C firing temperature"
+                f"demand {demand_mw:.1f} MW is below the modelled turndown "
+                f"(firing temperature floor {lower:.0f} C or solver limit near "
+                f"{previous:.0f} C)"
             )
-        firing = brentq(shortfall, lower, upper, xtol=0.01)
+        firing = brentq(shortfall, bracket[0], bracket[1], xtol=0.01)
         return self.solve(
             ambient_temperature_c,
             ambient_pressure_bar,
@@ -216,6 +237,8 @@ class Ge6b03OffDesign:
 
 # Largest scaled equation residual accepted when TESPy stops making progress.
 STALL_TOLERANCE = 1e-4
+# Step used when marching firing temperature down at deep part load.
+FIRING_STEP_C = 25.0
 
 
 def _stalled_at_tolerance(network) -> bool:

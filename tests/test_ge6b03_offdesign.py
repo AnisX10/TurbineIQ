@@ -126,3 +126,12 @@ def test_trend_extraction_recovers_known_slopes() -> None:
     assert trend.overall_power_pct_per_k == pytest.approx(-0.6, abs=0.02)
     assert trend.exhaust_temperature_k_per_k == pytest.approx(0.5, abs=0.02)
     assert trend.pressure_pct_per_k == pytest.approx(-0.3, abs=0.02)
+
+
+def test_gate2_base_load_follows_ge_published_ambient_curve(model) -> None:
+    from turbineiq.validation.ger3567 import TOLERANCE_PTS, compare
+
+    for row in compare(model):
+        for quantity, tolerance in TOLERANCE_PTS.items():
+            gap = row[f"{quantity}_model"] - row[f"{quantity}_ge"]
+            assert abs(gap) <= tolerance, (row["ambient_c"], quantity, gap)
