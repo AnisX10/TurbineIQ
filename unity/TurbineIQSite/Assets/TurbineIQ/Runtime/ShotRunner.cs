@@ -46,7 +46,12 @@ namespace TurbineIQ
             yield return Shot(folder, "05-settings", log);
 
             File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+            UnityEditor.EditorApplication.delayCall += () => UnityEditor.EditorApplication.Exit(0);
+#else
             Application.Quit();
+#endif
         }
 
         static IEnumerator Shot(string folder, string name, System.Text.StringBuilder log)

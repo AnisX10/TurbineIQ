@@ -416,6 +416,17 @@ namespace TurbineIQ.EditorTools
             Debug.Log("TurbineIQ: Burst AOT off for the Windows player.");
         }
 
+        /// <summary>
+        /// Review without a player build: opens the scene and enters Play mode. Pass -tiq-replay -tiq-shots <folder>
+        /// on the editor command line and ShotRunner saves the views, then closes the editor.
+        /// Unity -projectPath . -executeMethod TurbineIQ.EditorTools.SceneBuilder.PlayForShots -tiq-replay -tiq-shots C:\shots
+        /// </summary>
+        public static void PlayForShots()
+        {
+            EditorSceneManager.OpenScene(ScenePath);
+            EditorApplication.isPlaying = true;
+        }
+
         [MenuItem("TurbineIQ/3. Build Windows player", priority = 3)]
         public static void BuildPlayer()
         {
