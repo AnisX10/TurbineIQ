@@ -83,3 +83,17 @@ test('live page passes axe in both themes and has no horizontal scroll at 320px'
     await context.close()
   }
 })
+
+test('worksite view ties each asset to live values and opens the turbine', async ({ page }) => {
+  await openLive(page)
+  const assets = page.getByRole('group', { name: 'Worksite assets' })
+  await expect(page.locator('.worksite-detail')).toContainText('Gas turbine package')
+  await assets.getByRole('button', { name: 'Exhaust stack' }).click()
+  await expect(page.locator('.worksite-detail')).toContainText('548.3 °C')
+  await assets.getByRole('button', { name: 'Weather mast' }).click()
+  await expect(page.locator('.worksite-detail')).toContainText('41.7 °C')
+  await assets.getByRole('button', { name: 'Gas turbine package' }).click()
+  await page.getByRole('button', { name: 'Open the turbine in 3D' }).click()
+  await expect(page.getByRole('heading', { name: 'Stage' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Turbine', exact: true })).toHaveAttribute('aria-pressed', 'true')
+})

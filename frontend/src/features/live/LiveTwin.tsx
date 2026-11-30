@@ -6,6 +6,7 @@ import type { LiveRecommendation } from '../../types'
 import { ValueWithUnit } from '../../lib/ValueWithUnit'
 import { EngineOfflineBanner } from '../../components/ui/EngineOfflineBanner'
 import { StageCard } from '../overview/StageCard'
+import { WorksiteCard } from '../site/WorksiteCard'
 import { setPartPickerHost } from '../overview/partPickerHost'
 import { HealthTrend } from './HealthTrend'
 import { SitePanel } from './SitePanel'
@@ -94,6 +95,7 @@ export default function LiveTwin() {
   const enabled = state.liveTwin === true
   const { snapshot, link } = useLiveStream(enabled)
   const [selectedId, setSelectedId] = useState('compressor')
+  const [view, setView] = useState<'site' | 'turbine'>('site')
   const [name, setName] = useState(readName)
 
   const latest = snapshot?.telemetry.at(-1) ?? null
@@ -146,7 +148,13 @@ export default function LiveTwin() {
 
       <div className="overview-band">
         <div className="stage-column">
-          <StageCard components={components} selectedComponentId={selected.component_id} onSelectComponent={setSelectedId} active subtitle="GE 6B.03 twin · colour shows estimated health" />
+          <div className="live-view-switch" role="group" aria-label="3D view">
+            <button type="button" aria-pressed={view === 'site'} onClick={() => setView('site')}>Worksite</button>
+            <button type="button" aria-pressed={view === 'turbine'} onClick={() => setView('turbine')}>Turbine</button>
+          </div>
+          {view === 'site'
+            ? <WorksiteCard latest={latest} health={health} streamOpen={link === 'open'} onOpenTurbine={() => { setSelectedId('compressor'); setView('turbine') }} />
+            : <StageCard components={components} selectedComponentId={selected.component_id} onSelectComponent={setSelectedId} active subtitle="GE 6B.03 twin · colour shows estimated health" />}
         </div>
         <div className="live-side">
         <section className="live-panel" aria-labelledby="live-health-title">
@@ -180,7 +188,7 @@ export default function LiveTwin() {
               </div>
             ))}
           </div>
-          <div className="mesh-picker-slot" ref={setPartPickerHost} />
+          {view === 'turbine' && <div className="mesh-picker-slot" ref={setPartPickerHost} />}
         </section>
         <SitePanel telemetry={snapshot?.telemetry ?? []} />
         </div>

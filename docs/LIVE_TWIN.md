@@ -15,6 +15,8 @@ recorded plant data.
 
 ![Live twin page](images/live-twin.png)
 
+![Worksite 3D view](images/live-worksite.png)
+
 ## Loop A: the live page
 
 ```
@@ -53,6 +55,15 @@ What the page shows:
   asset, the last sample time and what the health is relative to;
 * four measured tags from the latest sample (output, exhaust temperature,
   compressor discharge pressure, inlet filter ΔP);
+* a **Worksite** 3D view, shown first (switch to **Turbine** for the
+  machine model). It is a simplified, generic onshore layout, not a site
+  drawing: inlet filter house, gas turbine package, generator, exhaust stack,
+  step-up transformer, fuel gas skid, control room and weather mast inside a
+  fenced pad in the desert. Each asset carries its live value and is coloured
+  from the twin (filter house from ΔP, package and stack from estimated
+  health, control room from the sensor check). Click an asset or pick it
+  from the list for its values. Day and night follow the simulated time
+  (screenshot below: the package turned amber as compressor flow passed −1 %);
 * a **Site** panel for the onshore worksite the simulator stands in for: a
   hot inland desert (illustrative inland North African conditions, not a real
   location), with measured ambient temperature, pressure and compressor inlet
