@@ -63,7 +63,6 @@ class TwinSnapshot:
     ambient_temperature_c: float
     ambient_pressure_kpa: float
     compressor_efficiency_assumption: float
-    synthetic_true_compressor_efficiency: float
     compressor_discharge_temperature_k: float
     reference_compressor_discharge_temperature_k: float
     turbine_inlet_temperature_k: float
@@ -164,9 +163,6 @@ class DigitalTwinRun:
             ambient_temperature_c=float(row["ambient_temperature_c"]),
             ambient_pressure_kpa=float(row["ambient_pressure_kpa"]),
             compressor_efficiency_assumption=float(row["compressor_efficiency_assumption"]),
-            synthetic_true_compressor_efficiency=float(
-                row["synthetic_true_compressor_efficiency"]
-            ),
             compressor_discharge_temperature_k=float(row["compressor_discharge_temperature_k"]),
             reference_compressor_discharge_temperature_k=float(
                 row["reference_compressor_discharge_temperature_k"]
@@ -175,9 +171,7 @@ class DigitalTwinRun:
             exhaust_temperature_k=float(row["exhaust_temperature_k"]),
             reference_exhaust_temperature_k=float(row["reference_exhaust_temperature_k"]),
             model_electrical_power_kw=model_power,
-            synthetic_truth_electrical_power_kw=float(
-                row["synthetic_truth_electrical_power_kw"]
-            ),
+            synthetic_truth_electrical_power_kw=float(row["synthetic_truth_electrical_power_kw"]),
             synthetic_observed_power_kw=observed_power,
             power_residual_kw=residual,
             residual_percent=residual_percent,
@@ -296,13 +290,15 @@ def _component_states(
                 else "Compressor state calculated from the selected scenario inputs."
             ),
             metrics=(
+                # The hidden scenario efficiency is not shown: a twin cannot
+                # know it. The real-twin estimator (twin/estimator.py) infers
+                # health from sensor readings instead.
                 _metric(
-                    "compressor_efficiency",
-                    "Synthetic efficiency parameter",
-                    float(row["synthetic_true_compressor_efficiency"]),
-                    "fraction",
-                    "Known synthetic scenario truth",
+                    "compressor_efficiency_assumption",
+                    "Reference efficiency assumption",
                     float(row["compressor_efficiency_assumption"]),
+                    "fraction",
+                    "Fixed model assumption",
                 ),
                 _metric(
                     "compressor_discharge_temperature_k",

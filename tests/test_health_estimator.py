@@ -1,0 +1,181 @@
+import json
+from datetime import datetime, timezone
+
+import numpy as np
+import pytest
+
+from turbineiq.plant.bus import ContractError
+from turbineiq.plant.degradation import DegradationState
+from turbineiq.plant.sensors import SensorModel
+from turbineiq.plant.simulator import PlantSimulator
+from turbineiq.twin.estimator import (
+    HEALTH_PARAMETERS,
+    MEASURED_TAGS,
+    NO_GAS_PATH_DATA,
+    UPDATED,
+    EstimatorConfig,
+    HealthEstimator,
+)
+from turbineiq.twin.health_service import HealthService
+
+pytestmark = pytest.mark.filterwarnings("ignore::FutureWarning")
+
+DEGRADED = DegradationState(
+    fouling_flow=-0.025,
+    fouling_efficiency=-0.018,
+    compressor_wear=-0.004,
+    turbine_wear=-0.008,
+    filter_dp_mbar=10.0,
+)
+
+
+@pytest.fixture(scope="module")
+def plant_model():
+    from turbineiq.engineering.offdesign import Ge6b03OffDesign
+
+    return Ge6b03OffDesign()
+
+
+@pytest.fixture(scope="module")
+def twin_model():
+    from turbineiq.engineering.offdesign import Ge6b03OffDesign
+
+    return Ge6b03OffDesign()
+
+
+def _plant(plant_model, drift=None, seed=3):
+    return PlantSimulator(
+        offdesign=plant_model,
+        start=datetime(2026, 4, 1, tzinfo=timezone.utc),
+        step_minutes=60,
+        seed=seed,
+        degradation=DEGRADED,
+        sensors=SensorModel(seed=seed, drift_per_hour=drift or {}),
+    )
+
+
+def _truth(sim):
+    health = sim.degradation.health()
+    return np.array([getattr(health, name) for name in HEALTH_PARAMETERS])
+
+
+def test_estimator_recovers_hidden_degradation_from_telemetry(plant_model, twin_model) -> None:
+    sim = _plant(plant_model)
+    estimator = HealthEstimator(offdesign=twin_model)
+    for hour in range(16):
+        if hour == 6:
+            sim.handle_command({"command": "load_setpoint", "mw": 32})
+        telemetry, _ = sim.step()
+        estimate = estimator.update(telemetry.to_message())
+    assert estimate.status == UPDATED
+    mean = np.array([estimate.mean[name] for name in HEALTH_PARAMETERS])
+    error_pts = np.abs(mean - _truth(sim)) * 100
+    assert np.all(error_pts < [0.3, 0.3, 0.2]), error_pts
+    # Uncertainty shrinks from the 2 % prior.
+    assert all(std < 0.005 for std in estimate.std.values())
+    assert estimate.alarm is None
+
+
+def test_parity_test_flags_sensor_drift_but_not_clean_data(plant_model, twin_model) -> None:
+    config = EstimatorConfig(parity_window=12)
+    # Clean data: no alarm.
+    sim = _plant(plant_model, seed=5)
+    estimator = HealthEstimator(offdesign=twin_model, config=config)
+    statistics = []
+    for _ in range(20):
+        telemetry, _ = sim.step()
+        estimate = estimator.update(telemetry.to_message())
+        if estimate.parity_statistic is not None:
+            statistics.append(estimate.parity_statistic)
+    assert statistics and estimate.alarm is None
+    assert max(map(abs, statistics)) < config.parity_threshold
+
+    # Exhaust thermocouple average drifting 1 K/h.
+    sim = _plant(plant_model, drift={"TTXM": 1.0}, seed=6)
+    estimator = HealthEstimator(offdesign=twin_model, config=config)
+    for _ in range(24):
+        telemetry, _ = sim.step()
+        estimate = estimator.update(telemetry.to_message())
+        if estimate.alarm is not None:
+            break
+    assert estimate.alarm is not None
+    assert abs(estimate.alarm.statistic) > config.parity_threshold
+
+
+def test_offline_samples_only_widen_uncertainty(plant_model, twin_model) -> None:
+    sim = _plant(plant_model)
+    estimator = HealthEstimator(offdesign=twin_model)
+    telemetry, _ = sim.step()
+    first = estimator.update(telemetry.to_message())
+    assert sim.handle_command({"command": "offline_wash"}).accepted
+    estimator.on_maintenance("offline_wash")
+    telemetry, _ = sim.step()
+    offline = estimator.update(telemetry.to_message())
+    assert offline.status == NO_GAS_PATH_DATA
+    assert offline.mean["turbine_efficiency_delta"] == first.mean["turbine_efficiency_delta"]
+    # The wash re-opens compressor health uncertainty, not turbine health.
+    assert offline.std["compressor_flow_delta"] > 5 * first.std["compressor_flow_delta"]
+    assert offline.std["turbine_efficiency_delta"] < 1.01 * first.std["turbine_efficiency_delta"]
+
+
+def test_estimator_accepts_only_contract_telemetry(twin_model) -> None:
+    estimator = HealthEstimator(offdesign=twin_model)
+    message = {
+        "time": "2026-04-01T01:00:00+00:00",
+        "asset_id": "TIQ-SIM-6B03-001",
+        "seq": 1,
+        "status": "running",
+        "tags": {"AMB_T": 20.0},
+        "degradation": {"fouling_flow": -0.02},
+    }
+    with pytest.raises(ContractError):
+        estimator.update(message)
+    message.pop("degradation")
+    message["tags"]["FIRING_T"] = 1110.0
+    with pytest.raises(ContractError):
+        estimator.update(message)
+
+
+def test_isolation_names_a_sensor_only_when_the_fit_is_clear(twin_model) -> None:
+    estimator = HealthEstimator(offdesign=twin_model)
+    rng = np.random.default_rng(0)
+    # Parity signatures that change with operating point, and a residual made
+    # by a +2 K bias on TTXM.
+    signatures = rng.normal(size=(48, len(MEASURED_TAGS)))
+    ttxm = MEASURED_TAGS.index("TTXM")
+    residuals = signatures[:, ttxm] * 2.0 + rng.normal(scale=0.1, size=48)
+    alarm = estimator._isolate(residuals, signatures, statistic=9.0)
+    assert alarm.suspect == "TTXM"
+    assert alarm.bias_estimate == pytest.approx(2.0, abs=0.1)
+
+    # Signatures that do not change with operating point: no suspect named.
+    constant = np.tile(signatures[0], (48, 1))
+    residuals = constant[:, ttxm] * 2.0 + rng.normal(scale=0.1, size=48)
+    assert estimator._isolate(residuals, constant, statistic=9.0).suspect is None
+
+
+def test_excluded_sensor_is_ignored_until_restored(twin_model) -> None:
+    estimator = HealthEstimator(offdesign=twin_model)
+    estimator.exclude_sensor("TTXM")
+    with pytest.raises(ValueError):
+        estimator.exclude_sensor("DWATT")  # an input, not a measurement
+    estimator.restore_sensor("TTXM")
+    assert estimator._excluded == set()
+
+
+def test_health_service_routes_acks_and_rows(plant_model, twin_model) -> None:
+    sim = _plant(plant_model)
+    service = HealthService(HealthEstimator(offdesign=twin_model))
+    telemetry, _ = sim.step()
+    payload = json.dumps(telemetry.to_message()).encode()
+    estimate = service.on_telemetry(payload)
+    assert estimate is not None and estimate.status == UPDATED
+    rows = estimate.rows("TIQ-SIM-6B03-001")
+    assert [row[2] for row in rows] == list(HEALTH_PARAMETERS)
+    assert all(row[5] == "ge6b03-ukf-v1" for row in rows)
+    assert service.on_telemetry(b"{not json") is None
+
+    before = estimate.std["compressor_flow_delta"]
+    service.on_ack(json.dumps({"accepted": True, "command": {"command": "offline_wash"}}).encode())
+    after = np.sqrt(service.estimator.ukf.P[0, 0])
+    assert after > 5 * before

@@ -1,0 +1,167 @@
+"""Gate 4: does the estimator recover the simulator's hidden degradation?
+
+    python -m turbineiq.validation.gate4 [--hours 336] [--scenario all]
+
+Scenarios (hourly telemetry, daily load cycle between base load and 32 MW):
+
+* ``degradation_wash``: a clean unit fouls (accelerated time constant, 300 h)
+  and is washed at hour 200. The twin learns of the wash only from its own
+  accepted command, as it would in operation.
+* ``ttxm_drift``: the same, with the exhaust thermocouple average drifting
+  +0.05 K/h. The twin must raise a sensor alarm rather than read the drift as
+  degradation.
+* ``model_mismatch``: the plant uses a different compressor efficiency
+  assumption (0.88 instead of 0.86, both calibrated to the catalog), so the
+  twin's model is not the plant's model. Reported, not gated.
+
+Truth is read from the simulator here only to score the twin.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import math
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+
+from turbineiq.engineering.ge6b03 import ModelAssumptions
+from turbineiq.engineering.offdesign import Ge6b03OffDesign
+from turbineiq.plant.degradation import DegradationRates
+from turbineiq.plant.sensors import SensorModel
+from turbineiq.plant.simulator import RUNNING, PlantSimulator
+from turbineiq.twin.estimator import HEALTH_PARAMETERS, UPDATED, HealthEstimator
+
+# Gate band, in percentage points of each health delta, after the 24 h settling
+# period and outside the 12 h after a wash.
+ERROR_BAND_PTS = {
+    "compressor_flow_delta": 0.3,
+    "compressor_efficiency_delta": 0.3,
+    "turbine_efficiency_delta": 0.2,
+}
+SETTLING_H = 24
+WASH_SETTLING_H = 12
+WASH_HOUR = 200
+TTXM_DRIFT_K_PER_H = 0.05
+
+SCENARIOS = ("degradation_wash", "ttxm_drift", "model_mismatch")
+
+
+@dataclass
+class ScenarioResult:
+    scenario: str
+    hours: int
+    updates: int
+    max_abs_error_pts: dict[str, float]
+    rms_error_pts: dict[str, float]
+    final_error_pts: dict[str, float]
+    final_truth_pts: dict[str, float]
+    alarm_hour: int | None
+    alarm_drift_k: float | None
+    alarm_suspect: str | None
+    false_alarm: bool
+    gated: bool
+    passed: bool | None
+
+
+def _truth(sim: PlantSimulator) -> dict[str, float]:
+    health = sim.degradation.health()
+    return {name: getattr(health, name) for name in HEALTH_PARAMETERS}
+
+
+def run_scenario(scenario: str, hours: int = 336, seed: int = 41) -> ScenarioResult:
+    logging.disable(logging.WARNING)
+    rates = DegradationRates(fouling_time_constant_h=300.0)
+    drift = {"TTXM": TTXM_DRIFT_K_PER_H} if scenario == "ttxm_drift" else {}
+    plant_model = None
+    if scenario == "model_mismatch":
+        plant_model = Ge6b03OffDesign(
+            assumptions=ModelAssumptions(compressor_isentropic_efficiency=0.88)
+        )
+    sim = PlantSimulator(
+        start=datetime(2026, 4, 1, tzinfo=timezone.utc),
+        step_minutes=60,
+        seed=seed,
+        rates=rates,
+        offdesign=plant_model,
+        sensors=SensorModel(seed=seed, drift_per_hour=drift),
+    )
+    estimator = HealthEstimator()
+
+    errors: dict[str, list[float]] = {name: [] for name in HEALTH_PARAMETERS}
+    updates = 0
+    alarm_hour = None
+    alarm_suspect = None
+    last_wash = None
+    estimate = None
+    for hour in range(1, hours + 1):
+        if hour % 24 == 7:
+            sim.handle_command({"command": "load_setpoint", "mw": 32})
+        elif hour % 24 == 15:
+            sim.handle_command({"command": "base_load"})
+        if hour == WASH_HOUR:
+            result = sim.handle_command({"command": "offline_wash"})
+            if result.accepted:
+                estimator.on_maintenance("offline_wash")
+                last_wash = hour
+        telemetry, _ = sim.step()
+        estimate = estimator.update(telemetry.to_message())
+        if estimate.status != UPDATED:
+            continue
+        updates += 1
+        if estimate.alarm is not None and alarm_hour is None:
+            alarm_hour, alarm_suspect = hour, estimate.alarm.suspect
+        settled = hour > SETTLING_H and (
+            last_wash is None or hour > last_wash + 8 + WASH_SETTLING_H
+        )
+        if settled and telemetry.status == RUNNING:
+            truth = _truth(sim)
+            for name in HEALTH_PARAMETERS:
+                errors[name].append((estimate.mean[name] - truth[name]) * 100)
+
+    truth = _truth(sim)
+    final = {n: round((estimate.mean[n] - truth[n]) * 100, 3) for n in HEALTH_PARAMETERS}
+    max_err = {n: round(max(map(abs, e)), 3) for n, e in errors.items()}
+    rms = {n: round(math.sqrt(sum(v * v for v in e) / len(e)), 3) for n, e in errors.items()}
+    false_alarm = scenario != "ttxm_drift" and alarm_hour is not None
+
+    gated = scenario != "model_mismatch"
+    passed: bool | None = None
+    if scenario == "degradation_wash":
+        passed = not false_alarm and all(max_err[n] <= ERROR_BAND_PTS[n] for n in max_err)
+    elif scenario == "ttxm_drift":
+        # Pass if the drift is flagged before it reaches 5 K.
+        passed = alarm_hour is not None and alarm_hour * TTXM_DRIFT_K_PER_H <= 5.0
+    return ScenarioResult(
+        scenario=scenario,
+        hours=hours,
+        updates=updates,
+        max_abs_error_pts=max_err,
+        rms_error_pts=rms,
+        final_error_pts=final,
+        final_truth_pts={n: round(truth[n] * 100, 3) for n in HEALTH_PARAMETERS},
+        alarm_hour=alarm_hour,
+        alarm_drift_k=None if alarm_hour is None or not drift else alarm_hour * TTXM_DRIFT_K_PER_H,
+        alarm_suspect=alarm_suspect,
+        false_alarm=false_alarm,
+        gated=gated,
+        passed=passed,
+    )
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--hours", type=int, default=336)
+    parser.add_argument("--scenario", choices=(*SCENARIOS, "all"), default="all")
+    args = parser.parse_args(argv)
+    names = SCENARIOS if args.scenario == "all" else (args.scenario,)
+    with ProcessPoolExecutor(max_workers=len(names)) as pool:
+        results = list(pool.map(run_scenario, names, [args.hours] * len(names)))
+    for result in results:
+        print(json.dumps(asdict(result)))
+
+
+if __name__ == "__main__":
+    main()
