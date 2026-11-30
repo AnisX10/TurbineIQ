@@ -404,9 +404,22 @@ namespace TurbineIQ.EditorTools
 
         // ------------------------------------------------------------------ player
 
+        /// <summary>
+        /// The worksite has no Burst code of its own (Burst only comes in as a package dependency), so the player
+        /// build skips Burst's ahead-of-time compiler and linker. URP's jobs then run as plain managed code.
+        /// </summary>
+        static void DisableBurstAot()
+        {
+            const string path = "ProjectSettings/BurstAotSettings_StandaloneWindows.json";
+            System.IO.File.WriteAllText(path,
+                "{\n  \"MonoBehaviour\": {\n    \"Version\": 4,\n    \"EnableBurstCompilation\": false\n  }\n}\n");
+            Debug.Log("TurbineIQ: Burst AOT off for the Windows player.");
+        }
+
         [MenuItem("TurbineIQ/3. Build Windows player", priority = 3)]
         public static void BuildPlayer()
         {
+            DisableBurstAot();
             var options = new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
