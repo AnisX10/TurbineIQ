@@ -74,39 +74,80 @@ compressor-efficiency change, so it is absorbed as a −0.8 pt efficiency
 error. Real units usually have several CTD thermocouples; adding their
 spread as a measurement is the fix, and it is noted for Phase 6.
 
+## Baseline: health relative to a reference period
+
+No model matches a real unit exactly. Without correction, the twin reads any
+model-versus-machine difference as health. In the first Phase 4 gate run, a
+2-point difference in assumed compressor efficiency showed up as a steady
+2.4-point offset in estimated compressor efficiency.
+
+`twin/baseline.py` corrects for this the way performance engineers usually
+do. Over a reference period, such as commissioning or the first days after an
+overhaul, the unit is taken as the reference condition. For each measurement,
+the residual against the model at reference health is fitted as a linear
+function of the operating point:
+
+    offset = a0 + a1·(CTIM−15)/10 + a2·(DWATT−40)/10 + a3·IGV/10
+
+From then on the estimator adds that offset to the model prediction. Health
+is therefore reported **relative to the reference period**, and each
+`health_estimate` row carries the baseline in its `model_rev`, for example
+`ge6b03-ukf-v1+baseline-20260403T0000Z`.
+
+Behaviour of `twin.health_service`:
+
+* On first start it learns a baseline from 48 running samples. That needs
+  to cover the usual daily load and ambient range.
+* It saves the baseline to `data/generated/baseline/<asset>.json` and
+  reuses it on later starts.
+* `--rebaseline` discards the saved baseline, for example after an overhaul.
+
+Trade-offs:
+
+* Wear that happened before the reference period cannot be seen. The twin
+  tracks change from the reference, not absolute condition.
+* Degradation that happens during the reference period is absorbed into the
+  offset. Keep the period short and right after a known clean state.
+* The offset is linear in the operating point. A mismatch with a stronger
+  non-linear shape would leave a residual error. The gate only tests the
+  single-parameter mismatch below.
+* Washes do not re-baseline, so recoveries and permanent wear stay visible.
+
 ## Gate 4
 
 Two simulated weeks (336 hourly samples, daily cycle between base load and
-32 MW). Fouling is accelerated to a 300 h time constant, and an offline wash
-happens at hour 200. Errors are in percentage points of each health delta,
-scored after a 24 h settling period and outside the 12 h after the wash. The
-band was set before the run.
+32 MW):
+
+* Each baselined run starts with a 48 h baseline at the nominal fouling
+  rate. After that, fouling is accelerated to a 300 h time constant, and an
+  offline wash happens at hour 200.
+* Errors are in percentage points of each health delta. They are measured
+  against the true health relative to its average over the baseline period.
+* Errors are scored after a 12 h settling period, and outside the 12 h
+  after the wash.
+* The band was set before the first run.
 
 | Scenario | Flow, max / RMS | Comp. eff., max / RMS | Turb. eff., max / RMS | Sensor alarm | Result |
 |---|---|---|---|---|---|
-| `degradation_wash` (band 0.3 / 0.3 / 0.2) | 0.28 / 0.18 | 0.29 / 0.15 | 0.03 / 0.02 | none (correct) | **pass** |
-| `ttxm_drift` (+0.05 K/h; pass if flagged before 5 K) | 0.72 / 0.37 | 0.24 / 0.09 | 0.60 / 0.34 | hour 92, at 4.6 K, suspect unknown | **pass** |
-| `model_mismatch` (plant η_c 0.88, twin 0.86; not gated) | 0.52 / 0.41 | 2.60 / 2.45 | 0.79 / 0.77 | hour 212 | reported |
+| `degradation_wash` (band 0.3 / 0.3 / 0.2) | 0.22 / 0.15 | 0.26 / 0.17 | 0.03 / 0.01 | none (correct) | **pass** |
+| `ttxm_drift` (+0.05 K/h after baseline; pass if flagged before 5 K) | 0.61 / 0.32 | 0.20 / 0.08 | 0.50 / 0.28 | at 3.6 K, suspect unknown | **pass** |
+| `model_mismatch` (plant η_c 0.88, twin 0.86; same band) | 0.22 / 0.15 | 0.27 / 0.18 | 0.03 / 0.01 | none (correct) | **pass** |
+| `model_mismatch_no_baseline` (Phase 4 behaviour; not gated) | 0.52 / 0.41 | 2.60 / 2.45 | 0.79 / 0.77 | false alarm at hour 212 | reported |
 
 What this shows:
 
-* With the twin's model matching the plant, the estimator tracks fouling and
-  the wash recovery within the band. The compressor efficiency error is close
-  to the band edge (0.29 against 0.3).
-* Drift is flagged, but late: at 4.6 K, against the 5 K limit. Because the
-  drifting sensor cannot be named, it is not excluded, and the health
-  estimates are contaminated by about 0.6 points until someone checks the
-  instrument. The alarm tells the user that the estimate is not trustworthy.
-* **Model error matters most.** A 2-point difference in the assumed
-  compressor efficiency shows up as a steady offset of about 2.4 points in
-  estimated compressor efficiency. Changes (fouling rate, wash recovery) are
-  still tracked, but the absolute level is not. The parity test also fires
-  after the wash, because the mismatch varies with operating point. The fix
-  is to set a baseline from commissioning or post-wash data and report health
-  relative to it. That comes before any wash optimisation in Phase 5.
+* With the baseline, a twin whose model differs from the plant does as well
+  as one whose model matches it. Without the baseline, the same mismatch
+  gives a 2.4-point offset and a false sensor alarm after the wash.
+* Drift is flagged at 3.6 K. Because the drifting sensor cannot be named,
+  it is not excluded, and the health estimates stay contaminated by up to
+  about 0.6 points until someone checks the instrument. The alarm tells the
+  user that the estimate is not trustworthy.
+* Compressor efficiency is still the parameter closest to its band edge
+  (0.27 against 0.3).
 
 Reproduce with `python -m turbineiq.validation.gate4`. It takes about 10
-minutes, with the three scenarios running in parallel.
+minutes, with the four scenarios running in parallel.
 
 ## Solver robustness fix
 
@@ -127,9 +168,9 @@ seeds.
 
 ## Limits
 
-* **Inverse crime**: in the main gate scenarios, the plant and the twin
-  share the same model, so the error band is optimistic. The
-  `model_mismatch` scenario shows the bias when they differ.
+* **Model mismatch**: the gate tests one kind of mismatch (compressor
+  efficiency assumption). Real model error is broader, so the band
+  is still optimistic for a real unit.
 * Degradation rates and sensor noise are assumptions (see `PLANT_SIMULATOR.md`).
 * Steady-state model only. Samples taken during load ramps would need
   filtering or a transient model.

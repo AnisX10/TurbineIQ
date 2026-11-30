@@ -2,17 +2,21 @@
 
     python -m turbineiq.validation.gate4 [--hours 336] [--scenario all]
 
-Scenarios (hourly telemetry, daily load cycle between base load and 32 MW):
+Scenarios (hourly telemetry, daily load cycle between base load and 32 MW).
+Each run starts with a 48 h baseline at the nominal fouling rate; fouling is
+then accelerated (300 h time constant) and the unit is washed at hour 200.
+The twin learns of the wash only from its own accepted command. Health is
+scored relative to the true state averaged over the baseline period.
 
-* ``degradation_wash``: a clean unit fouls (accelerated time constant, 300 h)
-  and is washed at hour 200. The twin learns of the wash only from its own
-  accepted command, as it would in operation.
-* ``ttxm_drift``: the same, with the exhaust thermocouple average drifting
-  +0.05 K/h. The twin must raise a sensor alarm rather than read the drift as
-  degradation.
+* ``degradation_wash``: the twin's model matches the plant.
+* ``ttxm_drift``: as above, with the exhaust thermocouple average drifting
+  +0.05 K/h from the end of the baseline. The twin must raise a sensor alarm
+  rather than read the drift as degradation.
 * ``model_mismatch``: the plant uses a different compressor efficiency
   assumption (0.88 instead of 0.86, both calibrated to the catalog), so the
-  twin's model is not the plant's model. Reported, not gated.
+  twin's model is not the plant's model. Gated like ``degradation_wash``.
+* ``model_mismatch_no_baseline``: the same mismatch without a baseline, as
+  in Phase 4. Reported, not gated.
 
 Truth is read from the simulator here only to score the twin.
 """
@@ -32,7 +36,7 @@ from turbineiq.engineering.offdesign import Ge6b03OffDesign
 from turbineiq.plant.degradation import DegradationRates
 from turbineiq.plant.sensors import SensorModel
 from turbineiq.plant.simulator import RUNNING, PlantSimulator
-from turbineiq.twin.estimator import HEALTH_PARAMETERS, UPDATED, HealthEstimator
+from turbineiq.twin.estimator import BASELINING, HEALTH_PARAMETERS, UPDATED, HealthEstimator
 
 # Gate band, in percentage points of each health delta, after the 24 h settling
 # period and outside the 12 h after a wash.
@@ -46,7 +50,9 @@ WASH_SETTLING_H = 12
 WASH_HOUR = 200
 TTXM_DRIFT_K_PER_H = 0.05
 
-SCENARIOS = ("degradation_wash", "ttxm_drift", "model_mismatch")
+SCENARIOS = ("degradation_wash", "ttxm_drift", "model_mismatch", "model_mismatch_no_baseline")
+BASELINE_H = 48
+ACCELERATED = DegradationRates(fouling_time_constant_h=300.0)
 
 
 @dataclass
@@ -73,10 +79,10 @@ def _truth(sim: PlantSimulator) -> dict[str, float]:
 
 def run_scenario(scenario: str, hours: int = 336, seed: int = 41) -> ScenarioResult:
     logging.disable(logging.WARNING)
-    rates = DegradationRates(fouling_time_constant_h=300.0)
+    use_baseline = scenario != "model_mismatch_no_baseline"
     drift = {"TTXM": TTXM_DRIFT_K_PER_H} if scenario == "ttxm_drift" else {}
     plant_model = None
-    if scenario == "model_mismatch":
+    if scenario.startswith("model_mismatch"):
         plant_model = Ge6b03OffDesign(
             assumptions=ModelAssumptions(compressor_isentropic_efficiency=0.88)
         )
@@ -84,18 +90,28 @@ def run_scenario(scenario: str, hours: int = 336, seed: int = 41) -> ScenarioRes
         start=datetime(2026, 4, 1, tzinfo=timezone.utc),
         step_minutes=60,
         seed=seed,
-        rates=rates,
+        # Nominal fouling while the baseline is taken, accelerated afterwards.
+        rates=DegradationRates(),
         offdesign=plant_model,
-        sensors=SensorModel(seed=seed, drift_per_hour=drift),
+        sensors=SensorModel(
+            seed=seed, drift_per_hour=drift, drift_start_h=BASELINE_H if use_baseline else 0.0
+        ),
     )
     estimator = HealthEstimator()
+    if use_baseline:
+        estimator.begin_baseline(BASELINE_H)
+    else:
+        sim.rates = ACCELERATED
 
     errors: dict[str, list[float]] = {name: [] for name in HEALTH_PARAMETERS}
+    reference_samples: list[dict[str, float]] = []
+    reference = dict.fromkeys(HEALTH_PARAMETERS, 0.0)
     updates = 0
     alarm_hour = None
     alarm_suspect = None
     last_wash = None
     estimate = None
+    scoring_from = (BASELINE_H if use_baseline else 0) + SETTLING_H
     for hour in range(1, hours + 1):
         if hour % 24 == 7:
             sim.handle_command({"command": "load_setpoint", "mw": 32})
@@ -108,32 +124,49 @@ def run_scenario(scenario: str, hours: int = 336, seed: int = 41) -> ScenarioRes
                 last_wash = hour
         telemetry, _ = sim.step()
         estimate = estimator.update(telemetry.to_message())
+        if estimate.status == BASELINING:
+            reference_samples.append(_truth(sim))
+            continue
+        if reference_samples and sim.rates is not ACCELERATED:
+            # Baseline just completed: score against truth relative to it.
+            reference_samples.append(_truth(sim))
+            reference = {
+                n: sum(r[n] for r in reference_samples) / len(reference_samples)
+                for n in HEALTH_PARAMETERS
+            }
+            sim.rates = ACCELERATED
         if estimate.status != UPDATED:
             continue
         updates += 1
         if estimate.alarm is not None and alarm_hour is None:
             alarm_hour, alarm_suspect = hour, estimate.alarm.suspect
-        settled = hour > SETTLING_H and (
+        settled = hour > scoring_from and (
             last_wash is None or hour > last_wash + 8 + WASH_SETTLING_H
         )
         if settled and telemetry.status == RUNNING:
             truth = _truth(sim)
             for name in HEALTH_PARAMETERS:
-                errors[name].append((estimate.mean[name] - truth[name]) * 100)
+                errors[name].append((estimate.mean[name] - truth[name] + reference[name]) * 100)
 
     truth = _truth(sim)
-    final = {n: round((estimate.mean[n] - truth[n]) * 100, 3) for n in HEALTH_PARAMETERS}
+    final = {
+        n: round((estimate.mean[n] - truth[n] + reference[n]) * 100, 3) for n in HEALTH_PARAMETERS
+    }
     max_err = {n: round(max(map(abs, e)), 3) for n, e in errors.items()}
     rms = {n: round(math.sqrt(sum(v * v for v in e) / len(e)), 3) for n, e in errors.items()}
     false_alarm = scenario != "ttxm_drift" and alarm_hour is not None
+    drift_start = BASELINE_H if use_baseline else 0
+    alarm_drift = (
+        None if alarm_hour is None or not drift else (alarm_hour - drift_start) * TTXM_DRIFT_K_PER_H
+    )
 
-    gated = scenario != "model_mismatch"
+    gated = use_baseline
     passed: bool | None = None
-    if scenario == "degradation_wash":
+    if scenario in ("degradation_wash", "model_mismatch"):
         passed = not false_alarm and all(max_err[n] <= ERROR_BAND_PTS[n] for n in max_err)
     elif scenario == "ttxm_drift":
         # Pass if the drift is flagged before it reaches 5 K.
-        passed = alarm_hour is not None and alarm_hour * TTXM_DRIFT_K_PER_H <= 5.0
+        passed = alarm_drift is not None and alarm_drift <= 5.0
     return ScenarioResult(
         scenario=scenario,
         hours=hours,
@@ -141,9 +174,9 @@ def run_scenario(scenario: str, hours: int = 336, seed: int = 41) -> ScenarioRes
         max_abs_error_pts=max_err,
         rms_error_pts=rms,
         final_error_pts=final,
-        final_truth_pts={n: round(truth[n] * 100, 3) for n in HEALTH_PARAMETERS},
+        final_truth_pts={n: round((truth[n] - reference[n]) * 100, 3) for n in HEALTH_PARAMETERS},
         alarm_hour=alarm_hour,
-        alarm_drift_k=None if alarm_hour is None or not drift else alarm_hour * TTXM_DRIFT_K_PER_H,
+        alarm_drift_k=alarm_drift,
         alarm_suspect=alarm_suspect,
         false_alarm=false_alarm,
         gated=gated,
