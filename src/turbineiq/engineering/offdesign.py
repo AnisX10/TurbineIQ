@@ -24,6 +24,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 
 from scipy.optimize import brentq
+from tespy.tools.characteristics import CharLine, CharMap
 
 from .ge6b03 import (
     CalibrationResult,
@@ -31,6 +32,8 @@ from .ge6b03 import (
     ModelAssumptions,
     OperatingPoint,
     calibrate_to_catalog,
+    pressure_ratio_map,
+    smooth_efficiency_map,
 )
 
 BASE_LOAD = "base_load"
@@ -45,6 +48,36 @@ class ControlLimits:
     firing_temperature_limit_c: float
     max_igv_closure_deg: float = 28.0
     minimum_firing_temperature_c: float = 850.0
+
+
+@dataclass(frozen=True)
+class HealthState:
+    """Component health as fractional changes from the new-and-clean machine.
+
+    ``compressor_flow_delta=-0.03`` means the compressor passes 3 % less
+    corrected flow at the same corrected speed (fouling). Efficiency deltas
+    scale the isentropic efficiency (``-0.02`` = 2 % lower). The inlet loss is
+    the inlet filter pressure drop in mbar.
+    """
+
+    compressor_flow_delta: float = 0.0
+    compressor_efficiency_delta: float = 0.0
+    turbine_efficiency_delta: float = 0.0
+    inlet_pressure_loss_mbar: float = 0.0
+
+    def __post_init__(self) -> None:
+        for name in (
+            "compressor_flow_delta",
+            "compressor_efficiency_delta",
+            "turbine_efficiency_delta",
+        ):
+            if not -0.3 < getattr(self, name) < 0.1:
+                raise ValueError(f"{name} is outside the supported range (-0.3, 0.1)")
+        if not 0 <= self.inlet_pressure_loss_mbar < 100:
+            raise ValueError("inlet_pressure_loss_mbar must be in [0, 100)")
+
+
+NEW_AND_CLEAN = HealthState()
 
 
 @dataclass(frozen=True)
@@ -79,6 +112,29 @@ class Ge6b03OffDesign:
             firing_temperature_limit_c=self.calibration.parameters.firing_temperature_c
         )
         self._warm = False
+        self._turbine_char = self._gas_path.turbine.eta_s_char.char_func
+        self.health = NEW_AND_CLEAN
+
+    def apply_health(self, health: HealthState) -> None:
+        """Degrade (or restore) the component characteristics used off-design."""
+
+        k = self._gas_path.assumptions.speed_flow_sensitivity
+        pr_map = pressure_ratio_map(k)
+        eta_map = smooth_efficiency_map(speed_flow_sensitivity=k)
+        flow = 1.0 + health.compressor_flow_delta
+        self._gas_path.compressor.set_attr(
+            char_map_pr=CharMap(x=pr_map.x, y=pr_map.y * flow, z=pr_map.z),
+            char_map_eta_s=CharMap(
+                x=eta_map.x,
+                y=eta_map.y * flow,
+                z=eta_map.z * (1.0 + health.compressor_efficiency_delta),
+            ),
+        )
+        line = self._turbine_char
+        self._gas_path.turbine.set_attr(
+            eta_s_char=CharLine(x=line.x, y=line.y * (1.0 + health.turbine_efficiency_delta))
+        )
+        self.health = health
 
     # -- raw off-design solve -------------------------------------------------
 
@@ -114,7 +170,10 @@ class Ge6b03OffDesign:
             raise ValueError("net_output_mw must be greater than zero")
 
         gp = self._gas_path
-        gp.c_inlet.set_attr(T=ambient_temperature_c, p=ambient_pressure_bar)
+        inlet_pressure = ambient_pressure_bar - self.health.inlet_pressure_loss_mbar / 1000.0
+        gp.c_inlet.set_attr(T=ambient_temperature_c, p=inlet_pressure)
+        # The stack discharges to ambient even when the inlet filter loses pressure.
+        gp.c_exhaust.set_attr(p=ambient_pressure_bar)
         gp.compressor.set_attr(igva="var" if igv_closure_deg is None else igv_closure_deg)
         gp.c_firing.set_attr(T=firing_temperature_c)
         gp.e_grid.set_attr(E=net_output_mw)
@@ -139,8 +198,7 @@ class Ge6b03OffDesign:
         return OffDesignPoint(
             point=point,
             igv_closure_deg=float(gp.compressor.igva.val),
-            pressure_ratio=point.compressor_discharge_pressure_bar
-            / float(gp.c_inlet.p.val),
+            pressure_ratio=point.compressor_discharge_pressure_bar / inlet_pressure,
             compressor_isentropic_efficiency=float(gp.compressor.eta_s.val),
             turbine_isentropic_efficiency=float(gp.turbine.eta_s.val),
             mode=mode,

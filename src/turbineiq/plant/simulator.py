@@ -1,0 +1,261 @@
+"""The simulated 6B.03 unit: hidden degradation, simple control, sensors.
+
+Each ``step()`` advances simulated time, evolves the hidden degradation,
+solves the off-design physics with that degradation applied, and returns two
+records:
+
+* ``Telemetry``: noisy sensor readings, the only thing that leaves the plant
+  on the bus;
+* ``TruthRecord``: the hidden state, written to a separate file for scoring
+  the twin later. The twin must never read it.
+
+Commands come from a fixed allowlist and act on this simulator only.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta, timezone
+
+from turbineiq.engineering.offdesign import Ge6b03OffDesign, OffDesignPoint
+
+from .degradation import (
+    DegradationRates,
+    DegradationState,
+    advance,
+    filter_change,
+    offline_wash,
+)
+from .sensors import TAGS, SensorModel
+
+ASSET_ID = "TIQ-SIM-6B03-001"
+
+RUNNING = "running"
+OFFLINE_WASH = "offline_wash"
+FILTER_CHANGE = "filter_change"
+SOLVER_FAULT = "solver_fault"
+
+# Ambient-only tags are still published while the unit is offline.
+AMBIENT_TAGS = ("AMB_T", "AMB_P", "FILTER_DP")
+
+
+@dataclass(frozen=True)
+class AmbientProfile:
+    """Deterministic hot-desert ambient: seasonal plus diurnal sine waves.
+
+    Defaults are illustrative for an inland North African site, not measured
+    data for any specific location.
+    """
+
+    annual_mean_c: float = 22.0
+    seasonal_amplitude_k: float = 11.0
+    hottest_day_of_year: int = 200
+    diurnal_amplitude_k: float = 7.0
+    hottest_hour: float = 15.0
+    pressure_bar: float = 0.995
+
+    def temperature_c(self, when: datetime) -> float:
+        day = when.timetuple().tm_yday + when.hour / 24.0
+        hour = when.hour + when.minute / 60.0
+        seasonal = math.cos(2 * math.pi * (day - self.hottest_day_of_year) / 365.25)
+        diurnal = math.cos(2 * math.pi * (hour - self.hottest_hour) / 24.0)
+        return (
+            self.annual_mean_c
+            + self.seasonal_amplitude_k * seasonal
+            + self.diurnal_amplitude_k * diurnal
+        )
+
+
+@dataclass(frozen=True)
+class CommandSpec:
+    duration_h: float = 0.0
+    needs_mw: bool = False
+
+
+# The complete list of things anyone can ask the simulated unit to do.
+COMMANDS: dict[str, CommandSpec] = {
+    "offline_wash": CommandSpec(duration_h=8.0),
+    "filter_change": CommandSpec(duration_h=4.0),
+    "load_setpoint": CommandSpec(needs_mw=True),
+    "base_load": CommandSpec(),
+}
+
+# Load set points below this are refused: the modelled turndown is about 40 %
+# of rating at ISO and rises on hot days.
+MIN_SETPOINT_MW = 22.0
+
+
+@dataclass(frozen=True)
+class CommandResult:
+    command: dict
+    accepted: bool
+    reason: str
+
+
+@dataclass(frozen=True)
+class Telemetry:
+    time: datetime
+    asset_id: str
+    seq: int
+    status: str
+    tags: dict[str, float]
+
+    def to_message(self) -> dict:
+        return {
+            "time": self.time.isoformat(),
+            "asset_id": self.asset_id,
+            "seq": self.seq,
+            "status": self.status,
+            "tags": dict(self.tags),
+        }
+
+
+@dataclass(frozen=True)
+class TruthRecord:
+    time: datetime
+    seq: int
+    status: str
+    degradation: dict[str, float]
+    true_tags: dict[str, float]
+    firing_temperature_c: float | None = None
+    net_efficiency_lhv: float | None = None
+    mode: str | None = None
+
+    def to_dict(self) -> dict:
+        payload = asdict(self)
+        payload["time"] = self.time.isoformat()
+        return payload
+
+
+@dataclass
+class PlantSimulator:
+    asset_id: str = ASSET_ID
+    start: datetime = field(default_factory=lambda: datetime(2026, 1, 1, tzinfo=timezone.utc))
+    step_minutes: float = 15.0
+    seed: int = 7
+    rates: DegradationRates = field(default_factory=DegradationRates)
+    ambient: AmbientProfile = field(default_factory=AmbientProfile)
+    offdesign: Ge6b03OffDesign | None = None
+    sensors: SensorModel | None = None
+    degradation: DegradationState | None = None
+
+    def __post_init__(self) -> None:
+        if self.step_minutes <= 0:
+            raise ValueError("step_minutes must be greater than zero")
+        if self.start.tzinfo is None:
+            raise ValueError("start must be timezone-aware")
+        self.offdesign = self.offdesign or Ge6b03OffDesign()
+        self.sensors = self.sensors or SensorModel(seed=self.seed)
+        self.degradation = self.degradation or DegradationState(
+            filter_dp_mbar=self.rates.filter_clean_dp_mbar
+        )
+        self.time = self.start
+        self.seq = 0
+        self.status = RUNNING
+        self.offline_until: datetime | None = None
+        self.load_setpoint_mw: float | None = None  # None = base load
+
+    # -- commands -------------------------------------------------------------
+
+    def handle_command(self, command: dict) -> CommandResult:
+        """Apply one allowlisted command. Anything else is refused."""
+
+        name = command.get("command") if isinstance(command, dict) else None
+        spec = COMMANDS.get(name) if isinstance(name, str) else None
+        if spec is None:
+            return CommandResult(command, False, f"unknown command {name!r}")
+        if set(command) - {"command", "mw", "request_id"}:
+            return CommandResult(command, False, "unexpected fields in command")
+
+        if name in (OFFLINE_WASH, FILTER_CHANGE):
+            if self.status in (OFFLINE_WASH, FILTER_CHANGE):
+                return CommandResult(command, False, f"unit already offline ({self.status})")
+            if name == OFFLINE_WASH:
+                self.degradation = offline_wash(self.degradation, self.rates)
+            else:
+                self.degradation = filter_change(self.degradation, self.rates)
+            self.status = name
+            self.offline_until = self.time + timedelta(hours=spec.duration_h)
+            return CommandResult(command, True, f"offline for {spec.duration_h:g} h")
+
+        if name == "load_setpoint":
+            mw = command.get("mw")
+            if isinstance(mw, bool) or not isinstance(mw, (int, float)) or not math.isfinite(mw):
+                return CommandResult(command, False, "mw must be a number")
+            if mw < MIN_SETPOINT_MW:
+                return CommandResult(
+                    command, False, f"set point below {MIN_SETPOINT_MW:g} MW is refused"
+                )
+            self.load_setpoint_mw = float(mw)
+            return CommandResult(command, True, f"load set point {mw:g} MW")
+
+        self.load_setpoint_mw = None
+        return CommandResult(command, True, "base load")
+
+    # -- time step ------------------------------------------------------------
+
+    def step(self) -> tuple[Telemetry, TruthRecord]:
+        hours = self.step_minutes / 60.0
+        self.time = self.time + timedelta(minutes=self.step_minutes)
+        self.seq += 1
+        self.sensors.tick(hours)
+
+        if self.offline_until is not None and self.time >= self.offline_until:
+            self.status = RUNNING
+            self.offline_until = None
+
+        ambient_c = self.ambient.temperature_c(self.time)
+        ambient_bar = self.ambient.pressure_bar
+        point: OffDesignPoint | None = None
+        status = self.status
+        if status == RUNNING:
+            self.degradation = advance(self.degradation, hours, self.rates)
+            self.offdesign.apply_health(self.degradation.health())
+            try:
+                if self.load_setpoint_mw is None:
+                    point = self.offdesign.base_load(ambient_c, ambient_bar)
+                else:
+                    point = self.offdesign.dispatch(self.load_setpoint_mw, ambient_c, ambient_bar)
+            except (RuntimeError, ValueError):
+                status = SOLVER_FAULT
+
+        truth_tags = self._true_tags(ambient_c, ambient_bar, point)
+        readings = self.sensors.measure_subset(truth_tags)
+        telemetry = Telemetry(self.time, self.asset_id, self.seq, status, readings)
+        truth = TruthRecord(
+            time=self.time,
+            seq=self.seq,
+            status=status,
+            degradation=asdict(self.degradation),
+            true_tags=truth_tags,
+            firing_temperature_c=None if point is None else point.point.firing_temperature_c,
+            net_efficiency_lhv=None if point is None else point.point.net_efficiency_lhv,
+            mode=None if point is None else point.mode,
+        )
+        return telemetry, truth
+
+    def _true_tags(
+        self, ambient_c: float, ambient_bar: float, state: OffDesignPoint | None
+    ) -> dict[str, float]:
+        values = {
+            "AMB_T": ambient_c,
+            "AMB_P": ambient_bar,
+            "FILTER_DP": self.degradation.filter_dp_mbar,
+        }
+        if state is None:
+            return values
+        p = state.point
+        values.update(
+            {
+                "CTIM": p.compressor_inlet_temperature_c,
+                "CTD": p.compressor_discharge_temperature_c,
+                "CPD": p.compressor_discharge_pressure_bar,
+                "IGV": state.igv_closure_deg,
+                "FUEL_FLOW": p.fuel_mass_flow_kg_s,
+                "TTXM": p.exhaust_temperature_c,
+                "DWATT": p.net_output_mw,
+            }
+        )
+        assert set(values) <= set(TAGS)
+        return values
