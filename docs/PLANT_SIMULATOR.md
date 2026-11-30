@@ -35,7 +35,7 @@ docker exec turbineiq-mosquitto mosquitto_pub -t turbineiq/TIQ-SIM-6B03-001/comm
 | Ambient | Seasonal and diurnal sine waves; mean 22 °C, ±11 K seasonal, ±7 K diurnal, 0.995 bar | Illustrative inland desert site, not measured data |
 | Compressor fouling | Exponential approach to −3.5 % flow and −2.5 % efficiency, time constant 1,200 fired hours; an offline wash removes 85 % | Assumed rates, chosen to show visible effects within weeks |
 | Non-recoverable wear | Compressor efficiency −0.04 % and turbine efficiency −0.06 % per 1,000 fired hours | Assumed |
-| Inlet filter | 5 mbar clean, +0.006 mbar/h, capped at 25 mbar; lowers compressor inlet pressure | Assumed |
+| Inlet filter | 5 mbar clean; ΔP = 5 + 6·(exp(h/2000) − 1) mbar after h clean-equivalent fired hours (depth loading, then a dust cake), about 20 mbar at 2500 h; no cap. At 35 mbar the unit trips: filter change plus 8 h unplanned restart (12 h offline). Lowers compressor inlet pressure | Assumed |
 | Physics | Phase 2 TESPy off-design model with the degradation applied to the compressor map and turbine efficiency characteristic | Gate 2 model |
 | Control | Base load, or the Phase 2 IGV-then-firing-temperature logic for a load set point | Simplified, not Mark VIe logic |
 | Sensors | 10 tags with Gaussian noise (seeded), optional linear drift per tag | Noise levels are typical orders of magnitude, not a specific instrument spec |

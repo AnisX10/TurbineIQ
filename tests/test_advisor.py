@@ -31,12 +31,17 @@ class StubLossModel:
     def __init__(self, margin_per_h=800.0, per_mbar=2.0):
         self.economics = Economics()
         self._sens = Sensitivity(margin_per_h, GRADIENT, per_mbar)
+        self.loads = []
 
-    def sensitivity(self, ambient_c, ambient_bar):
+    def sensitivity(self, ambient_c, ambient_bar, load_mw=None):
+        self.loads.append(load_mw)
+        if load_mw is not None:
+            # Part load: the output is held, so fouling costs only fuel.
+            return Sensitivity(300.0, GRADIENT / 4, self._sens.d_margin_d_filter / 4, load_mw)
         return self._sens
 
-    def downtime_cost(self, hours, ambient_c, ambient_bar):
-        return self._sens.margin_per_h * hours
+    def downtime_cost(self, hours, ambient_c, ambient_bar, load_mw=None):
+        return self.sensitivity(ambient_c, ambient_bar, load_mw).margin_per_h * hours
 
 
 def _estimate(hour, flow=0.0, eta_c=0.0, eta_t=0.0, status=UPDATED):
@@ -52,8 +57,8 @@ def _estimate(hour, flow=0.0, eta_c=0.0, eta_t=0.0, status=UPDATED):
     )
 
 
-def _tags(dp=5.0):
-    return {"AMB_T": 25.0, "AMB_P": 0.995, "FILTER_DP": dp}
+def _tags(dp=5.0, igv=0.0, mw=42.0):
+    return {"AMB_T": 25.0, "AMB_P": 0.995, "FILTER_DP": dp, "IGV": igv, "DWATT": mw}
 
 
 def test_economics_margin() -> None:
@@ -112,6 +117,33 @@ def test_filter_change_recommended_from_measured_pressure_drop() -> None:
         dp = 5.0 + 0.006 * hour
         kinds += [r.kind for r in advisor.update(_estimate(hour), _tags(dp))]
     assert kinds == [FILTER]
+
+
+def test_part_load_prices_losses_at_the_held_output() -> None:
+    model = StubLossModel()
+    base = MaintenanceAdvisor(model, AdvisorConfig(loss_smoothing_h=1))
+    part = MaintenanceAdvisor(StubLossModel(), AdvisorConfig(loss_smoothing_h=1))
+    for hour in range(0, 200, 4):
+        base.update(_estimate(hour, -0.01, -0.01), _tags())
+        part.update(_estimate(hour, -0.01, -0.01), _tags(igv=12.0, mw=30.4))
+    assert model.loads[-1] is None
+    assert part.loss_model.loads[-1] == pytest.approx(30.4)
+    assert part.last_figures["operating_point"] == "part load 30 MW"
+    # Same fouling, a quarter of the cost per hour at this (stub) part load.
+    assert part.last_figures["wash_loss_rate_usd_h"] == pytest.approx(
+        base.last_figures["wash_loss_rate_usd_h"] / 4
+    )
+    # Downtime at part load forgoes less margin.
+    assert part.last_figures["wash_cost_usd"] < base.last_figures["wash_cost_usd"]
+
+
+def test_filter_change_recommended_at_the_pressure_limit_whatever_the_cost() -> None:
+    # A filter so cheap to run dirty that the cost rule would wait for ever.
+    advisor = MaintenanceAdvisor(StubLossModel(per_mbar=0.0), AdvisorConfig(loss_smoothing_h=1))
+    assert advisor.update(_estimate(0), _tags(29.9)) == []
+    (rec,) = advisor.update(_estimate(4), _tags(30.0))
+    assert rec.kind == FILTER and "30 mbar limit" in rec.justification
+    assert advisor.update(_estimate(8), _tags(31.0)) == []  # not repeated while pending
 
 
 def test_rejected_recommendation_can_be_raised_again() -> None:

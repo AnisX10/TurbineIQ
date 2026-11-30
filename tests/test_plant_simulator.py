@@ -22,6 +22,7 @@ from turbineiq.plant.degradation import (
 from turbineiq.plant.sensors import TAGS, SensorModel
 from turbineiq.plant.simulator import (
     AMBIENT_TAGS,
+    FILTER_TRIP,
     OFFLINE_WASH,
     RUNNING,
     AmbientProfile,
@@ -52,12 +53,28 @@ def test_fouling_approaches_asymptote_and_wash_recovers_most_of_it() -> None:
     state = advance(DegradationState(), 5 * rates.fouling_time_constant_h, rates)
     assert state.fouling_flow == pytest.approx(rates.fouling_flow_asymptote, rel=0.01)
     assert state.compressor_wear < 0 and state.turbine_wear < 0
-    assert state.filter_dp_mbar == rates.filter_dp_max_mbar
+    assert state.filter_dp_mbar > rates.filter_dp_trip_mbar  # no cap: the simulator trips
 
     washed = offline_wash(state, rates)
     assert washed.fouling_flow == pytest.approx(state.fouling_flow * rates.wash_residual_fraction)
     assert washed.compressor_wear == state.compressor_wear  # wear is not recoverable
     assert filter_change(washed, rates).filter_dp_mbar == rates.filter_clean_dp_mbar
+
+
+def test_filter_pressure_drop_accelerates_and_does_not_depend_on_step_size() -> None:
+    rates = DegradationRates()
+    dp = [rates.filter_dp(h) for h in (0, 1000, 2000, 3000)]
+    rises = [b - a for a, b in zip(dp, dp[1:], strict=False)]
+    assert rises[0] < rises[1] < rises[2]  # dust cake: each 1000 h costs more
+    assert rates.filter_dp(2500) == pytest.approx(20.0, abs=0.5)  # the common alarm
+    one = advance(DegradationState(), 1800, rates)
+    many = DegradationState()
+    for _ in range(450):
+        many = advance(many, 4, rates)
+    assert many.filter_dp_mbar == pytest.approx(one.filter_dp_mbar, rel=1e-9)
+    # A dust season loads the filter faster, by the same dust-held measure.
+    dusty = advance(DegradationState(), 600, rates, environment_multiplier=3.0)
+    assert dusty.filter_dp_mbar == pytest.approx(one.filter_dp_mbar, rel=1e-9)
 
 
 def test_degradation_is_monotonic_and_rejects_negative_time() -> None:
@@ -198,6 +215,25 @@ def test_offline_wash_stops_firing_and_recovers_output(offdesign) -> None:
     )
     fouled = sim.offdesign.base_load(after.true_tags["AMB_T"], 0.995).point.net_output_mw
     assert after.true_tags["DWATT"] > fouled + 0.5
+
+
+def test_high_filter_pressure_drop_trips_the_unit(offdesign) -> None:
+    rates = DegradationRates()
+    sim = PlantSimulator(
+        offdesign=offdesign,
+        start=datetime(2026, 7, 1, tzinfo=timezone.utc),
+        degradation=DegradationState(filter_dp_mbar=rates.filter_dp_trip_mbar - 0.01),
+        step_minutes=240,
+    )
+    statuses = []
+    for _ in range(4):
+        telemetry, truth = sim.step()
+        statuses.append(telemetry.status)
+        if telemetry.status == FILTER_TRIP:
+            assert not sim.handle_command({"command": "offline_wash"}).accepted
+    # 4 h change + 8 h unplanned restart = three 4 h samples offline.
+    assert statuses == [FILTER_TRIP, FILTER_TRIP, FILTER_TRIP, RUNNING]
+    assert truth.degradation["filter_dp_mbar"] < rates.filter_clean_dp_mbar + 0.1
 
 
 # -- ingest ------------------------------------------------------------------

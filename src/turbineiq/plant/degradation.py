@@ -25,13 +25,34 @@ class DegradationRates:
     # Non-recoverable wear, linear per 1000 fired hours.
     compressor_efficiency_wear_per_kh: float = -0.0004
     turbine_efficiency_wear_per_kh: float = -0.0006
-    # Inlet filter loading (desert dust loads filters quickly).
+    # Inlet filter loading (desert dust loads filters quickly). Pressure drop
+    # against dust held, in clean-equivalent fired hours m:
+    #     dP = clean + s * m_c * (exp(m / m_c) - 1)
+    # Depth loading first (slope s), then a dust cake that makes dP climb
+    # faster and faster. With these values the filter reaches the common
+    # 20 mbar alarm after about 2500 h, as the earlier linear model did, but
+    # 30 mbar about 800 h later instead of 1700 h. Shape and values are
+    # assumptions, not a vendor curve.
     filter_clean_dp_mbar: float = 5.0
-    filter_loading_mbar_per_h: float = 0.006
-    filter_dp_max_mbar: float = 25.0
+    filter_loading_mbar_per_h: float = 0.003
+    filter_cake_h: float = 2000.0
+    # Protection: at this pressure drop the unit trips and the filter must be
+    # changed (an unplanned outage; see the simulator).
+    filter_dp_trip_mbar: float = 35.0
     # Optional dust season: (first day of year, last day of year, multiplier
     # on fouling and filter loading rates). None = the same all year.
     dust_season: tuple[int, int, float] | None = None
+
+    def filter_dp(self, loading_h: float) -> float:
+        s, m_c = self.filter_loading_mbar_per_h, self.filter_cake_h
+        return self.filter_clean_dp_mbar + s * m_c * math.expm1(max(loading_h, 0.0) / m_c)
+
+    def filter_loading(self, dp_mbar: float) -> float:
+        """Dust held (clean-equivalent hours) for a pressure drop; inverse of filter_dp."""
+
+        s, m_c = self.filter_loading_mbar_per_h, self.filter_cake_h
+        rise = max(dp_mbar - self.filter_clean_dp_mbar, 0.0)
+        return m_c * math.log1p(rise / (s * m_c))
 
     def season_multiplier(self, day_of_year: int) -> float:
         if self.dust_season is None:
@@ -92,10 +113,9 @@ def advance(
         + rates.compressor_efficiency_wear_per_kh * fired_hours / 1000.0,
         turbine_wear=state.turbine_wear
         + rates.turbine_efficiency_wear_per_kh * fired_hours / 1000.0,
-        filter_dp_mbar=min(
-            rates.filter_dp_max_mbar,
-            state.filter_dp_mbar
-            + rates.filter_loading_mbar_per_h * fired_hours * environment_multiplier,
+        # The pressure drop is the state: recover the dust held, add, convert back.
+        filter_dp_mbar=rates.filter_dp(
+            rates.filter_loading(state.filter_dp_mbar) + fired_hours * environment_multiplier
         ),
         fired_hours=state.fired_hours + fired_hours,
     )

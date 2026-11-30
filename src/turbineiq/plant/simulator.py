@@ -35,6 +35,10 @@ RUNNING = "running"
 OFFLINE_WASH = "offline_wash"
 FILTER_CHANGE = "filter_change"
 SOLVER_FAULT = "solver_fault"
+# Protection trip on high inlet filter pressure drop: the unit stops, the
+# filter is changed, and the restart takes longer than a planned change.
+FILTER_TRIP = "filter_trip"
+TRIP_EXTRA_OUTAGE_H = 8.0
 
 # Ambient-only tags are still published while the unit is offline.
 AMBIENT_TAGS = ("AMB_T", "AMB_P", "FILTER_DP")
@@ -169,7 +173,7 @@ class PlantSimulator:
             return CommandResult(command, False, "unexpected fields in command")
 
         if name in (OFFLINE_WASH, FILTER_CHANGE):
-            if self.status in (OFFLINE_WASH, FILTER_CHANGE):
+            if self.status in (OFFLINE_WASH, FILTER_CHANGE, FILTER_TRIP):
                 return CommandResult(command, False, f"unit already offline ({self.status})")
             if name == OFFLINE_WASH:
                 self.degradation = offline_wash(self.degradation, self.rates)
@@ -214,6 +218,10 @@ class PlantSimulator:
         if status == RUNNING:
             multiplier = self.rates.season_multiplier(self.time.timetuple().tm_yday)
             self.degradation = advance(self.degradation, hours, self.rates, multiplier)
+            if self.degradation.filter_dp_mbar >= self.rates.filter_dp_trip_mbar:
+                self._trip()
+                status = self.status
+        if status == RUNNING:
             self.offdesign.apply_health(self.degradation.health())
             try:
                 if self.load_setpoint_mw is None:
@@ -237,6 +245,17 @@ class PlantSimulator:
             mode=None if point is None else point.mode,
         )
         return telemetry, truth
+
+    def _trip(self) -> None:
+        """High filter pressure drop: unplanned stop, filter change, restart."""
+
+        self.degradation = filter_change(self.degradation, self.rates)
+        self.status = FILTER_TRIP
+        hours = COMMANDS[FILTER_CHANGE].duration_h + TRIP_EXTRA_OUTAGE_H
+        # The trip happens during this sample's interval, so this sample is
+        # already offline and the outage counts from the interval's start.
+        interval_start = self.time - timedelta(minutes=self.step_minutes)
+        self.offline_until = interval_start + timedelta(hours=hours)
 
     def _true_tags(
         self, ambient_c: float, ambient_bar: float, state: OffDesignPoint | None
