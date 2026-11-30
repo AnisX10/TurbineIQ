@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LiveHealth, LiveSnapshot, LiveTelemetry } from '../../types'
-import { HISTORY, filterTone, healthTone, liveComponents, percent, reduceLive } from './liveLogic'
+import { HISTORY, filterTone, healthTone, liveComponents, percent, reduceLive, siteSummary } from './liveLogic'
 import type { LiveState } from './liveLogic'
 
 const snapshot: LiveSnapshot = {
@@ -69,6 +69,7 @@ describe('tones', () => {
   it('formats signed percentages with a true minus sign', () => {
     expect(percent(-0.0123)).toBe('−1.23 %')
     expect(percent(0.01, 1)).toBe('+1.0 %')
+    expect(percent(-0.00001, 1)).toBe('0.0 %')
   })
 })
 
@@ -88,5 +89,28 @@ describe('liveComponents', () => {
     const parts = liveComponents(null, null)
     expect(parts.every((part) => part.status === 'nominal')).toBe(true)
     expect(parts.find((part) => part.component_id === 'compressor')?.metrics).toEqual([])
+  })
+})
+
+describe('siteSummary', () => {
+  const sample = (hour: number, amb: number): LiveTelemetry => ({
+    time: new Date(Date.UTC(2026, 6, 1, 0) + hour * 3600 * 1000).toISOString(),
+    asset_id: 'GT-01',
+    seq: hour,
+    status: 'running',
+    tags: { AMB_T: amb, AMB_P: 0.995, CTIM: amb - 0.2 },
+  })
+
+  it('keeps only the last 24 hours for the range and trend', () => {
+    const site = siteSummary([sample(0, 50), sample(10, 25), sample(20, 41), sample(30, 33)])
+    expect(site?.ambientC).toBe(33)
+    expect(site?.history.map((point) => point.value)).toEqual([25, 41, 33])
+    expect(site?.minC).toBe(25)
+    expect(site?.maxC).toBe(41)
+    expect(site?.pressureBar).toBe(0.995)
+  })
+
+  it('is empty without ambient data', () => {
+    expect(siteSummary([])).toBeNull()
   })
 })

@@ -53,6 +53,10 @@ What the page shows:
   asset, the last sample time and what the health is relative to;
 * four measured tags from the latest sample (output, exhaust temperature,
   compressor discharge pressure, inlet filter ΔP);
+* a **Site** panel for the onshore worksite the simulator stands in for: a
+  hot inland desert (illustrative inland North African conditions, not a real
+  location), with measured ambient temperature, pressure and compressor inlet
+  temperature, and the ambient temperature over the last 24 h;
 * the three health deltas (compressor flow, compressor efficiency, turbine
   efficiency) with ±2σ, and what they are relative to (the model, or a fitted
   baseline period);

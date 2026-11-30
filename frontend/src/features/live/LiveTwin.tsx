@@ -8,6 +8,7 @@ import { EngineOfflineBanner } from '../../components/ui/EngineOfflineBanner'
 import { StageCard } from '../overview/StageCard'
 import { setPartPickerHost } from '../overview/partPickerHost'
 import { HealthTrend } from './HealthTrend'
+import { SitePanel } from './SitePanel'
 import { HEALTH_LABELS, TAG_TILES, healthTone, liveComponents, percent, recommendationTitle } from './liveLogic'
 import { useLiveStream } from './useLiveStream'
 import '../overview/Overview.css'
@@ -147,6 +148,7 @@ export default function LiveTwin() {
         <div className="stage-column">
           <StageCard components={components} selectedComponentId={selected.component_id} onSelectComponent={setSelectedId} active subtitle="GE 6B.03 twin · colour shows estimated health" />
         </div>
+        <div className="live-side">
         <section className="live-panel" aria-labelledby="live-health-title">
           <div className="card-heading"><h2 id="live-health-title">Estimated health</h2><span>{health ? health.status.replaceAll('_', ' ') : 'no estimate yet'}</span></div>
           {health ? (
@@ -180,6 +182,8 @@ export default function LiveTwin() {
           </div>
           <div className="mesh-picker-slot" ref={setPartPickerHost} />
         </section>
+        <SitePanel telemetry={snapshot?.telemetry ?? []} />
+        </div>
       </div>
 
       <div className="live-lower">

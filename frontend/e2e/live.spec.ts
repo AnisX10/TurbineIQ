@@ -17,7 +17,7 @@ const health = (time: string, flow: number, etaC: number, etaT: number) => ({
 const snapshot = {
   asset_id: 'GT-6B03-01',
   connected: true,
-  telemetry: [{ time: '2026-03-01T10:00:00Z', asset_id: 'GT-6B03-01', seq: 9, status: 'running', tags: { DWATT: 38.42, TTXM: 548.3, CPD: 11.21, FILTER_DP: 13.4, FUEL_FLOW: 2.71 } }],
+  telemetry: [{ time: '2026-03-01T10:00:00Z', asset_id: 'GT-6B03-01', seq: 9, status: 'running', tags: { DWATT: 38.42, TTXM: 548.3, CPD: 11.21, FILTER_DP: 13.4, FUEL_FLOW: 2.71, AMB_T: 41.7, AMB_P: 0.995, CTIM: 41.5 } }],
   health: [
     health('2026-03-01T06:00:00Z', -0.002, -0.004, -0.001),
     health('2026-03-01T08:00:00Z', -0.004, -0.009, -0.002),
@@ -49,6 +49,8 @@ test('live page shows measured values, health, trend and an open recommendation'
   await expect(page.locator('.kpi-row')).toContainText('38.42')
   await expect(page.locator('.live-health-rows')).toContainText('−1.40 %')
   await expect(page.getByText('Receiving telemetry')).toBeVisible()
+  await expect(page.locator('.site-panel')).toContainText('41.7')
+  await expect(page.locator('.site-panel')).toContainText('hot inland desert')
   await expect(page.locator('.live-trend svg')).toBeVisible()
   const approve = page.getByRole('button', { name: /Approve \(simulator\)/ })
   await expect(approve).toBeDisabled()

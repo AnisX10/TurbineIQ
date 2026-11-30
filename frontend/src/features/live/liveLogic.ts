@@ -93,7 +93,9 @@ export const TONE_LABEL: Record<HealthTone, string> = {
 }
 
 export function percent(value: number, digits = 2): string {
-  return `${value >= 0 ? '+' : '−'}${Math.abs(value * 100).toFixed(digits)} %`
+  const shown = Math.abs(value * 100).toFixed(digits)
+  if (Number(shown) === 0) return `${shown} %`
+  return `${value > 0 ? '+' : '−'}${shown} %`
 }
 
 function healthMetric(health: LiveHealth, key: string): TwinMetric {
@@ -176,4 +178,33 @@ export function recommendationTitle(kind: string): string {
   if (kind === 'offline_wash') return 'Offline compressor wash'
   if (kind === 'filter_change') return 'Inlet filter change'
   return kind
+}
+
+export interface SiteSummary {
+  ambientC: number
+  pressureBar: number | undefined
+  inletC: number | undefined
+  minC: number
+  maxC: number
+  /** Ambient temperature over the last 24 h of samples, oldest first. */
+  history: { time: string; value: number }[]
+}
+
+/** Ambient conditions at the (simulated) site from the latest day of telemetry. */
+export function siteSummary(telemetry: LiveTelemetry[]): SiteSummary | null {
+  const latest = telemetry.at(-1)
+  if (!latest || latest.tags.AMB_T === undefined) return null
+  const end = Date.parse(latest.time)
+  const history = telemetry
+    .filter((sample) => sample.tags.AMB_T !== undefined && end - Date.parse(sample.time) <= 24 * 3600 * 1000)
+    .map((sample) => ({ time: sample.time, value: sample.tags.AMB_T }))
+  const values = history.map((point) => point.value)
+  return {
+    ambientC: latest.tags.AMB_T,
+    pressureBar: latest.tags.AMB_P,
+    inletC: latest.tags.CTIM,
+    minC: Math.min(...values),
+    maxC: Math.max(...values),
+    history,
+  }
 }
