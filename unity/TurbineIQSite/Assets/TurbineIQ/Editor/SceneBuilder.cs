@@ -233,7 +233,7 @@ namespace TurbineIQ.EditorTools
             Texture baseMap = source != null && source.HasProperty("baseColorTexture") ? source.GetTexture("baseColorTexture") : source != null ? source.mainTexture : null;
             var lit = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "Desert" };
             lit.SetTexture("_BaseMap", baseMap);
-            lit.SetColor("_BaseColor", Color.white);
+            lit.SetColor("_BaseColor", new Color(0.55f, 0.55f, 0.55f)); // the baked sand is bright; this brings it to a desert albedo of about 0.4
             lit.SetFloat("_Smoothness", 0.16f);
             lit.SetFloat("_Metallic", 0f);
             lit.SetFloat("_SpecularHighlights", 1f);
