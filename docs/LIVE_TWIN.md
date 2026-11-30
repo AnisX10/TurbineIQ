@@ -43,13 +43,21 @@ cd frontend && npm run dev                    # or open the built app on port 80
 Without `TURBINEIQ_LIVE=1` the API runs as before, and the live page shows
 these start-up steps instead of data.
 
+The app opens on the **Live twin** page (first item in the left rail, "Live"
+on phones) when the API runs with `TURBINEIQ_LIVE=1` and the address has no
+page in it. The synthetic workspace is still there as **Synthetic demo**.
+
 What the page shows:
 
-* the six main tags from the latest sample;
+* a status line: stream state, "commands go to the plant simulator only", the
+  asset, the last sample time and what the health is relative to;
+* four measured tags from the latest sample (output, exhaust temperature,
+  compressor discharge pressure, inlet filter ΔP);
 * the three health deltas (compressor flow, compressor efficiency, turbine
   efficiency) with ±2σ, and what they are relative to (the model, or a fitted
   baseline period);
-* a trend of the estimates with their ±2σ band;
+* a trend of the estimates with their ±2σ band, a hover read-out and a
+  table view of the last 12 estimates;
 * the 3D model coloured by *estimated* health: amber from −1 %, red from
   −3 % (compressor uses the worse of flow and efficiency); the inlet is
   coloured from measured filter ΔP (amber from 12 mbar, red from 20 mbar).
@@ -57,6 +65,12 @@ What the page shows:
 * a red banner when the parity test raises a sensor alarm, naming the
   suspect sensor only when the fit is clear;
 * open recommendations with Approve and Reject, and the last few decisions.
+  The buttons stay disabled until a name is entered; the name is stored with
+  the decision.
+
+The Boundary sheet (header chip "Plant simulator") states the same limits:
+simulator telemetry, a simplified model that is not OEM-validated, commands to
+the simulator only, placeholder economics.
 
 The API endpoints:
 
