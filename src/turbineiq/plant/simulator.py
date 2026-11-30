@@ -201,7 +201,9 @@ class PlantSimulator:
         self.seq += 1
         self.sensors.tick(hours)
 
-        if self.offline_until is not None and self.time >= self.offline_until:
+        # A sample stands for the interval that ends at it, so the unit is
+        # offline up to and including the sample at offline_until.
+        if self.offline_until is not None and self.time > self.offline_until:
             self.status = RUNNING
             self.offline_until = None
 
@@ -210,7 +212,8 @@ class PlantSimulator:
         point: OffDesignPoint | None = None
         status = self.status
         if status == RUNNING:
-            self.degradation = advance(self.degradation, hours, self.rates)
+            multiplier = self.rates.season_multiplier(self.time.timetuple().tm_yday)
+            self.degradation = advance(self.degradation, hours, self.rates, multiplier)
             self.offdesign.apply_health(self.degradation.health())
             try:
                 if self.load_setpoint_mw is None:

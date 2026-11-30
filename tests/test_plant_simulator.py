@@ -183,7 +183,7 @@ def test_offline_wash_stops_firing_and_recovers_output(offdesign) -> None:
     assert sim.handle_command({"command": "offline_wash"}).accepted
     assert not sim.handle_command({"command": "filter_change"}).accepted  # already offline
 
-    offline = [sim.step() for _ in range(7)]
+    offline = [sim.step() for _ in range(8)]
     for telemetry, truth in offline:
         assert telemetry.status == OFFLINE_WASH
         assert set(telemetry.tags) == set(AMBIENT_TAGS)
