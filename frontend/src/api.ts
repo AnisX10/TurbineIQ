@@ -1,6 +1,7 @@
 import type {
   AssistantResponse,
   EvidenceResponse,
+  LiveSnapshot,
   ScenarioDefinition,
   SelectedTwinSelection,
   TwinRunPayload,
@@ -20,9 +21,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  health: () => request<{ status: string; synthetic_only: boolean; industrial_connection: boolean }>(
-    '/api/health',
-  ),
+  health: () => request<{
+    status: string
+    synthetic_only: boolean
+    industrial_connection: boolean
+    live_twin: boolean
+  }>('/api/health'),
+  liveState: () => request<LiveSnapshot>('/api/live/state'),
+  decide: (recId: number, approve: boolean, decidedBy: string) =>
+    request<{ id: number; status: string; kind: string | null; target: 'simulator' }>(
+      `/api/live/recommendations/${recId}/${approve ? 'approve' : 'reject'}`,
+      { method: 'POST', body: JSON.stringify({ decided_by: decidedBy }) },
+    ),
   scenarios: () => request<ScenarioDefinition[]>('/api/scenarios'),
   run: (scenarioId: string, seed: number) =>
     request<TwinRunPayload>(

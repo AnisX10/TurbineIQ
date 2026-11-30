@@ -114,3 +114,64 @@ export interface SelectedTwinSelection {
   sample_index: number
   selected_component_id: string
 }
+
+// Live twin (Phase 6): what the twin believes about the running simulator.
+export interface LiveTelemetry {
+  time: string
+  asset_id: string
+  seq: number
+  status: string
+  tags: Record<string, number>
+}
+
+export interface LiveSensorAlarm {
+  statistic: number
+  suspect: string | null
+  bias_estimate: number | null
+  fit_ratio: number | null
+}
+
+export interface LiveHealth {
+  time: string
+  status: string
+  mean: Record<string, number>
+  std: Record<string, number>
+  parity_statistic: number | null
+  alarm: LiveSensorAlarm | null
+  excluded_sensors: string[]
+  reference: string
+  model_rev: string
+}
+
+export interface LiveRecommendation {
+  id: number
+  kind: string
+  justification: string
+  status: 'open' | 'approved' | 'rejected'
+  time?: string
+}
+
+export interface LiveAck {
+  command: { command?: string; mw?: number; request_id?: string } | null
+  accepted: boolean
+  reason: string | null
+  time?: string
+}
+
+export interface LiveSnapshot {
+  asset_id: string
+  connected: boolean
+  telemetry: LiveTelemetry[]
+  health: LiveHealth[]
+  recommendations: LiveRecommendation[]
+  acks: LiveAck[]
+  simulator_only: boolean
+}
+
+export type LiveEvent =
+  | { type: 'snapshot'; data: LiveSnapshot }
+  | { type: 'telemetry'; data: LiveTelemetry }
+  | { type: 'health'; data: LiveHealth }
+  | { type: 'recommendation'; data: LiveRecommendation }
+  | { type: 'decision'; data: { id: number; status: 'approved' | 'rejected' } }
+  | { type: 'ack'; data: LiveAck }

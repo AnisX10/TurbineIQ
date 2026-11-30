@@ -1,0 +1,321 @@
+"""Live twin API: what the twin currently believes, streamed to the browser.
+
+The bridge subscribes to the bus (telemetry, health estimates, sensor
+alarms, recommendations, command acks) and keeps a short in-memory history.
+The browser gets it over REST (``/api/live/state``) and a WebSocket
+(``/api/live/stream``).
+
+The only write is a person's decision on a recommendation. Approving
+publishes the recommended command to the plant *simulator's* command topic,
+exactly as ``python -m turbineiq.twin.recommendations approve`` does. There
+is no endpoint for an arbitrary command, and no path to a real control
+system. Recorded-data sources (``twin.replay``) never produce
+recommendations that can be approved.
+
+Enable with ``TURBINEIQ_LIVE=1`` (it needs the compose stack running).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import threading
+from collections import deque
+from typing import Any, Protocol
+
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
+
+from turbineiq.plant.bus import (
+    ContractError,
+    ack_topic,
+    decode_telemetry,
+    telemetry_topic,
+)
+from turbineiq.plant.simulator import ASSET_ID
+from turbineiq.twin.health_service import health_topic
+from turbineiq.twin.recommendations import decisions_topic, recommendations_topic
+
+_log = logging.getLogger(__name__)
+
+HISTORY = 500
+
+
+class LiveState:
+    """Thread-safe latest state plus a bounded history. No I/O."""
+
+    def __init__(self, asset_id: str = ASSET_ID, history: int = HISTORY) -> None:
+        self.asset_id = asset_id
+        self.telemetry: deque[dict] = deque(maxlen=history)
+        self.health: deque[dict] = deque(maxlen=history)
+        self.recommendations: dict[int, dict] = {}
+        self.acks: deque[dict] = deque(maxlen=50)
+        self.connected = False
+        self._lock = threading.Lock()
+        self._listeners: list[asyncio.Queue] = []
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    # -- inputs (bus thread) ----------------------------------------------------
+
+    def on_telemetry(self, payload: bytes) -> None:
+        try:
+            message = decode_telemetry(payload)
+        except ContractError:
+            return
+        if message["asset_id"] != self.asset_id:
+            return
+        with self._lock:
+            self.telemetry.append(message)
+        self._publish("telemetry", message)
+
+    def on_health(self, payload: bytes) -> None:
+        estimate = _json_object(payload)
+        if estimate is None or "mean" not in estimate:
+            return
+        with self._lock:
+            self.health.append(estimate)
+        self._publish("health", estimate)
+
+    def on_recommendation(self, payload: bytes) -> None:
+        rec = _json_object(payload)
+        if rec is None or not isinstance(rec.get("id"), int):
+            return
+        rec = {**rec, "status": "open"}
+        with self._lock:
+            self.recommendations[rec["id"]] = rec
+        self._publish("recommendation", rec)
+
+    def load_open(self, rows: list[tuple]) -> None:
+        """Recommendations still open in the database (id, created_at, kind, text)."""
+
+        with self._lock:
+            for rec_id, created_at, kind, justification in rows:
+                self.recommendations.setdefault(
+                    rec_id,
+                    {
+                        "id": rec_id,
+                        "time": created_at.isoformat(),
+                        "kind": kind,
+                        "justification": justification,
+                        "status": "open",
+                    },
+                )
+
+    def on_decision(self, payload: bytes) -> None:
+        decision = _json_object(payload)
+        if decision is None or not isinstance(decision.get("id"), int):
+            return
+        status = "approved" if decision.get("approved") else "rejected"
+        with self._lock:
+            rec = self.recommendations.get(decision["id"])
+            if rec is not None:
+                rec["status"] = status
+        self._publish("decision", {"id": decision["id"], "status": status})
+
+    def on_ack(self, payload: bytes) -> None:
+        ack = _json_object(payload)
+        if ack is None:
+            return
+        with self._lock:
+            self.acks.append(ack)
+        self._publish("ack", ack)
+
+    # -- outputs ------------------------------------------------------------------
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "asset_id": self.asset_id,
+                "connected": self.connected,
+                "telemetry": list(self.telemetry),
+                "health": list(self.health),
+                "recommendations": sorted(
+                    self.recommendations.values(), key=lambda r: r["id"], reverse=True
+                ),
+                "acks": list(self.acks),
+                "simulator_only": True,
+            }
+
+    def subscribe(self, loop: asyncio.AbstractEventLoop) -> asyncio.Queue:
+        queue: asyncio.Queue = asyncio.Queue(maxsize=200)
+        with self._lock:
+            self._loop = loop
+            self._listeners.append(queue)
+        return queue
+
+    def unsubscribe(self, queue: asyncio.Queue) -> None:
+        with self._lock:
+            if queue in self._listeners:
+                self._listeners.remove(queue)
+
+    def _publish(self, kind: str, data: dict) -> None:
+        with self._lock:
+            loop, listeners = self._loop, list(self._listeners)
+        if loop is None:
+            return
+        event = {"type": kind, "data": data}
+        for queue in listeners:
+            loop.call_soon_threadsafe(_offer, queue, event)
+
+
+def _offer(queue: asyncio.Queue, event: dict) -> None:
+    if queue.full():
+        queue.get_nowait()  # drop the oldest rather than block the bus
+    queue.put_nowait(event)
+
+
+def _json_object(payload: bytes) -> dict | None:
+    try:
+        value = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+class Approver(Protocol):
+    def __call__(self, rec_id: int, approved: bool, decided_by: str) -> dict: ...
+
+
+class Bridge:
+    """MQTT subscription feeding a LiveState, and the approval publisher."""
+
+    def __init__(self, state: LiveState, host: str, port: int) -> None:
+        self.state, self.host, self.port = state, host, port
+        self.client = None
+
+    def start(self) -> None:
+        import paho.mqtt.client as mqtt
+
+        self._load_open()
+
+        asset = self.state.asset_id
+        routes = {
+            telemetry_topic(asset): self.state.on_telemetry,
+            health_topic(asset): self.state.on_health,
+            recommendations_topic(asset): self.state.on_recommendation,
+            decisions_topic(asset): self.state.on_decision,
+            ack_topic(asset): self.state.on_ack,
+        }
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"turbineiq-ui-{asset}")
+
+        def on_connect(c, *_):
+            self.state.connected = True
+            c.subscribe([(topic, 1) for topic in routes])
+
+        def on_disconnect(*_):
+            self.state.connected = False
+
+        client.on_connect = on_connect
+        client.on_disconnect = on_disconnect
+        client.on_message = lambda _c, _u, msg: routes.get(msg.topic, lambda _p: None)(msg.payload)
+        client.connect_async(self.host, self.port, keepalive=30)
+        client.loop_start()
+        self.client = client
+
+    def _load_open(self) -> None:
+        try:
+            import psycopg
+
+            from turbineiq.twin.ingest import database_dsn
+            from turbineiq.twin.recommendations import list_open
+
+            with psycopg.connect(database_dsn(), connect_timeout=3) as connection:
+                self.state.load_open(list_open(connection, self.state.asset_id))
+        except Exception:  # noqa: BLE001 - the stream still works without history
+            _log.warning("could not load open recommendations", exc_info=True)
+
+    def stop(self) -> None:
+        if self.client is not None:
+            self.client.loop_stop()
+            self.client.disconnect()
+
+    def decide(self, rec_id: int, approved: bool, decided_by: str) -> dict:
+        import psycopg
+
+        from turbineiq.plant.bus import command_topic
+        from turbineiq.twin.ingest import database_dsn
+        from turbineiq.twin.recommendations import command_for, decide
+
+        with psycopg.connect(database_dsn()) as connection:
+            decision = decide(connection, rec_id, approved, decided_by)
+        if decision["asset_id"] != self.state.asset_id:
+            raise ValueError("recommendation belongs to another asset")
+        if approved:
+            self.client.publish(command_topic(decision["asset_id"]), command_for(decision), qos=1)
+        self.client.publish(
+            decisions_topic(decision["asset_id"]),
+            json.dumps({"id": rec_id, "kind": decision["kind"], "approved": approved}),
+            qos=1,
+        )
+        return decision
+
+
+class Decision(BaseModel):
+    decided_by: str = Field(min_length=1, max_length=120)
+
+
+def create_router(state: LiveState, approver: Approver | None) -> APIRouter:
+    router = APIRouter(prefix="/api/live", tags=["live"])
+
+    @router.get("/state")
+    def live_state() -> dict[str, Any]:
+        return state.snapshot()
+
+    def _decide(rec_id: int, approved: bool, body: Decision) -> dict[str, Any]:
+        if approver is None:
+            raise HTTPException(status_code=503, detail="live twin is not enabled")
+        if not body.decided_by.strip():
+            raise HTTPException(status_code=422, detail="decided_by must not be blank")
+        try:
+            decision = approver(rec_id, approved, body.decided_by)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {
+            "id": rec_id,
+            "status": "approved" if approved else "rejected",
+            "kind": decision.get("kind"),
+            "target": "simulator",
+        }
+
+    @router.post("/recommendations/{rec_id}/approve")
+    def approve(rec_id: int, body: Decision) -> dict[str, Any]:
+        return _decide(rec_id, True, body)
+
+    @router.post("/recommendations/{rec_id}/reject")
+    def reject(rec_id: int, body: Decision) -> dict[str, Any]:
+        return _decide(rec_id, False, body)
+
+    @router.websocket("/stream")
+    async def stream(websocket: WebSocket) -> None:
+        await websocket.accept()
+        queue = state.subscribe(asyncio.get_running_loop())
+        try:
+            await websocket.send_json({"type": "snapshot", "data": state.snapshot()})
+            while True:
+                await websocket.send_json(await queue.get())
+        except WebSocketDisconnect:
+            pass
+        finally:
+            state.unsubscribe(queue)
+
+    return router
+
+
+def live_enabled() -> bool:
+    return os.environ.get("TURBINEIQ_LIVE") == "1"
+
+
+def build_live() -> tuple[LiveState, Bridge | None]:
+    state = LiveState(os.environ.get("TURBINEIQ_ASSET_ID", ASSET_ID))
+    if not live_enabled():
+        return state, None
+    bridge = Bridge(
+        state,
+        os.environ.get("TURBINEIQ_MQTT_HOST", "127.0.0.1"),
+        int(os.environ.get("TURBINEIQ_MQTT_PORT", 1883)),
+    )
+    bridge.start()
+    _log.info("live twin bridge started for %s", state.asset_id)
+    return state, bridge

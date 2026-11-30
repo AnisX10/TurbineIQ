@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from turbineiq.agent import TurbineAssistant
+from turbineiq.api.live import build_live, create_router
 from turbineiq.rag import DocumentChunk, load_document_path, search_documents
 from turbineiq.synthetic import SCENARIOS
 from turbineiq.twin import create_synthetic_twin
@@ -34,11 +35,15 @@ assistant = TurbineAssistant(documents=DEMO_DOCUMENTS)
 app = FastAPI(
     title="TurbineIQ local API",
     description=(
-        "Local deterministic engineering services for a synthetic, offline gas-turbine "
-        "demonstrator. No industrial connectivity or control endpoints are provided."
+        "Local engineering services for a gas-turbine twin. No connection to real "
+        "equipment. With TURBINEIQ_LIVE=1, a person can approve a recommendation, "
+        "which sends its command to the plant simulator only."
     ),
     version="0.2.0",
 )
+LIVE_STATE, LIVE_BRIDGE = build_live()
+app.include_router(create_router(LIVE_STATE, LIVE_BRIDGE.decide if LIVE_BRIDGE else None))
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -66,7 +71,12 @@ class AssistantRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict[str, str | bool]:
-    return {"status": "ok", "synthetic_only": True, "industrial_connection": False}
+    return {
+        "status": "ok",
+        "synthetic_only": True,
+        "industrial_connection": False,
+        "live_twin": LIVE_BRIDGE is not None,
+    }
 
 
 @app.get("/api/scenarios")
