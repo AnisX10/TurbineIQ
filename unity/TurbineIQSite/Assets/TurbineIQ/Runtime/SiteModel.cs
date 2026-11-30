@@ -1,0 +1,153 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using UnityEngine;
+
+namespace TurbineIQ
+{
+    public enum Tone { Nominal, Watch, Alert }
+
+    public readonly struct SiteValue
+    {
+        public readonly string Label;
+        public readonly string Value;
+        public SiteValue(string label, string value) { Label = label; Value = value; }
+    }
+
+    public sealed class SiteAssetView
+    {
+        public string Id;
+        public string Label;
+        public string Role;
+        public Tone Tone;
+        public string Status;
+        public readonly List<SiteValue> Values = new List<SiteValue>();
+    }
+
+    /// <summary>
+    /// Same rules as the web Live twin page (frontend/src/features/site/siteLayout.ts): which live values
+    /// and which display-band colour each worksite asset shows. Display bands only; the advisor decides on cost.
+    /// </summary>
+    public static class SiteModel
+    {
+        public const double WatchDelta = -0.01;
+        public const double AlertDelta = -0.03;
+        public const double FilterWatchMbar = 12;
+        public const double FilterAlertMbar = 20;
+
+        /// <summary>Asset ids, in list order. They are the object names in worksite.glb.</summary>
+        public static readonly string[] Order =
+        {
+            "filter_house", "gas_turbine", "generator", "exhaust_stack",
+            "transformer", "fuel_gas_skid", "control_room", "met_mast",
+        };
+
+        public static readonly Dictionary<string, string> HealthLabels = new Dictionary<string, string>
+        {
+            { "compressor_efficiency_delta", "Compressor efficiency" },
+            { "compressor_flow_delta", "Compressor flow" },
+            { "turbine_efficiency_delta", "Turbine efficiency" },
+        };
+
+        public static readonly (string tag, string label, string unit, int digits)[] Kpis =
+        {
+            ("DWATT", "Generator output", "MW", 2),
+            ("TTXM", "Exhaust temperature", "°C", 1),
+            ("CPD", "Compressor discharge", "bar a", 2),
+            ("FILTER_DP", "Inlet filter ΔP", "mbar", 1),
+        };
+
+        public static Tone HealthTone(double delta) => delta <= AlertDelta ? Tone.Alert : delta <= WatchDelta ? Tone.Watch : Tone.Nominal;
+
+        public static Tone FilterTone(double? dp) =>
+            dp == null ? Tone.Nominal : dp >= FilterAlertMbar ? Tone.Alert : dp >= FilterWatchMbar ? Tone.Watch : Tone.Nominal;
+
+        public static string ToneLabel(Tone tone) => tone == Tone.Alert ? "Strongly degraded" : tone == Tone.Watch ? "Degrading" : "Within display band";
+
+        public static string ToneClass(Tone tone) => tone == Tone.Alert ? "tone-alert" : tone == Tone.Watch ? "tone-watch" : "tone-ok";
+
+        public static Color ToneColor(Tone tone) =>
+            tone == Tone.Alert ? new Color(0.94f, 0.33f, 0.31f) : tone == Tone.Watch ? new Color(0.96f, 0.69f, 0.20f) : new Color(0.16f, 0.78f, 0.55f);
+
+        public static string Percent(double value, int digits = 2)
+        {
+            string shown = Math.Abs(value * 100).ToString("F" + digits, CultureInfo.InvariantCulture);
+            if (double.Parse(shown, CultureInfo.InvariantCulture) == 0) return shown + " %";
+            return (value > 0 ? "+" : "−") + shown + " %";
+        }
+
+        public static string Number(double value, int digits) => value.ToString("F" + digits, CultureInfo.InvariantCulture);
+
+        static Tone Worst(params Tone[] tones)
+        {
+            var worst = Tone.Nominal;
+            foreach (var tone in tones) if (tone > worst) worst = tone;
+            return worst;
+        }
+
+        static void AddTag(SiteAssetView view, Telemetry latest, string key, int digits, string unit)
+        {
+            var value = latest?.Tag(key);
+            if (value != null) view.Values.Add(new SiteValue(key, $"{Number(value.Value, digits)} {unit}"));
+        }
+
+        public static bool IsRunning(Telemetry latest) => latest != null && latest.Status == "running";
+
+        public static string Pretty(string text) => string.IsNullOrEmpty(text) ? "" : text.Replace('_', ' ');
+
+        /// <summary>Each worksite asset with the live values and display-band tone the twin has for it.</summary>
+        public static Dictionary<string, SiteAssetView> Evaluate(TwinState state, bool streamOpen)
+        {
+            var latest = state.Latest;
+            var health = state.LatestHealth;
+            var compressorTone = HealthTone(Math.Min(health?.MeanOf("compressor_flow_delta") ?? 0, health?.MeanOf("compressor_efficiency_delta") ?? 0));
+            var turbineTone = HealthTone(health?.MeanOf("turbine_efficiency_delta") ?? 0);
+            var inletTone = FilterTone(latest?.Tag("FILTER_DP"));
+            bool running = IsRunning(latest);
+            string unitState = latest == null ? "No sample yet" : running ? "Running" : $"Not running ({Pretty(latest.Status)})";
+            bool alarm = health?.Alarm != null;
+
+            var views = new Dictionary<string, SiteAssetView>();
+            SiteAssetView Make(string id, string label, string role, Tone tone, string status)
+            {
+                var view = new SiteAssetView { Id = id, Label = label, Role = role, Tone = tone, Status = status };
+                views[id] = view;
+                return view;
+            }
+
+            var filter = Make("filter_house", "Inlet filter house", "Filters desert air before the compressor. Dust raises the pressure drop.", inletTone, ToneLabel(inletTone));
+            AddTag(filter, latest, "FILTER_DP", 1, "mbar");
+            AddTag(filter, latest, "CTIM", 1, "°C");
+
+            var machineTone = Worst(compressorTone, turbineTone);
+            var turbine = Make("gas_turbine", "Gas turbine package", "6B.03-class single-shaft unit: compressor, combustor and turbine in an acoustic enclosure.", machineTone, health != null ? ToneLabel(machineTone) : unitState);
+            if (health != null)
+                foreach (var kv in HealthLabels) turbine.Values.Add(new SiteValue(kv.Value, Percent(health.MeanOf(kv.Key))));
+            AddTag(turbine, latest, "CPD", 2, "bar a");
+            AddTag(turbine, latest, "CTD", 1, "°C");
+
+            var generator = Make("generator", "Generator", "Driven through the load gear at the cold end.", Tone.Nominal, unitState);
+            AddTag(generator, latest, "DWATT", 2, "MW");
+
+            var stack = Make("exhaust_stack", "Exhaust stack", "Simple-cycle exhaust. Exhaust temperature rises as the hot section and compressor degrade.", turbineTone, running ? "Exhausting" : "No flow");
+            AddTag(stack, latest, "TTXM", 1, "°C");
+
+            var transformer = Make("transformer", "Step-up transformer", "Exports the generator output to the grid.", Tone.Nominal, running ? "Exporting" : "Not exporting");
+            AddTag(transformer, latest, "DWATT", 2, "MW");
+
+            var fuel = Make("fuel_gas_skid", "Fuel gas skid", "Conditions and meters the pipeline gas to the combustor.", Tone.Nominal, running ? "Supplying" : "Isolated");
+            AddTag(fuel, latest, "FUEL_FLOW", 3, "kg/s");
+
+            var control = Make("control_room", "Control room and twin", "Unit control plus the twin services. Twin commands reach the plant simulator only.",
+                alarm ? Tone.Alert : Tone.Nominal, alarm ? "Sensor check failed" : streamOpen ? "Twin connected" : "Twin stream closed");
+            control.Values.Add(new SiteValue("Health estimate", health != null ? Pretty(health.Status) : "none yet"));
+            if (health != null) control.Values.Add(new SiteValue("Relative to", health.Reference));
+
+            var mast = Make("met_mast", "Weather mast", "Ambient conditions at the simulated hot inland desert site.", Tone.Nominal, "Measuring");
+            AddTag(mast, latest, "AMB_T", 1, "°C");
+            AddTag(mast, latest, "AMB_P", 3, "bar a");
+
+            return views;
+        }
+    }
+}

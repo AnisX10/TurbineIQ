@@ -1,0 +1,12 @@
+{
+    "name": "TurbineIQ.Bootstrap",
+    "rootNamespace": "TurbineIQ.EditorTools",
+    "references": [],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "autoReferenced": false,
+    "noEngineReferences": false
+}

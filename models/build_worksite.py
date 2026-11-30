@@ -997,6 +997,17 @@ def lube_oil_coolers(mats):
             )
 
 
+def weather_mast(mats):
+    col = "Weather mast"
+    x, y = 40.0, -24.0
+    box("Mast base", (1.2, 1.2, 0.4), (x, y, 0.2), col, mats.concrete, 0.02)
+    cylinder("Mast", 0.09, 10.0, (x, y, 5.2), col, mats.galvanised, vertices=12)
+    rail("Mast boom", (x - 1.0, y, 9.6), (x + 1.0, y, 9.6), col, mats.galvanised, 0.03)
+    cylinder("Anemometer", 0.18, 0.35, (x + 1.0, y, 9.85), col, mats.door, vertices=16)
+    box("Radiation shield", (0.3, 0.3, 0.45), (x - 0.9, y, 9.25), col, mats.door, 0.02)
+    box("Logger box", (0.5, 0.25, 0.6), (x, y - 0.2, 1.6), col, mats.door, 0.02)
+
+
 # ---------------------------------------------------------------- world, camera, render
 
 
@@ -1056,6 +1067,7 @@ def build(hour: float) -> None:
     pipe_rack(mats)
     control_module(mats)
     lube_oil_coolers(mats)
+    weather_mast(mats)
     site_frame(mats)
     world_and_sun(hour)
     camera((-46.0, -58.0, 26.0), (4.0, 0.0, 8.0), 30.0)

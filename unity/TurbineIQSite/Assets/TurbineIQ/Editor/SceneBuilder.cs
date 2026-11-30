@@ -1,0 +1,424 @@
+#if TURBINEIQ_URP
+using System;
+using System.Linq;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+using UnityEngine.UIElements;
+
+namespace TurbineIQ.EditorTools
+{
+    /// <summary>
+    /// Step 2: builds the URP render setup and the worksite scene from worksite.glb.
+    /// Soft shadows with four cascades, SSAO, HDR with ACES tonemapping and soft bloom, a procedural desert sky,
+    /// distance haze, and the TurbineIQ runtime (twin link, HUD, camera, sun, plume).
+    /// Batch mode: Unity -batchmode -projectPath . -executeMethod TurbineIQ.EditorTools.SceneBuilder.Build -quit
+    /// </summary>
+    public static class SceneBuilder
+    {
+        const string Root = "Assets/TurbineIQ";
+        const string SettingsDir = Root + "/Settings";
+        const string ModelPath = Root + "/Models/worksite.glb";
+        const string ScenePath = Root + "/Scenes/Worksite.unity";
+
+        [MenuItem("TurbineIQ/2. Build worksite scene", priority = 2)]
+        public static void Build()
+        {
+            try
+            {
+                BuildScene();
+                Debug.Log("TurbineIQ: scene built at " + ScenePath);
+            }
+            catch (Exception error)
+            {
+                Debug.LogException(error);
+                if (Application.isBatchMode) EditorApplication.Exit(1);
+                throw;
+            }
+        }
+
+        // ------------------------------------------------------------------ helpers
+
+        static void Ensure(string folder)
+        {
+            if (AssetDatabase.IsValidFolder(folder)) return;
+            var parent = System.IO.Path.GetDirectoryName(folder).Replace('\\', '/');
+            Ensure(parent);
+            AssetDatabase.CreateFolder(parent, System.IO.Path.GetFileName(folder));
+        }
+
+        static T Replace<T>(T asset, string path) where T : UnityEngine.Object
+        {
+            AssetDatabase.DeleteAsset(path);
+            AssetDatabase.CreateAsset(asset, path);
+            return asset;
+        }
+
+        /// <summary>Sets the first serialized property that exists, so the builder survives URP field renames.</summary>
+        static void Set(SerializedObject so, object value, params string[] names)
+        {
+            foreach (var name in names)
+            {
+                var p = so.FindProperty(name);
+                if (p == null) continue;
+                switch (value)
+                {
+                    case bool b: p.boolValue = b; break;
+                    case int i: p.intValue = i; break; // for enums this is the value, not the index
+                    case float f: p.floatValue = f; break;
+                    case Vector3 v: p.vector3Value = v; break;
+                    case UnityEngine.Object o: p.objectReferenceValue = o; break;
+                }
+                return;
+            }
+            Debug.LogWarning($"TurbineIQ: no serialized field {string.Join(" / ", names)} on {so.targetObject.GetType().Name}; left at default.");
+        }
+
+        static T FindAsset<T>(string folder) where T : UnityEngine.Object
+        {
+            var guid = AssetDatabase.FindAssets("t:" + typeof(T).Name, new[] { folder }).FirstOrDefault();
+            return guid == null ? null : AssetDatabase.LoadAssetAtPath<T>(AssetDatabase.GUIDToAssetPath(guid));
+        }
+
+        static Transform FindDeep(Transform parent, string name)
+        {
+            if (parent.name == name) return parent;
+            foreach (Transform child in parent)
+            {
+                var hit = FindDeep(child, name);
+                if (hit != null) return hit;
+            }
+            return null;
+        }
+
+        // ------------------------------------------------------------------ render pipeline
+
+        static UniversalRenderPipelineAsset Pipeline()
+        {
+            var renderer = ScriptableObject.CreateInstance<UniversalRendererData>();
+            var rendererSo = new SerializedObject(renderer);
+            var post = FindAsset<PostProcessData>("Packages/com.unity.render-pipelines.universal");
+            if (post != null) Set(rendererSo, post, "postProcessData", "m_PostProcessData");
+            rendererSo.ApplyModifiedPropertiesWithoutUndo();
+            Replace(renderer, SettingsDir + "/TurbineIQ_Renderer.asset");
+            AddSsao(renderer);
+
+            var pipeline = UniversalRenderPipelineAsset.Create(renderer);
+            Replace(pipeline, SettingsDir + "/TurbineIQ_URP.asset");
+            var so = new SerializedObject(pipeline);
+            Set(so, true, "m_SupportsHDR");
+            Set(so, 4, "m_MSAA");
+            Set(so, 1f, "m_RenderScale");
+            Set(so, true, "m_RequireDepthTexture");
+            Set(so, true, "m_MainLightShadowsSupported");
+            Set(so, 4096, "m_MainLightShadowmapResolution");
+            Set(so, 320f, "m_ShadowDistance");
+            Set(so, 4, "m_ShadowCascadeCount");
+            Set(so, new Vector3(0.04f, 0.12f, 0.36f), "m_Cascade4Split");
+            Set(so, 0.15f, "m_CascadeBorder");
+            Set(so, 0.8f, "m_ShadowDepthBias");
+            Set(so, 0.7f, "m_ShadowNormalBias");
+            Set(so, true, "m_SoftShadowsSupported");
+            Set(so, 2, "m_SoftShadowQuality"); // Medium: soft penumbrae, affordable on a 2 GB laptop GPU
+            Set(so, 1, "m_ColorGradingMode");  // HDR grading
+            Set(so, 32, "m_ColorGradingLutSize");
+            Set(so, true, "m_UseSRPBatcher");
+            so.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(pipeline);
+            return pipeline;
+        }
+
+        /// <summary>URP's SSAO feature is not public in every version, so it is added by type name.</summary>
+        static void AddSsao(UniversalRendererData renderer)
+        {
+            var type = typeof(UniversalRendererData).Assembly.GetTypes()
+                .FirstOrDefault(t => t.Name == "ScreenSpaceAmbientOcclusion" && typeof(ScriptableRendererFeature).IsAssignableFrom(t));
+            if (type == null) { Debug.LogWarning("TurbineIQ: SSAO feature not found in this URP version."); return; }
+            var feature = (ScriptableRendererFeature)ScriptableObject.CreateInstance(type);
+            feature.name = "SSAO";
+            AssetDatabase.AddObjectToAsset(feature, renderer);
+            renderer.rendererFeatures.Add(feature);
+            var so = new SerializedObject(renderer);
+            var map = so.FindProperty("m_RendererFeatureMap");
+            if (map != null && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(feature, out string _, out long localId))
+            {
+                map.arraySize++;
+                map.GetArrayElementAtIndex(map.arraySize - 1).longValue = localId;
+            }
+            so.ApplyModifiedPropertiesWithoutUndo();
+
+            var fso = new SerializedObject(feature);
+            Set(fso, 1.1f, "m_Settings.Intensity");
+            Set(fso, 0.45f, "m_Settings.Radius");
+            Set(fso, 0.3f, "m_Settings.DirectLightingStrength");
+            Set(fso, 250f, "m_Settings.Falloff");
+            fso.ApplyModifiedPropertiesWithoutUndo();
+            feature.SetActive(true);
+            EditorUtility.SetDirty(feature);
+            EditorUtility.SetDirty(renderer);
+        }
+
+        static VolumeProfile PostProfile()
+        {
+            var profile = Replace(ScriptableObject.CreateInstance<VolumeProfile>(), SettingsDir + "/TurbineIQ_Post.asset");
+            var tone = profile.Add<Tonemapping>(true);
+            tone.mode.Override(TonemappingMode.ACES);
+            var bloom = profile.Add<Bloom>(true);
+            bloom.threshold.Override(1.05f);
+            bloom.intensity.Override(0.28f);
+            bloom.scatter.Override(0.62f);
+            bloom.highQualityFiltering.Override(true);
+            bloom.tint.Override(Color.white);
+            var color = profile.Add<ColorAdjustments>(true);
+            color.postExposure.Override(0.35f);
+            color.contrast.Override(8f);
+            color.saturation.Override(6f);
+            color.colorFilter.Override(Color.white);
+            color.hueShift.Override(0f);
+            var balance = profile.Add<WhiteBalance>(true);
+            balance.temperature.Override(5f);
+            balance.tint.Override(0f);
+            var smh = profile.Add<ShadowsMidtonesHighlights>(true);
+            smh.shadows.Override(new Vector4(0.97f, 0.99f, 1.04f, 0f));   // slightly cool shadows
+            smh.midtones.Override(new Vector4(1f, 1f, 1f, 0f));
+            smh.highlights.Override(new Vector4(1.02f, 1f, 0.97f, 0f));   // slightly warm highlights
+            var vignette = profile.Add<Vignette>(true);
+            vignette.intensity.Override(0.16f);
+            vignette.smoothness.Override(0.5f);
+            vignette.color.Override(Color.black);
+            vignette.center.Override(new Vector2(0.5f, 0.5f));
+            vignette.rounded.Override(false);
+            foreach (var component in profile.components) AssetDatabase.AddObjectToAsset(component, profile);
+            EditorUtility.SetDirty(profile);
+            return profile;
+        }
+
+        static void UsePipeline(RenderPipelineAsset pipeline)
+        {
+            GraphicsSettings.defaultRenderPipeline = pipeline;
+            int current = QualitySettings.GetQualityLevel();
+            for (int i = 0; i < QualitySettings.names.Length; i++)
+            {
+                QualitySettings.SetQualityLevel(i, false);
+                QualitySettings.renderPipeline = pipeline;
+            }
+            QualitySettings.SetQualityLevel(current, false);
+        }
+
+        // ------------------------------------------------------------------ materials
+
+        static Texture2D ImportTexture(string path, bool normal)
+        {
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer != null)
+            {
+                importer.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+                importer.wrapMode = TextureWrapMode.Repeat;
+                importer.anisoLevel = 8;
+                importer.mipmapEnabled = true;
+                importer.SaveAndReimport();
+            }
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+        }
+
+        /// <summary>The desert: baked large-scale colour plus a tiling sand detail so it stays crisp near the camera.</summary>
+        static void TerrainMaterial(Transform worksite)
+        {
+            var terrain = FindDeep(worksite, "terrain");
+            var renderer = terrain != null ? terrain.GetComponentInChildren<MeshRenderer>() : null;
+            if (renderer == null) return;
+            var source = renderer.sharedMaterial;
+            Texture baseMap = source != null && source.HasProperty("baseColorTexture") ? source.GetTexture("baseColorTexture") : source != null ? source.mainTexture : null;
+            var lit = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "Desert" };
+            lit.SetTexture("_BaseMap", baseMap);
+            lit.SetColor("_BaseColor", Color.white);
+            lit.SetFloat("_Smoothness", 0.16f);
+            lit.SetFloat("_Metallic", 0f);
+            lit.SetFloat("_SpecularHighlights", 1f);
+            lit.SetTexture("_DetailAlbedoMap", ImportTexture(Root + "/Textures/sand_detail.png", false));
+            lit.SetTexture("_DetailNormalMap", ImportTexture(Root + "/Textures/sand_detail_normal.png", true));
+            lit.SetFloat("_DetailAlbedoMapScale", 1f);
+            lit.SetFloat("_DetailNormalMapScale", 0.65f);
+            var size = renderer.bounds.size;
+            float tiles = Mathf.Max(size.x, size.z) / 2.4f; // the terrain UVs span the whole plane once
+            lit.SetTextureScale("_DetailAlbedoMap", new Vector2(tiles, tiles));
+            lit.EnableKeyword("_DETAIL_MULX2");
+            Replace(lit, SettingsDir + "/Desert.mat");
+            renderer.sharedMaterial = lit;
+        }
+
+        static Material RingMaterial() =>
+            Replace(new Material(Shader.Find("TurbineIQ/Ring")) { name = "Ring" }, SettingsDir + "/Ring.mat");
+
+        static Material SkyMaterial()
+        {
+            var sky = new Material(Shader.Find("Skybox/Procedural")) { name = "Desert sky" };
+            sky.SetFloat("_SunDisk", 2f);
+            sky.SetFloat("_SunSize", 0.03f);
+            sky.SetFloat("_SunSizeConvergence", 6f);
+            sky.SetFloat("_AtmosphereThickness", 0.88f);
+            sky.SetColor("_SkyTint", new Color(0.50f, 0.55f, 0.62f));
+            sky.SetColor("_GroundColor", new Color(0.62f, 0.54f, 0.44f));
+            sky.SetFloat("_Exposure", 1.2f);
+            return Replace(sky, SettingsDir + "/DesertSky.mat");
+        }
+
+        static PanelSettings Panel()
+        {
+            var panel = ScriptableObject.CreateInstance<PanelSettings>();
+            panel.themeStyleSheet = AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(Root + "/Resources/TurbineIQTheme.tss");
+            panel.scaleMode = PanelScaleMode.ScaleWithScreenSize;
+            panel.referenceResolution = new Vector2Int(1600, 900);
+            panel.screenMatchMode = PanelScreenMatchMode.MatchWidthOrHeight;
+            panel.match = 0.5f;
+            return Replace(panel, SettingsDir + "/HudPanel.asset");
+        }
+
+        // ------------------------------------------------------------------ scene
+
+        static void BuildScene()
+        {
+            Ensure(SettingsDir);
+            Ensure(Root + "/Scenes");
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(ModelPath);
+            if (model == null)
+                throw new InvalidOperationException($"{ModelPath} is missing or not imported. Is glTFast installed (TurbineIQ > 1. Install packages)?");
+
+            var pipeline = Pipeline();
+            UsePipeline(pipeline);
+            var profile = PostProfile();
+
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+
+            // Worksite model, with picking colliders baked at edit time (imported meshes may not be readable in the player).
+            var worksite = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            worksite.name = "worksite";
+            foreach (var id in SiteModel.Order.Concat(new[] { "yard" }))
+            {
+                var node = FindDeep(worksite.transform, id);
+                if (node == null) { Debug.LogWarning($"TurbineIQ: '{id}' not found in {ModelPath}"); continue; }
+                foreach (var filter in node.GetComponentsInChildren<MeshFilter>())
+                    if (filter.GetComponent<MeshCollider>() == null) filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+            }
+            foreach (var renderer in worksite.GetComponentsInChildren<MeshRenderer>())
+            {
+                renderer.shadowCastingMode = renderer.name == "terrain" ? ShadowCastingMode.Off : ShadowCastingMode.On;
+                renderer.receiveShadows = true;
+            }
+            TerrainMaterial(worksite.transform);
+
+            // Sun
+            var sunGo = new GameObject("Sun");
+            var sun = sunGo.AddComponent<Light>();
+            sun.type = LightType.Directional;
+            sun.intensity = 2.4f;
+            sun.color = new Color(1f, 0.93f, 0.84f);
+            sun.shadows = LightShadows.Soft;
+            sun.shadowStrength = 0.9f;
+            sunGo.transform.rotation = Quaternion.Euler(30f, -60f, 0f);
+            RenderSettings.sun = sun;
+
+            // Sky, ambient, haze
+            RenderSettings.skybox = SkyMaterial();
+            RenderSettings.ambientMode = AmbientMode.Skybox;
+            RenderSettings.ambientIntensity = 1f;
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+            RenderSettings.reflectionIntensity = 1f;
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.ExponentialSquared;
+            RenderSettings.fogDensity = 0.00095f;
+            RenderSettings.fogColor = new Color(0.80f, 0.76f, 0.68f);
+
+            var lighting = new LightingSettings { name = "Worksite lighting", bakedGI = false, realtimeGI = false, autoGenerate = false };
+            Replace(lighting, SettingsDir + "/WorksiteLighting.lighting");
+            Lightmapping.lightingSettings = lighting;
+
+            var probeGo = new GameObject("Site reflections");
+            var probe = probeGo.AddComponent<ReflectionProbe>();
+            probe.mode = ReflectionProbeMode.Realtime;
+            probe.refreshMode = ReflectionProbeRefreshMode.ViaScripting;
+            probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.IndividualFaces;
+            probe.resolution = 128;
+            probe.hdr = true;
+            probe.size = new Vector3(700f, 260f, 700f);
+            probeGo.transform.position = new Vector3(0f, 12f, 0f);
+
+            // Post-processing
+            var volumeGo = new GameObject("Post-processing");
+            var volume = volumeGo.AddComponent<Volume>();
+            volume.isGlobal = true;
+            volume.sharedProfile = profile;
+
+            // Camera
+            var camGo = new GameObject("Main Camera") { tag = "MainCamera" };
+            var cam = camGo.AddComponent<Camera>();
+            cam.fieldOfView = 38f;
+            cam.nearClipPlane = 0.3f;
+            cam.farClipPlane = 6000f;
+            cam.allowHDR = true;
+            cam.allowMSAA = true;
+            var camData = cam.GetUniversalAdditionalCameraData();
+            camData.renderPostProcessing = true;
+            camData.antialiasing = AntialiasingMode.None; // MSAA handles the thin rails; no post blur
+            camData.stopNaN = true;
+            camGo.AddComponent<AudioListener>();
+            var orbit = camGo.AddComponent<OrbitCamera>();
+
+            // Twin runtime
+            var app = new GameObject("TurbineIQ");
+            var link = app.AddComponent<TwinLink>();
+            var binder = app.AddComponent<SiteBinder>();
+            binder.worksite = worksite.transform;
+            binder.ringMaterial = RingMaterial();
+            var sunController = app.AddComponent<SunController>();
+            sunController.sun = sun;
+            sunController.reflections = probe;
+            var hudGo = new GameObject("HUD");
+            var document = hudGo.AddComponent<UIDocument>();
+            document.panelSettings = Panel();
+            var hud = hudGo.AddComponent<WorksiteHud>();
+            var worksiteApp = app.AddComponent<WorksiteApp>();
+            worksiteApp.link = link;
+            worksiteApp.binder = binder;
+            worksiteApp.orbit = orbit;
+            worksiteApp.hud = hud;
+            worksiteApp.sun = sunController;
+            worksiteApp.plumeMaterial = pipeline.defaultParticleMaterial;
+            app.AddComponent<ShotRunner>();
+
+            EditorSceneManager.SaveScene(scene, ScenePath);
+            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
+
+            PlayerSettings.companyName = "TurbineIQ";
+            PlayerSettings.productName = "TurbineIQ Worksite";
+            PlayerSettings.colorSpace = ColorSpace.Linear;
+            PlayerSettings.runInBackground = true;
+            PlayerSettings.defaultScreenWidth = 1600;
+            PlayerSettings.defaultScreenHeight = 900;
+            PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
+            PlayerSettings.resizableWindow = true;
+            AssetDatabase.SaveAssets();
+        }
+
+        // ------------------------------------------------------------------ player
+
+        [MenuItem("TurbineIQ/3. Build Windows player", priority = 3)]
+        public static void BuildPlayer()
+        {
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = "Build/TurbineIQ Worksite.exe",
+                target = BuildTarget.StandaloneWindows64,
+                options = BuildOptions.None,
+            };
+            var report = BuildPipeline.BuildPlayer(options);
+            var summary = report.summary;
+            Debug.Log($"TurbineIQ: build {summary.result}, {summary.totalErrors} errors, {summary.totalSize / (1024 * 1024)} MB, {summary.totalTime}");
+            if (Application.isBatchMode) EditorApplication.Exit(summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded ? 0 : 1);
+        }
+    }
+}
+#endif
