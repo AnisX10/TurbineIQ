@@ -17,6 +17,8 @@ import threading
 from turbineiq.plant.bus import ContractError, ack_topic, decode_telemetry, telemetry_topic
 from turbineiq.plant.simulator import ASSET_ID
 
+from .recommendations import recommendation_id
+
 GOOD = 192
 
 
@@ -79,8 +81,14 @@ class Ingestor:
             return
         with self._lock, self.connection.cursor() as cursor:
             cursor.execute(
-                "INSERT INTO command_log (sent_at, asset_id, command) VALUES (%s, %s, %s)",
-                (ack.get("time"), self.asset_id, json.dumps(ack["command"])),
+                "INSERT INTO command_log (sent_at, asset_id, recommendation_id, command) "
+                "VALUES (%s, %s, %s, %s)",
+                (
+                    ack.get("time"),
+                    self.asset_id,
+                    recommendation_id(ack["command"].get("request_id")),
+                    json.dumps(ack["command"]),
+                ),
             )
             self.connection.commit()
 

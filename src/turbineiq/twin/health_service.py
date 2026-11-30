@@ -18,6 +18,7 @@ import logging
 import os
 import signal
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 from turbineiq.plant.bus import (
@@ -29,9 +30,11 @@ from turbineiq.plant.bus import (
 )
 from turbineiq.plant.simulator import ASSET_ID
 
+from .advisor import Economics, LossModel, MaintenanceAdvisor, Recommendation
 from .baseline import BaselineModel
 from .estimator import UPDATED, HealthEstimate, HealthEstimator
 from .ingest import database_dsn
+from .recommendations import decisions_topic, insert, recommendations_topic
 
 _log = logging.getLogger(__name__)
 
@@ -48,8 +51,11 @@ class HealthService:
         estimator: HealthEstimator,
         asset_id: str = ASSET_ID,
         baseline_path: Path | None = None,
+        advisor: MaintenanceAdvisor | None = None,
     ) -> None:
         self.estimator = estimator
+        self.advisor = advisor
+        self.recommendations: list[Recommendation] = []
         self.asset_id = asset_id
         self.baseline_path = baseline_path
         self.latest: HealthEstimate | None = None
@@ -79,6 +85,9 @@ class HealthService:
             if self.baseline_path is not None and fitted is not None and fitted is not had_baseline:
                 fitted.save(self.baseline_path)
                 _log.info("saved %s to %s", fitted.label, self.baseline_path)
+            self.recommendations = (
+                [] if self.advisor is None else self.advisor.update(self.latest, message["tags"])
+            )
         return self.latest
 
     def on_ack(self, payload: bytes) -> None:
@@ -88,8 +97,26 @@ class HealthService:
             return
         command = ack.get("command") if isinstance(ack, dict) else None
         if ack.get("accepted") and isinstance(command, dict):
+            kind = str(command.get("command"))
             with self._lock:
-                self.estimator.on_maintenance(str(command.get("command")))
+                self.estimator.on_maintenance(kind)
+                if self.advisor is not None:
+                    try:
+                        when = datetime.fromisoformat(ack["time"])
+                    except (KeyError, TypeError, ValueError):
+                        when = self.latest.time if self.latest else datetime.now(timezone.utc)
+                    self.advisor.on_maintenance(kind, when)
+
+    def on_decision(self, payload: bytes) -> None:
+        """A person rejected (or approved) a recommendation."""
+
+        try:
+            decision = json.loads(payload)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return
+        if isinstance(decision, dict) and self.advisor is not None:
+            with self._lock:
+                self.advisor.on_decision(str(decision.get("kind")), bool(decision.get("approved")))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -111,8 +138,12 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("TESPyLogger").setLevel(logging.WARNING)
 
+    estimator = HealthEstimator()
     service = HealthService(
-        HealthEstimator(), args.asset, baseline_path=args.baseline_dir / f"{args.asset}.json"
+        estimator,
+        args.asset,
+        baseline_path=args.baseline_dir / f"{args.asset}.json",
+        advisor=MaintenanceAdvisor(LossModel(estimator.model, Economics())),
     )
     print(service.start(args.baseline_samples, args.rebaseline))
     stop = threading.Event()
@@ -128,6 +159,9 @@ def main(argv: list[str] | None = None) -> None:
             if msg.topic == ack_topic(args.asset):
                 service.on_ack(msg.payload)
                 return
+            if msg.topic == decisions_topic(args.asset):
+                service.on_decision(msg.payload)
+                return
             estimate = service.on_telemetry(msg.payload)
             if estimate is None or estimate.status != UPDATED:
                 return
@@ -142,10 +176,19 @@ def main(argv: list[str] | None = None) -> None:
             c.publish(health_topic(args.asset), json.dumps(estimate.to_dict()), qos=1)
             if estimate.alarm is not None:
                 _log.warning("sensor alarm: %s", estimate.alarm.to_dict())
+            for rec in service.recommendations:
+                rec_id = insert(connection, args.asset, rec)
+                body = {"id": rec_id, "kind": rec.kind, "justification": rec.justification}
+                c.publish(recommendations_topic(args.asset), json.dumps(body), qos=1)
+                _log.info("recommendation #%s: %s", rec_id, rec.justification)
 
         client.on_message = on_message
         client.on_connect = lambda c, *_: c.subscribe(
-            [(telemetry_topic(args.asset), 1), (ack_topic(args.asset), 1)]
+            [
+                (telemetry_topic(args.asset), 1),
+                (ack_topic(args.asset), 1),
+                (decisions_topic(args.asset), 1),
+            ]
         )
         client.connect(args.host, args.port, keepalive=30)
         client.loop_start()

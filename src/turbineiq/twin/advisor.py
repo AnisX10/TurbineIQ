@@ -1,0 +1,335 @@
+"""Maintenance advisor: when to wash the compressor and change the inlet filter.
+
+The advisor turns the twin's estimated health into money and decides with a
+standard rule from maintenance economics (the "marginal" or average-cost
+rule). Let L(t) be the margin lost per hour to recoverable degradation, t the
+time since the last action, and C the full cost of the action (direct cost
+plus margin lost while the unit is down). Acting now minimises the long-run
+average cost rate when
+
+    L(t) * t - integral_0^t L dt  >=  C
+
+For a loss that grows linearly this is the familiar "act when the area of
+the loss triangle equals the action cost".
+
+All prices and costs are placeholders until the site supplies real ones;
+every recommendation says which numbers it used.
+
+The advisor only *recommends*. A person approves a recommendation, and only
+then is a command sent, to the plant simulator only.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+
+import numpy as np
+
+from turbineiq.engineering.offdesign import Ge6b03OffDesign, HealthState
+
+from .estimator import UPDATED, HealthEstimate
+
+WASH = "offline_wash"
+FILTER = "filter_change"
+
+
+@dataclass(frozen=True)
+class Economics:
+    """Placeholder economics. Replace with site values; all in USD."""
+
+    power_price_per_mwh: float = 50.0
+    fuel_price_per_gj: float = 2.85  # about 3 USD/MMBtu
+    fuel_lhv_mj_per_kg: float = 50.0  # methane, consistent with the model
+    wash_direct_cost: float = 15_000.0
+    wash_downtime_h: float = 8.0
+    filter_direct_cost: float = 40_000.0
+    filter_downtime_h: float = 4.0
+    placeholder: bool = True
+
+    @property
+    def fuel_price_per_kg(self) -> float:
+        return self.fuel_price_per_gj * self.fuel_lhv_mj_per_kg / 1000.0
+
+    def margin_per_h(self, net_mw: float, fuel_kg_s: float) -> float:
+        return net_mw * self.power_price_per_mwh - fuel_kg_s * 3600 * self.fuel_price_per_kg
+
+
+@dataclass(frozen=True)
+class AdvisorConfig:
+    # Hours of estimates averaged for the current loss rate (noise control).
+    loss_smoothing_h: float = 24.0
+    # Initial guess of the fraction of loss since the last wash that a wash
+    # recovers; updated from observed recoveries.
+    wash_effectiveness: float = 0.9
+    effectiveness_learning_rate: float = 0.5
+    # Hours after a wash before the post-wash health level is recorded.
+    post_wash_settle_h: float = 12.0
+    # Ambient bin width for cached loss sensitivities.
+    ambient_bin_k: float = 5.0
+    clean_filter_dp_mbar: float = 5.0
+
+
+@dataclass(frozen=True)
+class Sensitivity:
+    """Base-load margin change per unit health change, at one ambient."""
+
+    margin_per_h: float  # clean-machine margin, USD/h
+    d_margin_d_health: np.ndarray  # USD/h per unit delta (flow, eta_c, eta_t)
+    d_margin_d_filter: float  # USD/h per mbar
+
+
+class LossModel:
+    """Linearised base-load losses from the twin's own model."""
+
+    def __init__(self, model: Ge6b03OffDesign, economics: Economics, bin_k: float = 5.0):
+        self.model = model
+        self.economics = economics
+        self.bin_k = bin_k
+        self._cache: dict[tuple[int, int], Sensitivity] = {}
+
+    def sensitivity(self, ambient_c: float, ambient_bar: float) -> Sensitivity:
+        key = (round(ambient_c / self.bin_k), round(ambient_bar * 100))
+        if key not in self._cache:
+            self._cache[key] = self._compute(key[0] * self.bin_k, key[1] / 100)
+        return self._cache[key]
+
+    def _margin(self, health: HealthState, ambient_c: float, ambient_bar: float) -> float:
+        self.model.apply_health(health)
+        p = self.model.base_load(ambient_c, ambient_bar).point
+        return self.economics.margin_per_h(p.net_output_mw, p.fuel_mass_flow_kg_s)
+
+    def _compute(self, ambient_c: float, ambient_bar: float) -> Sensitivity:
+        step = 0.01
+        base = self._margin(HealthState(), ambient_c, ambient_bar)
+        grads = []
+        for name in (
+            "compressor_flow_delta",
+            "compressor_efficiency_delta",
+            "turbine_efficiency_delta",
+        ):
+            perturbed = self._margin(HealthState(**{name: -step}), ambient_c, ambient_bar)
+            grads.append((base - perturbed) / step)  # margin lost per unit of loss
+        dirty = self._margin(HealthState(inlet_pressure_loss_mbar=10.0), ambient_c, ambient_bar)
+        self.model.apply_health(HealthState())
+        return Sensitivity(base, np.array(grads), (base - dirty) / 10.0)
+
+    def downtime_cost(self, hours: float, ambient_c: float, ambient_bar: float) -> float:
+        return max(self.sensitivity(ambient_c, ambient_bar).margin_per_h, 0.0) * hours
+
+
+@dataclass
+class _Track:
+    """Loss bookkeeping since the last action of one kind."""
+
+    since: datetime | None = None
+    integral: float = 0.0  # USD lost since `since`
+    last_time: datetime | None = None
+    recent: deque = field(default_factory=lambda: deque())
+
+    def add(self, time: datetime, loss_rate: float, smoothing_h: float) -> float:
+        if self.since is None:
+            self.since = time
+        if self.last_time is not None:
+            self.integral += loss_rate * (time - self.last_time).total_seconds() / 3600
+        self.last_time = time
+        self.recent.append((time, loss_rate))
+        while (time - self.recent[0][0]).total_seconds() / 3600 > smoothing_h:
+            self.recent.popleft()
+        return float(np.mean([rate for _, rate in self.recent]))
+
+    def hours(self, time: datetime) -> float:
+        return 0.0 if self.since is None else (time - self.since).total_seconds() / 3600
+
+    def reset(self, time: datetime) -> None:
+        self.since, self.integral, self.last_time = time, 0.0, None
+        self.recent.clear()
+
+
+@dataclass(frozen=True)
+class Recommendation:
+    time: datetime
+    kind: str
+    command: dict
+    justification: str
+    figures: dict
+
+    def payload(self) -> dict:
+        return {"command": self.command, "figures": self.figures}
+
+
+@dataclass(frozen=True)
+class WashOutcome:
+    time: datetime
+    predicted_recovery_usd_per_h: float
+    observed_recovery_usd_per_h: float
+    effectiveness: float
+
+
+class MaintenanceAdvisor:
+    def __init__(
+        self,
+        loss_model: LossModel,
+        config: AdvisorConfig | None = None,
+    ) -> None:
+        self.loss_model = loss_model
+        self.economics = loss_model.economics
+        self.config = config or AdvisorConfig()
+        self.effectiveness = self.config.wash_effectiveness
+        self.reference = np.zeros(2)  # compressor (flow, eta) after the last wash
+        self.clean_filter_dp = self.config.clean_filter_dp_mbar
+        self._wash = _Track()
+        self._filter = _Track()
+        self._pending: set[str] = set()
+        self._wash_done_at: datetime | None = None
+        self._pre_wash_rate: float | None = None
+        self._pre_wash_health: np.ndarray | None = None
+        self._last_health = np.zeros(2)
+        self._filter_done_at: datetime | None = None
+        self.outcomes: list[WashOutcome] = []
+        self.last_figures: dict = {}
+
+    # -- events ------------------------------------------------------------
+
+    def on_maintenance(self, kind: str, time: datetime) -> None:
+        """An approved command was accepted by the plant."""
+
+        self._pending.discard(kind)
+        if kind == WASH:
+            self._pre_wash_rate = self.last_figures.get("wash_loss_rate_usd_h")
+            self._pre_wash_health = self._last_health.copy()
+            self._wash_done_at = time
+            self._wash.reset(time)
+        elif kind == FILTER:
+            self._filter_done_at = time
+            self._filter.reset(time)
+
+    def on_decision(self, kind: str, approved: bool) -> None:
+        if not approved:
+            self._pending.discard(kind)
+
+    # -- main entry ----------------------------------------------------------
+
+    def update(self, estimate: HealthEstimate, tags: dict[str, float]) -> list[Recommendation]:
+        if estimate.status != UPDATED:
+            return []
+        time = estimate.time
+        sens = self.loss_model.sensitivity(tags["AMB_T"], tags["AMB_P"])
+        health = np.array(
+            [
+                estimate.mean["compressor_flow_delta"],
+                estimate.mean["compressor_efficiency_delta"],
+                estimate.mean["turbine_efficiency_delta"],
+            ]
+        )
+        self._settle_after_wash(time, health, sens)
+        self._last_health = health[:2].copy()
+        self._settle_after_filter(time, tags["FILTER_DP"])
+
+        fouling = np.minimum(health[:2] - self.reference, 0.0)
+        wash_rate = max(float(-fouling @ sens.d_margin_d_health[:2]), 0.0) * self.effectiveness
+        filter_rate = max((tags["FILTER_DP"] - self.clean_filter_dp) * sens.d_margin_d_filter, 0.0)
+        wash_smooth = self._wash.add(time, wash_rate, self.config.loss_smoothing_h)
+        filter_smooth = self._filter.add(time, filter_rate, self.config.loss_smoothing_h)
+
+        e = self.economics
+        wash_cost = e.wash_direct_cost + self.loss_model.downtime_cost(
+            e.wash_downtime_h, tags["AMB_T"], tags["AMB_P"]
+        )
+        filter_cost = e.filter_direct_cost + self.loss_model.downtime_cost(
+            e.filter_downtime_h, tags["AMB_T"], tags["AMB_P"]
+        )
+        wash_score = wash_smooth * self._wash.hours(time) - self._wash.integral
+        filter_score = filter_smooth * self._filter.hours(time) - self._filter.integral
+        self.last_figures = {
+            "wash_loss_rate_usd_h": round(wash_smooth, 2),
+            "wash_loss_since_last_usd": round(self._wash.integral, 0),
+            "wash_score_usd": round(wash_score, 0),
+            "wash_cost_usd": round(wash_cost, 0),
+            "filter_loss_rate_usd_h": round(filter_smooth, 2),
+            "filter_score_usd": round(filter_score, 0),
+            "filter_cost_usd": round(filter_cost, 0),
+            "filter_dp_mbar": round(tags["FILTER_DP"], 1),
+            "wash_effectiveness": round(self.effectiveness, 3),
+            "economics": asdict(e),
+        }
+
+        out = []
+        if WASH not in self._pending and wash_score >= wash_cost and wash_smooth > 0:
+            out.append(self._recommend(time, WASH, wash_smooth, wash_score, wash_cost))
+        if FILTER not in self._pending and filter_score >= filter_cost and filter_smooth > 0:
+            out.append(self._recommend(time, FILTER, filter_smooth, filter_score, filter_cost))
+        return out
+
+    # -- internals -------------------------------------------------------------
+
+    def _recommend(
+        self, time: datetime, kind: str, rate: float, score: float, cost: float
+    ) -> Recommendation:
+        self._pending.add(kind)
+        e = self.economics
+        if kind == WASH:
+            what = "an offline compressor wash"
+            cause = "recoverable compressor fouling"
+            downtime = e.wash_downtime_h
+            track = self._wash
+        else:
+            what = "an inlet filter change"
+            cause = "inlet filter pressure loss"
+            downtime = e.filter_downtime_h
+            track = self._filter
+        days = track.hours(time) / 24
+        note = " Prices and costs are placeholders, not site data." if e.placeholder else ""
+        justification = (
+            f"The twin estimates {cause} now costs {rate:.0f} USD/h "
+            f"({rate * 24:,.0f} USD/day) at base load. Over the {days:.0f} days since the "
+            f"last action the losses total {track.integral:,.0f} USD. {what.capitalize()} "
+            f"costs about {cost:,.0f} USD including {downtime:g} h of lost margin. "
+            f"Acting now lowers the long-run average cost (decision score {score:,.0f} "
+            f"USD >= action cost).{note}"
+        )
+        return Recommendation(
+            time=time,
+            kind=kind,
+            command={"command": kind},
+            justification=justification,
+            figures=dict(self.last_figures),
+        )
+
+    def _settle_after_wash(self, time: datetime, health: np.ndarray, sens: Sensitivity) -> None:
+        """Once the wash has settled, check its recovery and move the reference."""
+
+        if self._wash_done_at is None:
+            return
+        if (time - self._wash_done_at).total_seconds() / 3600 < self.config.post_wash_settle_h:
+            return
+        gradient = sens.d_margin_d_health[:2]
+        before = self._pre_wash_health
+        if before is not None:
+            potential = float(-np.minimum(before - self.reference, 0.0) @ gradient)
+            recovered = float((health[:2] - before) @ gradient)
+            if potential > 0:
+                observed = float(np.clip(recovered / potential, 0.0, 1.0))
+                rate = self.config.effectiveness_learning_rate
+                self.effectiveness = (1 - rate) * self.effectiveness + rate * observed
+                self.outcomes.append(
+                    WashOutcome(
+                        time=time,
+                        predicted_recovery_usd_per_h=float(self._pre_wash_rate or 0.0),
+                        observed_recovery_usd_per_h=recovered,
+                        effectiveness=observed,
+                    )
+                )
+        # Whatever the wash did not recover is now treated as permanent.
+        self.reference = health[:2].copy()
+        self._wash_done_at = None
+        self._pre_wash_rate = None
+        self._pre_wash_health = None
+
+    def _settle_after_filter(self, time: datetime, filter_dp: float) -> None:
+        if self._filter_done_at is None:
+            return
+        if (time - self._filter_done_at).total_seconds() / 3600 >= 1.0:
+            self.clean_filter_dp = filter_dp
+            self._filter_done_at = None

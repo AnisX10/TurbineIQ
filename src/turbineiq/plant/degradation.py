@@ -29,6 +29,15 @@ class DegradationRates:
     filter_clean_dp_mbar: float = 5.0
     filter_loading_mbar_per_h: float = 0.006
     filter_dp_max_mbar: float = 25.0
+    # Optional dust season: (first day of year, last day of year, multiplier
+    # on fouling and filter loading rates). None = the same all year.
+    dust_season: tuple[int, int, float] | None = None
+
+    def season_multiplier(self, day_of_year: int) -> float:
+        if self.dust_season is None:
+            return 1.0
+        first, last, multiplier = self.dust_season
+        return multiplier if first <= day_of_year <= last else 1.0
 
 
 DEFAULT_RATES = DegradationRates()
@@ -53,15 +62,22 @@ class DegradationState:
 
 
 def advance(
-    state: DegradationState, fired_hours: float, rates: DegradationRates = DEFAULT_RATES
+    state: DegradationState,
+    fired_hours: float,
+    rates: DegradationRates = DEFAULT_RATES,
+    environment_multiplier: float = 1.0,
 ) -> DegradationState:
-    """Evolve degradation over ``fired_hours`` of operation."""
+    """Evolve degradation over ``fired_hours`` of operation.
+
+    ``environment_multiplier`` speeds up fouling and filter loading (dusty
+    periods); wear is unaffected.
+    """
 
     if fired_hours < 0:
         raise ValueError("fired_hours must be non-negative")
     if fired_hours == 0:
         return state
-    decay = math.exp(-fired_hours / rates.fouling_time_constant_h)
+    decay = math.exp(-fired_hours * environment_multiplier / rates.fouling_time_constant_h)
     flow = (
         rates.fouling_flow_asymptote + (state.fouling_flow - rates.fouling_flow_asymptote) * decay
     )
@@ -78,7 +94,8 @@ def advance(
         + rates.turbine_efficiency_wear_per_kh * fired_hours / 1000.0,
         filter_dp_mbar=min(
             rates.filter_dp_max_mbar,
-            state.filter_dp_mbar + rates.filter_loading_mbar_per_h * fired_hours,
+            state.filter_dp_mbar
+            + rates.filter_loading_mbar_per_h * fired_hours * environment_multiplier,
         ),
         fired_hours=state.fired_hours + fired_hours,
     )
