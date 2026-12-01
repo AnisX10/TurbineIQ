@@ -1,0 +1,240 @@
+using System;
+using System.Collections;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Net.WebSockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using UnityEngine;
+using UnityEngine.Networking;
+
+namespace TurbineIQ
+{
+    public enum LinkMode { Live, Replay }
+    public enum LinkStatus { Connecting, Open, Closed, Replaying }
+
+    /// <summary>
+    /// Feeds <see cref="TwinState"/> from the twin API's WebSocket, or from a recorded stream when the
+    /// live twin isn't running. Approvals go to the API, which forwards them to the plant simulator only.
+    /// </summary>
+    public sealed class TwinLink : MonoBehaviour
+    {
+        [Tooltip("TurbineIQ API base URL (the live bridge must run with TURBINEIQ_LIVE=1).")]
+        public string apiBase = "http://127.0.0.1:8001";
+        public LinkMode mode = LinkMode.Live;
+        [Tooltip("Recorded stream in StreamingAssets, used in Replay mode or when the API can't be reached.")]
+        public string replayFile = "live-record.jsonl";
+        [Tooltip("Recorded events per second in Replay mode.")]
+        public float replayRate = 4f;
+        public bool fallBackToReplay = true;
+
+        public readonly TwinState State = new TwinState();
+        public LinkStatus Status { get; private set; } = LinkStatus.Connecting;
+        public LinkMode ActiveMode { get; private set; }
+        public string LastError { get; private set; }
+        public event Action StatusChanged;
+
+        readonly ConcurrentQueue<string> inbox = new ConcurrentQueue<string>();
+        CancellationTokenSource cancel;
+        Coroutine replay;
+        int failedAttempts;
+
+        void Awake()
+        {
+            apiBase = PlayerPrefs.GetString("turbineiq.apiBase", apiBase);
+            // Command line: -tiq-api <url> to point at another API, -tiq-replay to start on the recording.
+            var args = Environment.GetCommandLineArgs();
+            int api = Array.IndexOf(args, "-tiq-api");
+            if (api >= 0 && api + 1 < args.Length) apiBase = args[api + 1].TrimEnd('/');
+            if (Array.IndexOf(args, "-tiq-replay") >= 0) mode = LinkMode.Replay;
+        }
+
+        void OnEnable() => Restart(mode);
+
+        void OnDisable() => Stop();
+
+        public void Restart(LinkMode requested)
+        {
+            Stop();
+            mode = requested;
+            failedAttempts = 0;
+            if (requested == LinkMode.Replay) StartReplay();
+            else StartLive();
+        }
+
+        public void SetApiBase(string value)
+        {
+            apiBase = value.TrimEnd('/');
+            PlayerPrefs.SetString("turbineiq.apiBase", apiBase);
+            Restart(LinkMode.Live);
+        }
+
+        void Stop()
+        {
+            cancel?.Cancel();
+            cancel = null;
+            if (replay != null) StopCoroutine(replay);
+            replay = null;
+        }
+
+        void SetStatus(LinkStatus status)
+        {
+            if (Status == status) return;
+            Status = status;
+            StatusChanged?.Invoke();
+        }
+
+        void Update()
+        {
+            // Apply everything that arrived since the last frame, on the main thread.
+            int applied = 0;
+            while (applied < 200 && inbox.TryDequeue(out var message))
+            {
+                try { State.Apply(message); }
+                catch (Exception error) { Debug.LogWarning($"TurbineIQ: dropped a malformed frame ({error.Message})"); }
+                applied++;
+            }
+        }
+
+        // ---------------------------------------------------------------- live
+
+        void StartLive()
+        {
+            ActiveMode = LinkMode.Live;
+            cancel = new CancellationTokenSource();
+            var token = cancel.Token;
+            var url = apiBase.Replace("https://", "wss://").Replace("http://", "ws://") + "/api/live/stream";
+            Task.Run(() => LiveLoop(url, token));
+        }
+
+        async Task LiveLoop(string url, CancellationToken token)
+        {
+            var buffer = new byte[1 << 16];
+            int backoff = 1;
+            while (!token.IsCancellationRequested)
+            {
+                using (var socket = new ClientWebSocket())
+                {
+                    try
+                    {
+                        MainThread(() => SetStatus(LinkStatus.Connecting));
+                        await socket.ConnectAsync(new Uri(url), token);
+                        backoff = 1;
+                        failedAttempts = 0;
+                        MainThread(() => { LastError = null; SetStatus(LinkStatus.Open); });
+                        var text = new StringBuilder();
+                        while (socket.State == WebSocketState.Open && !token.IsCancellationRequested)
+                        {
+                            var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), token);
+                            if (result.MessageType == WebSocketMessageType.Close) break;
+                            text.Append(Encoding.UTF8.GetString(buffer, 0, result.Count));
+                            if (!result.EndOfMessage) continue;
+                            inbox.Enqueue(text.ToString());
+                            text.Clear();
+                        }
+                    }
+                    catch (OperationCanceledException) { return; }
+                    catch (Exception error)
+                    {
+                        var message = error.Message;
+                        MainThread(() => LastError = message);
+                        failedAttempts++;
+                    }
+                }
+                if (token.IsCancellationRequested) return;
+                MainThread(() => SetStatus(LinkStatus.Closed));
+                if (fallBackToReplay && failedAttempts >= 3 && !State.HasSnapshot)
+                {
+                    MainThread(StartReplayFallback);
+                    return;
+                }
+                await Task.Delay(TimeSpan.FromSeconds(backoff), token).ContinueWith(_ => { });
+                backoff = Math.Min(backoff * 2, 16);
+            }
+        }
+
+        readonly ConcurrentQueue<Action> mainThread = new ConcurrentQueue<Action>();
+        void MainThread(Action action) => mainThread.Enqueue(action);
+
+        void LateUpdate()
+        {
+            while (mainThread.TryDequeue(out var action)) action();
+        }
+
+        void StartReplayFallback()
+        {
+            Debug.Log("TurbineIQ: live API not reachable, replaying the recorded twin stream.");
+            Stop();
+            StartReplay();
+        }
+
+        // ---------------------------------------------------------------- replay
+
+        void StartReplay()
+        {
+            ActiveMode = LinkMode.Replay;
+            replay = StartCoroutine(ReplayLoop());
+        }
+
+        IEnumerator ReplayLoop()
+        {
+            var path = Path.Combine(Application.streamingAssetsPath, replayFile);
+            string[] lines;
+            if (path.Contains("://"))
+            {
+                using (var request = UnityWebRequest.Get(path))
+                {
+                    yield return request.SendWebRequest();
+                    lines = request.result == UnityWebRequest.Result.Success ? request.downloadHandler.text.Split('\n') : new string[0];
+                }
+            }
+            else lines = File.Exists(path) ? File.ReadAllLines(path) : new string[0];
+
+            if (lines.Length == 0)
+            {
+                LastError = $"No recorded stream at {path}";
+                SetStatus(LinkStatus.Closed);
+                yield break;
+            }
+            SetStatus(LinkStatus.Replaying);
+            while (true)
+            {
+                foreach (var line in lines)
+                {
+                    if (string.IsNullOrWhiteSpace(line)) continue;
+                    inbox.Enqueue(line);
+                    // Snapshots land instantly; events are paced so motion and trends read naturally.
+                    if (!line.Contains("\"snapshot\"")) yield return new WaitForSeconds(1f / Mathf.Max(0.5f, replayRate));
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- decisions
+
+        public void Decide(int recommendationId, bool approve, string decidedBy, Action<bool, string> done)
+        {
+            if (ActiveMode == LinkMode.Replay)
+            {
+                done?.Invoke(false, "Replay mode: decisions need the live twin.");
+                return;
+            }
+            StartCoroutine(PostDecision(recommendationId, approve, decidedBy, done));
+        }
+
+        IEnumerator PostDecision(int id, bool approve, string decidedBy, Action<bool, string> done)
+        {
+            var url = $"{apiBase}/api/live/recommendations/{id}/{(approve ? "approve" : "reject")}";
+            var body = Encoding.UTF8.GetBytes("{\"decided_by\":\"" + decidedBy.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}");
+            using (var request = new UnityWebRequest(url, "POST"))
+            {
+                request.uploadHandler = new UploadHandlerRaw(body);
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.SetRequestHeader("Content-Type", "application/json");
+                yield return request.SendWebRequest();
+                bool ok = request.result == UnityWebRequest.Result.Success;
+                done?.Invoke(ok, ok ? "Sent to the plant simulator." : $"Not recorded: {request.responseCode} {request.downloadHandler.text}");
+            }
+        }
+    }
+}

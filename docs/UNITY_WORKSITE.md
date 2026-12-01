@@ -1,0 +1,88 @@
+# Unity worksite twin
+
+A real-time 3D view of the whole onshore worksite, driven by the live twin. It is a desktop app built with
+Unity (URP), meant for a Windows laptop or PC. The web Live twin page stays; this is the high-fidelity view.
+
+**Boundary.** The app reads the twin API's stream and posts approvals to the API, which forwards them to the
+**plant simulator only** (`command_log.target = 'simulator'`). It never connects to a real DCS, SCADA, PLC or
+turbine controller. On real data the twin is advisory. The layout is a generic, simplified single-shaft
+gas turbine plant: proportions are class estimates from public photos, not a site drawing or OEM model.
+
+## What is in the scene
+
+| Asset id (object name) | Shown | Live values |
+| --- | --- | --- |
+| `filter_house` | Inlet filter house | `FILTER_DP` (display band 12 / 20 mbar), `CTIM` |
+| `gas_turbine` | Gas turbine package | health deltas (watch ≤ −1 %, alert ≤ −3 %), `CPD`, `CTD` |
+| `generator` | Generator | `DWATT` |
+| `exhaust_stack` | Exhaust stack (with exhaust haze while running) | `TTXM` |
+| `transformer` | Step-up transformer | `DWATT` |
+| `fuel_gas_skid` | Fuel gas skid | `FUEL_FLOW` |
+| `control_room` | Control room and twin | estimator status, sensor alarm |
+| `met_mast` | Weather mast | `AMB_T`, `AMB_P` |
+
+The tone rules are the same as the web page (`frontend/src/features/site/siteLayout.ts`), ported in
+`Runtime/SiteModel.cs`. They are display bands only; the maintenance advisor decides on cost.
+
+## How it is made
+
+1. **Model.** `models/build_worksite.py` builds the site in Blender with procedural materials (painted steel,
+   galvanised grating, concrete, heat-stained stack, settled desert dust). `models/export_worksite_unity.py`
+   joins each asset into one mesh named by its twin asset id, bakes colour with ambient occlusion and a
+   metallic-roughness map, and writes `Assets/TurbineIQ/Models/worksite.glb`. It runs in the cloud with the
+   `bpy` wheel; Blender is not needed on the PC.
+
+       python models/export_worksite_unity.py --out unity/TurbineIQSite/Assets/TurbineIQ/Models/worksite.glb
+
+   The bake gives the desert one flat sand colour, so `models/make_desert_base.py` multiplies it by
+   large-scale variation (gravel patches, dune ridges, wind streaks) into `Textures/desert_base.jpg`. Re-run it
+   after re-exporting the model:
+
+       python models/make_desert_base.py unity/TurbineIQSite/Assets/TurbineIQ/Models/worksite.glb unity/TurbineIQSite/Assets/TurbineIQ/Textures/desert_base.jpg
+
+2. **Rendering.** URP with 4096 px soft shadows in four cascades, SSAO, HDR with ACES tonemapping, soft
+   bloom, mild colour grading, a procedural desert sky, distance haze, sky-driven ambient light and a
+   real-time reflection probe. The sun follows a solar path (illustrative inland desert latitude, June). By
+   default the time is fixed at late afternoon for long, readable shadows; Settings can follow the twin's
+   clock instead (the simulator runs faster than real time, so the shadows then sweep quickly).
+   The desert keeps a tiling sand detail texture so it stays crisp near the camera.
+
+3. **Live link.** `Runtime/TwinLink.cs` opens `ws://<api>/api/live/stream` on a background thread and applies
+   frames on the main thread each frame, so there is no polling delay. If the API cannot be reached three
+   times before any snapshot arrives, it replays `Assets/StreamingAssets/live-record.jsonl`, a recording of
+   the cloud twin. Approve and Reject are disabled in replay.
+
+## Set up on Windows
+
+Needs Unity 6 (6000.x) with Windows Build Support. Signing in to Unity Hub and accepting the licence is
+done by you.
+
+    cd unity\TurbineIQSite
+    "C:\Program Files\Unity\Hub\Editor\<version>\Editor\Unity.exe" -batchmode -projectPath . -executeMethod TurbineIQ.EditorTools.Bootstrap.Run -logFile bootstrap.log
+    "C:\Program Files\Unity\Hub\Editor\<version>\Editor\Unity.exe" -batchmode -projectPath . -executeMethod TurbineIQ.EditorTools.SceneBuilder.Build -quit -logFile scene.log
+    "C:\Program Files\Unity\Hub\Editor\<version>\Editor\Unity.exe" -batchmode -projectPath . -executeMethod TurbineIQ.EditorTools.SceneBuilder.BuildPlayer -logFile build.log
+
+The same three steps are in the editor's **TurbineIQ** menu. Then run `Build\TurbineIQ Worksite.exe`, or open
+`Assets/TurbineIQ/Scenes/Worksite.unity` and press Play.
+
+To use the live twin, run the API with the live bridge (`TURBINEIQ_LIVE=1`) and the plant, health and MQTT
+services, then set the API address in Settings (default `http://127.0.0.1:8001`).
+
+Command-line options for the player:
+
+| Option | Effect |
+| --- | --- |
+| `-tiq-api http://host:port` | API address for this run |
+| `-tiq-replay` | start on the recorded stream |
+| `-tiq-shots <folder>` | fly through a set of views, save a PNG of each, then quit (for reviews) |
+
+## Controls
+
+Left-drag orbits (with momentum), right- or middle-drag pans, the scroll wheel zooms toward the cursor,
+WASD moves, Q/E turns. Click equipment, its label or its row to fly to it and open its card. F frames the
+whole site, T starts a slow tour, Esc clears the selection. After 45 s idle the camera tours on its own.
+
+## Performance
+
+Aimed at a laptop with a 2 GB GPU (MX570). Frame rate on that laptop is not measured yet. **Settings → Rendering → Balanced** lowers the
+render scale to 85 %, shadow distance to 200 m and MSAA to 2×. The HUD shows frames per second in Settings.
