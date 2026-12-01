@@ -46,8 +46,9 @@ namespace TurbineIQ
             FogColor = Make(
             (0.00f, new Color(0.08f, 0.10f, 0.15f)),
             (0.10f, new Color(0.62f, 0.52f, 0.46f)),
-            (0.30f, new Color(0.78f, 0.74f, 0.66f)),
-            (1.00f, new Color(0.80f, 0.80f, 0.76f)));
+            (0.30f, new Color(0.80f, 0.77f, 0.70f)),
+            (0.60f, new Color(0.79f, 0.80f, 0.79f)),  // pale desert haze that meets the sky's horizon
+            (1.00f, new Color(0.76f, 0.80f, 0.84f)));
         }
 
         static Gradient Make(params (float t, Color c)[] keys)

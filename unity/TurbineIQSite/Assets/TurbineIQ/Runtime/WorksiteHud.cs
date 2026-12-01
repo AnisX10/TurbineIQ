@@ -26,6 +26,7 @@ namespace TurbineIQ
 
         UIDocument document;
         VisualElement root, labels, toasts, scrim;
+        VisualElement topbar, kpiRow, assetList, side, bottom; // panels that world labels must not cover
         Label linkChip, unitChip, timeChip, sunChip, assetIdLabel, perfLabel;
         VisualElement linkDot, unitDot;
         readonly Dictionary<string, (Label value, Label unit, Sparkline spark)> kpis = new Dictionary<string, (Label, Label, Sparkline)>();
@@ -39,6 +40,7 @@ namespace TurbineIQ
         TextField nameField, apiField;
         Button modeLive, modeReplay, sunFixed, sunTwin, qualityHigh, qualityBalanced;
         Slider hourSlider;
+        Label hourValue;
         readonly Dictionary<string, (Label value, VisualElement band, VisualElement marker, VisualElement zero, Sparkline spark, Label note)> healthRows =
             new Dictionary<string, (Label, VisualElement, VisualElement, VisualElement, Sparkline, Label)>();
 
@@ -95,7 +97,7 @@ namespace TurbineIQ
             labels.pickingMode = PickingMode.Ignore;
 
             // Top bar
-            var top = Box(root, "panel", "topbar");
+            var top = topbar = Box(root, "panel", "topbar");
             var brand = Box(top, "brand");
             Box(brand, "brand-mark");
             Text(brand, "TurbineIQ", "brand-name");
@@ -116,8 +118,10 @@ namespace TurbineIQ
             var gear = MakeButton(chips, "Settings", ToggleSettings, "icon-button");
             gear.tooltip = "Settings";
 
-            // KPI tiles
-            var kpiRow = Box(root, "kpis");
+            // Left column: KPI tiles, then the asset list under them (laid out together so they never overlap).
+            var left = Box(root, "left");
+            left.pickingMode = PickingMode.Ignore;
+            kpiRow = Box(left, "kpis");
             foreach (var (tag, label, unit, _) in SiteModel.Kpis)
             {
                 var tile = Box(kpiRow, "panel", "kpi");
@@ -130,7 +134,7 @@ namespace TurbineIQ
             }
 
             // Asset list
-            var list = Box(root, "panel", "assets");
+            var list = assetList = Box(left, "panel", "assets");
             Text(list, "WORKSITE", "panel-title");
             foreach (var id in SiteModel.Order)
             {
@@ -144,9 +148,14 @@ namespace TurbineIQ
             }
 
             // Right column
-            var side = Box(root, "side");
+            side = Box(root, "side");
+            side.pickingMode = PickingMode.Ignore;
             var scroll = Add(side, new ScrollView(ScrollViewMode.Vertical), "side-scroll");
             scroll.verticalScrollerVisibility = ScrollerVisibility.Hidden;
+            // Empty space in the column passes clicks to the scene; wheel events over the panels still bubble to the scroll view.
+            scroll.pickingMode = PickingMode.Ignore;
+            scroll.contentViewport.pickingMode = PickingMode.Ignore;
+            scroll.contentContainer.pickingMode = PickingMode.Ignore;
             var column = scroll.contentContainer;
 
             alarmPanel = Box(column, "panel", "alarm");
@@ -191,10 +200,11 @@ namespace TurbineIQ
             recsList = Box(recsPanel);
 
             // Bottom
-            var bottom = Box(root, "bottom");
+            // Bottom left, stacked, so the right column can run the full height without meeting it.
+            bottom = Box(root, "bottom");
             bottom.pickingMode = PickingMode.Ignore;
-            Text(bottom, "Drag to orbit · Right-drag to pan · Scroll to zoom · Click equipment to inspect · F frame · T tour", "panel", "hint");
             Text(bottom, "Generic, simplified onshore layout. Proportions are class estimates from public photos, not a site or OEM drawing. Commands reach the plant simulator only.", "panel", "note");
+            Text(bottom, "Drag to orbit · Right-drag to pan · Scroll to zoom · Click equipment to inspect · F frame · T tour", "panel", "hint");
 
             toasts = Box(root, "toasts");
             toasts.pickingMode = PickingMode.Ignore;
@@ -248,12 +258,20 @@ namespace TurbineIQ
             modeReplay = MakeButton(seg, "Recorded replay", () => ModeChanged?.Invoke(LinkMode.Replay), "segment", "last");
 
             var sun = Box(card, "settings-row");
-            Text(sun, "Sun", "field-label");
+            var sunHead = Box(sun, "settings-head");
+            Text(sunHead, "Sun", "field-label");
+            hourValue = Text(sunHead, "", "field-label", "field-value");
             var sunSeg = Box(sun, "segmented");
             sunFixed = MakeButton(sunSeg, "Fixed time", () => SetSun(false), "segment", "first");
             sunTwin = MakeButton(sunSeg, "Twin clock", () => SetSun(true), "segment", "last");
             hourSlider = Add(sun, new Slider(5f, 20f) { value = PlayerPrefs.GetFloat("turbineiq.sunHour", 16.6f) });
-            hourSlider.RegisterValueChangedCallback(e => { PlayerPrefs.SetFloat("turbineiq.sunHour", e.newValue); SunChanged?.Invoke(false, e.newValue); });
+            hourSlider.RegisterValueChangedCallback(e =>
+            {
+                PlayerPrefs.SetFloat("turbineiq.sunHour", e.newValue);
+                ShowHour(e.newValue);
+                SunChanged?.Invoke(false, e.newValue);
+            });
+            ShowHour(hourSlider.value);
             Text(sun, "The simulator runs faster than real time, so following its clock sweeps the shadows quickly.", "settings-help");
 
             var quality = Box(card, "settings-row");
@@ -270,6 +288,12 @@ namespace TurbineIQ
             ApplyQualityButtons(PlayerPrefs.GetInt("turbineiq.quality", 1) == 1);
         }
 
+        void ShowHour(float hour)
+        {
+            int h = Mathf.FloorToInt(hour), m = Mathf.FloorToInt((hour - h) * 60f);
+            hourValue.text = $"{h:00}:{m:00} solar";
+        }
+
         void SetSun(bool follow)
         {
             PlayerPrefs.SetInt("turbineiq.sunFollow", follow ? 1 : 0);
@@ -282,6 +306,7 @@ namespace TurbineIQ
             sunTwin.EnableInClassList("on", follow);
             sunFixed.EnableInClassList("on", !follow);
             hourSlider.SetEnabled(!follow);
+            hourValue.style.opacity = follow ? 0.4f : 1f;
         }
 
         void SetQuality(bool high)
@@ -597,29 +622,105 @@ namespace TurbineIQ
             }
         }
 
+        // World labels: placed after the camera moves, then decluttered. A label is hidden when it would sit under
+        // a HUD panel or on top of a label that matters more (selected, hovered, alert, watch, then nearer first).
+        readonly List<(string id, VisualElement pin, Rect rect, int rank, float distance)> candidates =
+            new List<(string, VisualElement, Rect, int, float)>();
+        readonly List<Rect> blockers = new List<Rect>();
+        readonly List<Rect> placed = new List<Rect>();
+        readonly HashSet<string> shownPins = new HashSet<string>();
+
         void LateUpdate()
         {
             if (viewCamera == null || binder == null || labels?.panel == null) return;
             var camPos = viewCamera.transform.position;
+            candidates.Clear();
+            bool settings = SettingsOpen;
             foreach (var kv in pins)
             {
                 var pin = kv.Value.pin;
-                if (!binder.Assets.TryGetValue(kv.Key, out var asset)) { pin.AddToClassList("hidden"); continue; }
+                if (settings || !binder.Assets.TryGetValue(kv.Key, out var asset)) { SetPinShown(kv.Key, pin, false); continue; }
                 var viewport = viewCamera.WorldToViewportPoint(asset.Anchor);
-                bool visible = viewport.z > 0f && viewport.x > -0.05f && viewport.x < 1.05f && viewport.y > -0.05f && viewport.y < 1.05f;
-                pin.EnableInClassList("hidden", !visible);
-                if (!visible) continue;
+                bool onScreen = viewport.z > 0f && viewport.x > -0.05f && viewport.x < 1.05f && viewport.y > -0.05f && viewport.y < 1.05f;
+                float distance = Vector3.Distance(camPos, asset.Anchor);
+                views.TryGetValue(kv.Key, out var view);
+                var tone = view?.Tone ?? Tone.Nominal;
+                // From far away the assets crowd together: show only the ones that need attention, and the selection.
+                bool crowded = distance > 330f && kv.Key != selected && kv.Key != binder.Hovered && tone == Tone.Nominal;
+                if (!onScreen || crowded) { SetPinShown(kv.Key, pin, false); continue; }
+
                 var p = RuntimePanelUtils.CameraTransformWorldToPanel(labels.panel, asset.Anchor, viewCamera);
                 pin.style.left = Mathf.Round(p.x);
                 pin.style.top = Mathf.Round(p.y);
-                float distance = Vector3.Distance(camPos, asset.Anchor);
                 bool far = distance > 220f && kv.Key != selected;
-                // From far away the assets crowd together: show only the ones that need attention, and the selection.
-                bool crowded = distance > 330f && kv.Key != selected && views.TryGetValue(kv.Key, out var v) && v.Tone == Tone.Nominal;
-                pin.EnableInClassList("hidden", crowded);
                 pin.EnableInClassList("far", far);
                 kv.Value.value.style.display = far ? DisplayStyle.None : DisplayStyle.Flex;
+
+                // The pin hangs above its anchor (translate -50% -100%). Before its first layout, assume a typical size.
+                float w = pin.layout.width, h = pin.layout.height;
+                if (float.IsNaN(w) || w <= 0f) w = 150f;
+                if (float.IsNaN(h) || h <= 0f) h = 26f;
+                if (far) { w *= 0.88f; h *= 0.88f; }
+                var rect = new Rect(p.x - w * 0.5f, p.y - h, w, h);
+                int rank = kv.Key == selected ? 0 : kv.Key == binder.Hovered ? 1 : tone == Tone.Alert ? 2 : tone == Tone.Watch ? 3 : 4;
+                candidates.Add((kv.Key, pin, rect, rank, distance));
             }
+            if (candidates.Count == 0) return;
+
+            CollectBlockers();
+            candidates.Sort((a, b) => a.rank != b.rank ? a.rank.CompareTo(b.rank) : a.distance.CompareTo(b.distance));
+            placed.Clear();
+            foreach (var c in candidates)
+            {
+                // A shown label gets a little slack before it hides, so labels don't flicker at the edge of an overlap.
+                float pad = shownPins.Contains(c.id) ? -4f : 3f;
+                var test = Inflate(c.rect, pad);
+                bool free = !Overlaps(test, blockers) && !Overlaps(test, placed);
+                if (free) placed.Add(c.rect);
+                SetPinShown(c.id, c.pin, free);
+            }
+        }
+
+        void SetPinShown(string id, VisualElement pin, bool shown)
+        {
+            pin.EnableInClassList("hidden", !shown);
+            pin.pickingMode = shown ? PickingMode.Position : PickingMode.Ignore;
+            if (shown) shownPins.Add(id); else shownPins.Remove(id);
+        }
+
+        void CollectBlockers()
+        {
+            blockers.Clear();
+            AddBlocker(topbar.worldBound);
+            AddBlocker(kpiRow.worldBound);
+            AddBlocker(assetList.worldBound);
+            // The right column scrolls: only the part of each panel inside its viewport covers the scene.
+            var viewport = side.worldBound;
+            foreach (var panel in new[] { alarmPanel, detail, healthPanel, recsPanel })
+                if (panel.resolvedStyle.display != DisplayStyle.None) AddBlocker(Clip(panel.worldBound, viewport));
+            foreach (var child in bottom.Children()) AddBlocker(child.worldBound);
+            foreach (var child in toasts.Children()) AddBlocker(child.worldBound);
+        }
+
+        void AddBlocker(Rect r)
+        {
+            if (float.IsNaN(r.x) || float.IsNaN(r.width) || r.width <= 0f || r.height <= 0f) return;
+            blockers.Add(r);
+        }
+
+        static Rect Clip(Rect a, Rect b)
+        {
+            float xMin = Mathf.Max(a.xMin, b.xMin), yMin = Mathf.Max(a.yMin, b.yMin);
+            float xMax = Mathf.Min(a.xMax, b.xMax), yMax = Mathf.Min(a.yMax, b.yMax);
+            return xMax > xMin && yMax > yMin ? Rect.MinMaxRect(xMin, yMin, xMax, yMax) : Rect.zero;
+        }
+
+        static Rect Inflate(Rect r, float by) => new Rect(r.x - by, r.y - by, r.width + 2f * by, r.height + 2f * by);
+
+        static bool Overlaps(Rect r, List<Rect> others)
+        {
+            foreach (var o in others) if (r.Overlaps(o)) return true;
+            return false;
         }
     }
 }

@@ -96,6 +96,9 @@ namespace TurbineIQ
             plume.transform.SetParent(transform, true);
         }
 
+        // Low enough that a band of sky shows above the far desert (the view is 38 degrees tall).
+        const float OverviewPitch = 14f;
+
         void OpeningShot()
         {
             var bounds = binder.SiteBounds;
@@ -104,16 +107,16 @@ namespace TurbineIQ
             if (introFlight)
             {
                 orbit.SnapTo(center, -95f, 48f, fit * 2.6f);
-                orbit.FlyTo(center, -38f, 21f, fit);
+                orbit.FlyTo(center, -38f, OverviewPitch, fit);
             }
-            else orbit.SnapTo(center, -38f, 21f, fit);
+            else orbit.SnapTo(center, -38f, OverviewPitch, fit);
         }
 
         public void FrameSite()
         {
             var bounds = binder.SiteBounds;
             var center = new Vector3(bounds.center.x, Mathf.Max(2f, bounds.min.y + 4f), bounds.center.z);
-            orbit.FlyTo(center, orbit.yaw, 22f, orbit.FitDistance(bounds.extents.magnitude, 1.05f));
+            orbit.FlyTo(center, orbit.yaw, OverviewPitch, orbit.FitDistance(bounds.extents.magnitude, 1.05f));
         }
 
         void ApplyQuality(bool high)

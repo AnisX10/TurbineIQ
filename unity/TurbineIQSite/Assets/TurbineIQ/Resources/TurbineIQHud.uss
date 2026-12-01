@@ -61,7 +61,8 @@
 .icon-button:hover { background-color: rgba(255, 255, 255, 0.14); }
 
 /* ---------- KPI tiles ---------- */
-.kpis { position: absolute; left: 16px; top: 74px; flex-direction: row; }
+.left { position: absolute; left: 16px; top: 74px; align-items: flex-start; }
+.kpis { flex-direction: row; }
 .kpi { width: 176px; margin-right: 10px; padding: 10px 12px 8px 12px; }
 .kpi-label { font-size: 11px; color: var(--muted); }
 .kpi-value-row { flex-direction: row; align-items: flex-end; margin-top: 2px; }
@@ -70,7 +71,7 @@
 .spark { height: 26px; margin-top: 4px; }
 
 /* ---------- left: asset list ---------- */
-.assets { position: absolute; left: 16px; top: 172px; width: 248px; padding: 12px 8px 8px 8px; }
+.assets { margin-top: 10px; width: 248px; padding: 12px 8px 8px 8px; }
 .assets .panel-title { margin-left: 8px; }
 .asset-row {
     flex-direction: row; align-items: center; height: 34px; padding: 0 8px; border-radius: 8px;
@@ -90,7 +91,7 @@
 .text-alert { color: var(--alert); }
 
 /* ---------- right column ---------- */
-.side { position: absolute; right: 16px; top: 74px; bottom: 60px; width: 372px; }
+.side { position: absolute; right: 16px; top: 74px; bottom: 14px; width: 372px; }
 .side-scroll { flex-grow: 1; }
 .side .panel { margin-bottom: 10px; }
 
@@ -160,9 +161,9 @@ TextField > .unity-text-field__input, .unity-base-text-field__input {
 }
 
 /* ---------- bottom ---------- */
-.bottom { position: absolute; left: 16px; right: 16px; bottom: 14px; flex-direction: row; justify-content: space-between; align-items: flex-end; }
-.hint { padding: 7px 12px; font-size: 12px; color: var(--muted); border-radius: 9px; }
-.note { padding: 7px 12px; font-size: 11px; color: var(--faint); border-radius: 9px; max-width: 620px; white-space: normal; -unity-text-align: middle-right; }
+.bottom { position: absolute; left: 16px; bottom: 14px; align-items: flex-start; }
+.hint { padding: 7px 12px; font-size: 12px; color: var(--muted); border-radius: 9px; margin-top: 6px; }
+.note { padding: 7px 12px; font-size: 11px; color: var(--faint); border-radius: 9px; max-width: 520px; white-space: normal; -unity-text-align: middle-left; }
 
 /* ---------- world labels ---------- */
 .labels { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
@@ -200,6 +201,8 @@ TextField > .unity-text-field__input, .unity-base-text-field__input {
 .settings { width: 460px; padding: 20px 22px; background-color: var(--bg-strong); }
 .settings-title { font-size: 17px; -unity-font-style: bold; margin-bottom: 14px; }
 .settings-row { margin-bottom: 14px; }
+.settings-head { flex-direction: row; justify-content: space-between; }
+.field-value { color: var(--text); }
 .settings-inline { flex-direction: row; align-items: center; }
 .settings-inline TextField { flex-grow: 1; margin-right: 8px; }
 .segmented { flex-direction: row; }

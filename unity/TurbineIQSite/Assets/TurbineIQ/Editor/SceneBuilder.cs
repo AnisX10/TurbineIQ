@@ -209,13 +209,15 @@ namespace TurbineIQ.EditorTools
 
         // ------------------------------------------------------------------ materials
 
-        static Texture2D ImportTexture(string path, bool normal)
+        static Texture2D ImportTexture(string path, bool normal, bool clamp = false, int maxSize = 2048)
         {
             var importer = AssetImporter.GetAtPath(path) as TextureImporter;
             if (importer != null)
             {
                 importer.textureType = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
-                importer.wrapMode = TextureWrapMode.Repeat;
+                importer.wrapMode = clamp ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
+                importer.maxTextureSize = maxSize;
+                importer.textureCompression = TextureImporterCompression.CompressedHQ;
                 importer.anisoLevel = 8;
                 importer.mipmapEnabled = true;
                 importer.SaveAndReimport();
@@ -231,9 +233,13 @@ namespace TurbineIQ.EditorTools
             if (renderer == null) return;
             var source = renderer.sharedMaterial;
             Texture baseMap = source != null && source.HasProperty("baseColorTexture") ? source.GetTexture("baseColorTexture") : source != null ? source.mainTexture : null;
+            // The baked colour times large-scale variation (patches, dune ridges, wind streaks): models/make_desert_base.py.
+            var varied = ImportTexture(Root + "/Textures/desert_base.jpg", false, clamp: true, maxSize: 4096);
+            if (varied != null) baseMap = varied;
             var lit = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "Desert" };
             lit.SetTexture("_BaseMap", baseMap);
-            lit.SetColor("_BaseColor", new Color(0.55f, 0.55f, 0.55f)); // the baked sand is bright; this brings it to a desert albedo of about 0.4
+            // SetColor takes sRGB: 0.78 is about 0.57 linear, which brings the bright bake to a sand albedo of about 0.35-0.43.
+            lit.SetColor("_BaseColor", new Color(0.78f, 0.78f, 0.78f));
             lit.SetFloat("_Smoothness", 0.16f);
             lit.SetFloat("_Metallic", 0f);
             lit.SetFloat("_SpecularHighlights", 1f);
@@ -328,8 +334,8 @@ namespace TurbineIQ.EditorTools
             RenderSettings.reflectionIntensity = 1f;
             RenderSettings.fog = true;
             RenderSettings.fogMode = FogMode.ExponentialSquared;
-            RenderSettings.fogDensity = 0.00095f;
-            RenderSettings.fogColor = new Color(0.80f, 0.76f, 0.68f);
+            RenderSettings.fogDensity = 0.0006f; // light haze: the plant stays crisp, the far desert fades into the horizon
+            RenderSettings.fogColor = new Color(0.80f, 0.80f, 0.78f);
 
             var lighting = new LightingSettings { name = "Worksite lighting", bakedGI = false, realtimeGI = false, autoGenerate = false };
             Replace(lighting, SettingsDir + "/WorksiteLighting.lighting");
