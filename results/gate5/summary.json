@@ -1,0 +1,89 @@
+{
+ "constant": {
+  "calendar_30d": {
+   "mean_gain_usd": 17829.0,
+   "min_gain_usd": -9804.0,
+   "max_gain_usd": 37752.0,
+   "seeds_won": 3,
+   "seeds": 4,
+   "gains_usd": [
+    35284.0,
+    8085.0,
+    -9804.0,
+    37752.0
+   ]
+  },
+  "calendar_60d": {
+   "mean_gain_usd": 16175.0,
+   "min_gain_usd": -15165.0,
+   "max_gain_usd": 34997.0,
+   "seeds_won": 3,
+   "seeds": 4,
+   "gains_usd": [
+    17822.0,
+    -15165.0,
+    27045.0,
+    34997.0
+   ]
+  },
+  "verdict": "pass"
+ },
+ "dust_season": {
+  "calendar_30d": {
+   "mean_gain_usd": 18040.0,
+   "min_gain_usd": -17653.0,
+   "max_gain_usd": 59402.0,
+   "seeds_won": 3,
+   "seeds": 4,
+   "gains_usd": [
+    59402.0,
+    25353.0,
+    5060.0,
+    -17653.0
+   ]
+  },
+  "calendar_60d": {
+   "mean_gain_usd": 11284.0,
+   "min_gain_usd": -25313.0,
+   "max_gain_usd": 36520.0,
+   "seeds_won": 3,
+   "seeds": 4,
+   "gains_usd": [
+    22422.0,
+    11509.0,
+    36520.0,
+    -25313.0
+   ]
+  },
+  "verdict": "pass"
+ },
+ "daily_cycle": {
+  "calendar_30d": {
+   "mean_gain_usd": 42103.0,
+   "min_gain_usd": 15542.0,
+   "max_gain_usd": 64051.0,
+   "seeds_won": 4,
+   "seeds": 4,
+   "gains_usd": [
+    55307.0,
+    64051.0,
+    15542.0,
+    33511.0
+   ]
+  },
+  "calendar_60d": {
+   "mean_gain_usd": -2881.0,
+   "min_gain_usd": -13252.0,
+   "max_gain_usd": 7273.0,
+   "seeds_won": 2,
+   "seeds": 4,
+   "gains_usd": [
+    1231.0,
+    7273.0,
+    -6775.0,
+    -13252.0
+   ]
+  },
+  "verdict": "pass"
+ }
+}
