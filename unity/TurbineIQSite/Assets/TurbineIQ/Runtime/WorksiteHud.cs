@@ -662,7 +662,12 @@ namespace TurbineIQ
                 if (float.IsNaN(h) || h <= 0f) h = 26f;
                 if (far) { w *= 0.88f; h *= 0.88f; }
                 var rect = new Rect(p.x - w * 0.5f, p.y - h, w, h);
+                // A label whose equipment is hidden behind other equipment is dimmed and gives way to the ones in view,
+                // so it never reads as naming the thing in front.
+                bool behind = kv.Key != selected && IsBehind(camPos, asset);
+                pin.EnableInClassList("behind", behind);
                 int rank = kv.Key == selected ? 0 : kv.Key == binder.Hovered ? 1 : tone == Tone.Alert ? 2 : tone == Tone.Watch ? 3 : 4;
+                if (behind) rank += 5;
                 candidates.Add((kv.Key, pin, rect, rank, distance));
             }
             if (candidates.Count == 0) return;
@@ -679,6 +684,16 @@ namespace TurbineIQ
                 if (free) placed.Add(c.rect);
                 SetPinShown(c.id, c.pin, free);
             }
+        }
+
+        static bool IsBehind(Vector3 from, SiteAsset asset)
+        {
+            // Aim at the middle of the equipment, not the label anchor floating above it.
+            var target = asset.Bounds.center;
+            var direction = target - from;
+            float distance = direction.magnitude;
+            if (!Physics.Raycast(from, direction / distance, out var hit, distance - 0.5f)) return false;
+            return Array.IndexOf(asset.Colliders, hit.collider) < 0 && hit.distance < distance - asset.Bounds.extents.magnitude;
         }
 
         void SetPinShown(string id, VisualElement pin, bool shown)

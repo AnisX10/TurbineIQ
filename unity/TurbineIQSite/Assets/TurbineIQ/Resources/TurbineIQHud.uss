@@ -178,6 +178,7 @@ TextField > .unity-text-field__input, .unity-base-text-field__input {
 .pin:hover { border-color: rgba(255, 255, 255, 0.45); }
 .pin.selected { background-color: rgb(30, 92, 168); border-color: rgb(110, 175, 250); }
 .pin.far { scale: 0.88 0.88; }
+.pin.behind { opacity: 0.5; }
 .pin.hidden { opacity: 0; }
 .pin-dot { width: 8px; height: 8px; border-radius: 4px; margin-right: 7px; background-color: var(--ok); }
 .pin-text { font-size: 12px; -unity-font-style: bold; }
