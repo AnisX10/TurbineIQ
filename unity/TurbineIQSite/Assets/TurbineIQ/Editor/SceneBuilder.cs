@@ -423,6 +423,8 @@ namespace TurbineIQ.EditorTools
         /// </summary>
         public static void PlayForShots()
         {
+            // Without this the editor draws not-yet-compiled shaders as flat cyan placeholders in the first shots.
+            EditorSettings.asyncShaderCompilation = false;
             EditorSceneManager.OpenScene(ScenePath);
             EditorApplication.isPlaying = true;
         }
@@ -431,6 +433,8 @@ namespace TurbineIQ.EditorTools
         public static void BuildPlayer()
         {
             DisableBurstAot();
+            // Fewer build tools to launch (no managed code stripping); the player is a little larger.
+            PlayerSettings.SetManagedStrippingLevel(UnityEditor.Build.NamedBuildTarget.Standalone, ManagedStrippingLevel.Disabled);
             var options = new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },

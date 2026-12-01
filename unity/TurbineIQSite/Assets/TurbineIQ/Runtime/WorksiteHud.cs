@@ -614,6 +614,9 @@ namespace TurbineIQ
                 pin.style.top = Mathf.Round(p.y);
                 float distance = Vector3.Distance(camPos, asset.Anchor);
                 bool far = distance > 220f && kv.Key != selected;
+                // From far away the assets crowd together: show only the ones that need attention, and the selection.
+                bool crowded = distance > 330f && kv.Key != selected && views.TryGetValue(kv.Key, out var v) && v.Tone == Tone.Nominal;
+                pin.EnableInClassList("hidden", crowded);
                 pin.EnableInClassList("far", far);
                 kv.Value.value.style.display = far ? DisplayStyle.None : DisplayStyle.Flex;
             }
