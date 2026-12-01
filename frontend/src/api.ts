@@ -25,7 +25,7 @@ export const api = {
     status: string
     synthetic_only: boolean
     industrial_connection: boolean
-    live_twin: boolean
+    live_twin?: boolean
   }>('/api/health'),
   liveState: () => request<LiveSnapshot>('/api/live/state'),
   decide: (recId: number, approve: boolean, decidedBy: string) =>
@@ -38,8 +38,8 @@ export const api = {
     request<TwinRunPayload>(
       `/api/twin/run?scenario_id=${encodeURIComponent(scenarioId)}&seed=${seed}&samples=96&sample_index=48`,
     ),
-  evidence: (query: string) =>
-    request<EvidenceResponse>(`/api/evidence/search?q=${encodeURIComponent(query)}&top_k=4`),
+  evidence: (query: string, topK = 4) =>
+    request<EvidenceResponse>(`/api/evidence/search?q=${encodeURIComponent(query)}&top_k=${topK}`),
   ask: (
     question: string,
     enableCloud: boolean,

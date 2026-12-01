@@ -41,7 +41,7 @@ In a second terminal from the repository root:
 .\.venv\Scripts\python.exe -m uvicorn turbineiq.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open the local URL printed by Vite (normally `http://localhost:5173`). The frontend uses the API at `127.0.0.1:8000`. For a single-process preview, run `npm run build` in `frontend`, then launch the API; FastAPI serves `frontend/dist` when it exists. Streamlit remains available as the earlier prototype.
+Open the local URL printed by Vite (normally `http://localhost:5173`). The frontend uses the API at `127.0.0.1:8000`. The workspace has a **Live twin** page for the running twin (see [Live twin](docs/LIVE_TWIN.md)) and the **Synthetic demo** pages (overview, components, evidence, assistant). For a single-process preview, run `npm run build` in `frontend`, then launch the API; FastAPI serves `frontend/dist` when it exists. Streamlit remains available as the earlier prototype.
 
 The 3D panel auto-loads the project-authored, source-noted GE 6B.03 reference model from `frontend/public/models/turbine.glb`. Its geometry is a conceptual visualization, not a dimensionally accurate OEM assembly. The editable Blender scene and reproducible generator are in `models/`; the public-data review explains the evidence and limits. For the semantic mapping and export contract, see [Blender model integration](docs/BLENDER_INTEGRATION.md).
 
