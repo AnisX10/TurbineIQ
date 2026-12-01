@@ -249,8 +249,8 @@ namespace TurbineIQ
 
         void FindNearby()
         {
-            string best = null;
-            float bestScore = float.MaxValue;
+            string best = null, bestSection = null;
+            float bestScore = float.MaxValue, bestSectionScore = float.MaxValue;
             var position = transform.position;
             var forward = transform.forward;
             foreach (var asset in binder.Assets.Values)
@@ -263,11 +263,16 @@ namespace TurbineIQ
                 if (distance > reach) continue;
                 float facing = distance < 0.4f ? 1f : Vector3.Dot(forward, offset / distance);
                 if (facing < 0.2f) continue;
-                // Inside the open package the sections sit behind the enclosure wall: prefer them over the package.
-                float score = distance - facing - (asset.Parent != null ? 1.5f : 0f);
-                if (score < bestScore) { bestScore = score; best = asset.Id; }
+                float score = distance - facing;
+                if (asset.Parent != null)
+                {
+                    if (score < bestSectionScore) { bestSectionScore = score; bestSection = asset.Id; }
+                }
+                else if (score < bestScore) { bestScore = score; best = asset.Id; }
             }
-            Nearby = best;
+            // Beside the open package, the machine section in front wins over anything else in reach. Big equipment
+            // overhead (the filter house and its ducting span the package) would otherwise claim the operator.
+            Nearby = bestSection ?? best;
         }
 
         /// <summary>
