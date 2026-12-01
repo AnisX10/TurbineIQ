@@ -34,6 +34,12 @@ The tone rules are the same as the web page (`frontend/src/features/site/siteLay
 
        python models/export_worksite_unity.py --out unity/TurbineIQSite/Assets/TurbineIQ/Models/worksite.glb
 
+   The bake gives the desert one flat sand colour, so `models/make_desert_base.py` multiplies it by
+   large-scale variation (gravel patches, dune ridges, wind streaks) into `Textures/desert_base.jpg`. Re-run it
+   after re-exporting the model:
+
+       python models/make_desert_base.py unity/TurbineIQSite/Assets/TurbineIQ/Models/worksite.glb unity/TurbineIQSite/Assets/TurbineIQ/Textures/desert_base.jpg
+
 2. **Rendering.** URP with 4096 px soft shadows in four cascades, SSAO, HDR with ACES tonemapping, soft
    bloom, mild colour grading, a procedural desert sky, distance haze, sky-driven ambient light and a
    real-time reflection probe. The sun follows a solar path (illustrative inland desert latitude, June). By
