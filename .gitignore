@@ -36,3 +36,8 @@ unity/TurbineIQSite/[Uu]ser[Ss]ettings/
 unity/TurbineIQSite/*.csproj
 unity/TurbineIQSite/*.sln
 unity/TurbineIQSite/.vs/
+
+# Mixamo character (licensed to the user, not redistributed)
+/unity/TurbineIQSite/Assets/TurbineIQ/Models/Operator/
+/unity/TurbineIQSite/Assets/TurbineIQ/Models/Operator.meta
+/unity/TurbineIQSite/Assets/TurbineIQ/Resources/TurbineIQOperator.prefab*
