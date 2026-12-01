@@ -69,6 +69,13 @@ The operator is a placeholder built from primitives, with a procedural gait. A r
 prefab named `TurbineIQOperator` is in a `Resources` folder. It needs an Animator with a float parameter `Speed`
 (m/s) that blends idle, walk and run.
 
+**TurbineIQ > 4. Import Mixamo operator** builds that prefab from Mixamo downloads: one character (FBX for Unity,
+T-pose, with skin) and Idle, Walking and Running animations (FBX for Unity, without skin, In Place), plus an optional
+Button Pushing. It sets a Humanoid rig, a `Speed` blend tree (idle 0, walk 1.5, run 4.2 m/s), scales the figure to
+1.78 m and puts a hard hat on the head bone. In batch mode use
+`-executeMethod TurbineIQ.EditorTools.OperatorImporter.ImportFromArgs -tiq-mixamo <folder>`, then rebuild the scene and
+player. Mixamo files are not committed to the repository.
+
 ## Set up on Windows
 
 Needs Unity 6 (6000.x) with Windows Build Support. Signing in to Unity Hub and accepting the licence is
