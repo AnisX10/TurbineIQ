@@ -85,79 +85,98 @@ Ingest writes the accepted command to `command_log` with its
 
 ## Gate 5
 
-One simulated year at base load, with telemetry every 4 h and the nominal
-degradation rates:
+Each run is one simulated year with telemetry every 4 h. Four seeds are run in each of three environments
+(all assumptions):
 
-* The twin starts with a 48 h baseline, and its recommendations are approved
-  at once by the test harness.
-* `calendar_30d` washes every 30 days and changes the filter at a 20 mbar
-  alarm. It is the reference, chosen before the run.
-* Net margin is computed from the simulator's *true* output and fuel, minus
-  the direct cost of each action. Margin lost while the unit is offline
-  counts.
+* `constant`: base load, the same fouling all year;
+* `dust_season`: base load, plus a 90-day dust season with faster fouling and filter loading (2 to 4 times);
+* `daily_cycle`: base load by day, 30 MW from 20:00 to 08:00, the same fouling all year.
 
-**Constant fouling all year**
+Each seed draws its own plant: fouling speed and depth, wash effectiveness (75 to 92 %), filter loading
+speed and, with a dust season, its start and severity. The calendar policies run the same plant and noise,
+so every comparison is paired.
 
-| Policy | Net margin (USD) | vs calendar_30d | Energy (MWh) | Washes | Filter changes | Offline (h) |
+* `twin`: the estimator (48 h baseline) feeds the advisor, and the test harness approves each
+  recommendation at once.
+* `calendar_30d`: washes every 30 days and changes the filter at the common 20 mbar alarm. It is the gated
+  reference, chosen before the run.
+* `calendar_60d`: the best calendar from the earlier single-seed run, shown for context. Choosing it
+  needed hindsight that a real operator would not have.
+
+Net margin comes from the simulator's *true* output and fuel, minus the direct cost of each action. Margin
+lost while the unit is offline counts. **The gate passes if the twin beats `calendar_30d` on average over
+the seeds in every environment.**
+
+**Twin gain in net margin, USD per simulated year (4 seeds; 95 % interval from a t-distribution with 3
+degrees of freedom)**
+
+| Environment | vs calendar_30d: mean | 95 % interval | Seeds won | vs calendar_60d: mean | 95 % interval | Seeds won |
 |---|---|---|---|---|---|---|
-| **twin** | 6,001,752 | **+20,881** | 345,469 | 7 | 3 | 68 |
-| calendar_15d | 5,814,757 | −166,114 | 345,251 | 24 | 3 | 204 |
-| calendar_30d | 5,980,871 | 0 | 346,485 | 12 | 3 | 108 |
-| calendar_60d | 5,988,511 | +7,640 | 344,714 | 6 | 3 | 60 |
-| calendar_90d | 5,955,725 | −25,146 | 343,009 | 4 | 3 | 44 |
+| constant | **+17,829** | −18,453 to +54,111 | 3 / 4 | +16,175 | −18,891 to +51,241 | 3 / 4 |
+| dust_season | **+18,040** | −33,976 to +70,057 | 3 / 4 | +11,284 | −30,812 to +53,381 | 3 / 4 |
+| daily_cycle | **+42,103** | +7,302 to +76,904 | 4 / 4 | −2,881 | −17,192 to +11,430 | 2 / 4 |
 
-**Spring dust season (days 60 to 150, fouling and filter loading three times faster)**
+**What each policy did (mean over the 4 seeds)**
 
-| Policy | Net margin (USD) | vs calendar_30d | Energy (MWh) | Washes | Filter changes | Offline (h) |
+| Environment | Policy | Net margin (USD) | Washes | Filter changes | Filter trips | Offline (h) |
 |---|---|---|---|---|---|---|
-| **twin** | 5,871,711 | **+28,257** | 340,029 | 7 | 2 | 64 |
-| calendar_15d | 5,688,568 | −154,886 | 343,653 | 24 | 5 | 212 |
-| calendar_30d | 5,843,454 | 0 | 344,529 | 12 | 5 | 116 |
-| calendar_60d | 5,840,346 | −3,108 | 342,423 | 6 | 5 | 68 |
-| calendar_90d | 5,822,135 | −21,319 | 341,174 | 4 | 5 | 52 |
+| constant | **twin** | 6,011,640 | 7.0 | 3.0 | 0 | 68 |
+| | calendar_30d | 5,993,810 | 12 | 2.5 | 0 | 106 |
+| | calendar_60d | 5,995,465 | 6 | 2.5 | 0 | 58 |
+| dust_season | **twin** | 5,878,617 | 7.2 | 4.2 | 0 | 75 |
+| | calendar_30d | 5,860,576 | 12 | 4.5 | 0 | 114 |
+| | calendar_60d | 5,867,332 | 6 | 4.5 | 0 | 66 |
+| daily_cycle | **twin** | 4,763,565 | 5.0 | 2.5 | 0 | 50 |
+| | calendar_30d | 4,721,462 | 12 | 2.5 | 0 | 106 |
+| | calendar_60d | 4,766,446 | 6 | 2.5 | 0 | 58 |
 
-**Result: pass in both environments.** Read it with care:
+**Result: pass in all three environments, by the rule fixed before the run.** Read it with care:
 
-* **The gain is small.** It is about 0.35 % to 0.5 % of a year's margin,
-  from a single seed. With steady fouling, a fixed calendar that happens to
-  have the right interval (60 days here) gets close to the twin. The twin's
-  edge is that it does not need to know the interval in advance.
-* **Washes.** The twin washed 7 times a year in both environments. With a
-  dust season, it washed sooner during the dusty months (day 80 and 124)
-  and less often outside them.
-* **Filter (dust season).** Much of the twin's gain comes from changing the
-  filter twice instead of five times, running it dirtier for longer. The
-  simulator caps filter ΔP at 25 mbar, which makes running dirty look cheaper
-  than it may be. That part of the gain is not trustworthy until the filter
-  model has a realistic loading curve without a cap.
-* **Wash effectiveness.** The twin learned 0.97 and 0.95, relative to the
-  fouling since the last wash (it started from 0.9).
-* **Same economics.** The calendar policies use the same placeholder
-  economics. Real prices could change which policy wins.
+* **The gain is small and uncertain.** It is about 0.3 % of a year's margin at base load and 0.9 % with the
+  daily cycle. Only the daily-cycle gain over `calendar_30d` has a 95 % interval that excludes zero. Four
+  seeds are not enough to show the base-load gains are real.
+* **Where it comes from.** The gain comes from washing less often than every 30 days, and at the times the
+  measured fouling justifies. The twin washed 4 to 10 times a year depending on the plant: seed 103, whose
+  fouling is deepest, 7 to 10 times; seed 101, the shallowest, 4 to 6 times. A well-chosen 60-day calendar does about as well. The twin's value is that
+  it does not need to know the right interval in advance, and that it adapts to the plant.
+* **Filter.** Filter changes are now about the same for all policies, and no run tripped on filter ΔP. The
+  earlier single-seed gain from running the filter dirty, which the 25 mbar cap made look cheap, is gone
+  now that the loading curve has no cap and a trip costs a restart.
+* **Part load.** With the daily cycle, the twin washed least often (5 a year). That is consistent with
+  fouling costing less at night, when the output is held and only the fuel cost rises, which the loss
+  model now prices. It roughly ties `calendar_60d` there.
+* **Wash effectiveness.** The advisor learned 0.71 to 0.98. This is measured against the fouling since the
+  last wash, so it is not directly comparable with the plant's drawn value (the fraction of all fouling
+  removed). The low value (0.71, seed 104, daily cycle) suggests part-load samples blur the post-wash
+  reading. This is worth checking before relying on the learned value.
+* **Same economics.** The calendar policies use the same placeholder economics. Real prices could change
+  which policy wins.
 
-Reproduce with `python -m turbineiq.validation.gate5`. The 10 runs go in
-parallel and take about an hour on 4 cores.
+The raw results are in [`docs/gate5/`](gate5/): `summary.json`, `runs.jsonl` (one line per run, 36 in
+all) and `ENV.txt` (machine, commit `05fa8e7`, command, timing). To reproduce:
+
+    python -m turbineiq.validation.gate5 --seeds 4 --workers 11 --out data/generated/gate5
+
+This took 3.25 h on a 10-core laptop CPU (i5-1235U) with 11 workers. Finished runs are appended to
+`runs.jsonl`, so an interrupted run can be started again where it stopped.
 
 ## Also changed
 
-* **Dust season** (`DegradationRates.dust_season`): an optional period of
-  faster fouling and filter loading, used by gate 5.
-* **Offline duration**: a wash now keeps the unit offline for the full 8 h.
-  A sample stands for the interval that ends at it, and the simulator
-  previously released the unit one sample early.
+* **Filter loading** follows a depth-then-cake curve with no cap: about 20 mbar after 2,500 fired hours,
+  then faster. At 35 mbar the simulator trips the unit: a filter change plus an unplanned restart (12 h
+  offline). The advisor recommends a filter change at 30 mbar whatever the cost rule says.
+* **Part-load losses**: the loss model prices losses at the current operating point (see above).
+* **Dust season** (`DegradationRates.dust_season`): an optional period of faster fouling and filter
+  loading, used by gate 5.
+* **Offline duration**: a wash keeps the unit offline for the full 8 h. A sample stands for the interval
+  that ends at it, and the simulator previously released the unit one sample early.
 
 ## Limits
 
 * All economics are placeholders.
-* Base load only. At part load, fouling costs fuel rather than output,
-  which the loss model does not yet cover.
-* Linearised losses (per ambient bin) are fine for the few-percent fouling
-  levels seen here.
-* Online (on-line water) washing, wash scheduling around demand, and
-  forecasting of the next recommendation date are not implemented.
-* The simulator's wash removes 85 % of fouling. The advisor starts from
-  0.9 and has to learn the true value.
-* The filter ΔP cap in the simulator (25 mbar) flatters any policy that
-  runs the filter dirty.
-* The gate uses a single seed. The margins are small enough that seed
-  spread matters; running more seeds is a cheap next step.
+* Linearised losses (per ambient bin and load bin) are fine for the few-percent fouling levels seen here.
+* Online (on-line water) washing, wash scheduling around demand, and forecasting the next recommendation
+  date are not implemented.
+* The filter loading curve and trip level are assumptions, not a vendor curve.
+* Four seeds per environment. The base-load gains are within the seed spread. More seeds would narrow the
+  intervals, at about one core-hour per run.
