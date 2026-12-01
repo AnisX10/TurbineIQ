@@ -1,13 +1,14 @@
-/* TurbineIQ worksite HUD. Dark glass over the 3D view; same tones and series colours as the web Live twin page. */
+/* TurbineIQ worksite HUD. Dark glass over the 3D view; same tones and series colours as the web Live twin page.
+   The panels are fairly opaque because the sunlit desert behind them is bright: text must stay readable. */
 
 :root {
-    --bg: rgba(12, 16, 22, 0.80);
-    --bg-strong: rgba(12, 16, 22, 0.92);
+    --bg: rgba(14, 18, 24, 0.90);
+    --bg-strong: rgba(14, 18, 24, 0.95);
     --line: rgba(255, 255, 255, 0.09);
     --line-strong: rgba(255, 255, 255, 0.16);
     --text: rgb(232, 237, 243);
-    --muted: rgb(147, 161, 179);
-    --faint: rgb(104, 116, 132);
+    --muted: rgb(162, 175, 192);
+    --faint: rgb(128, 140, 156);
     --accent: rgb(51, 140, 237);
     --ok: rgb(0, 168, 136);
     --watch: rgb(240, 180, 41);
