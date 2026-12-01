@@ -410,23 +410,38 @@ namespace TurbineIQ.EditorTools
         /// </summary>
         static void DisableBurstAot()
         {
-            const string path = "ProjectSettings/BurstAotSettings_StandaloneWindows.json";
-            System.IO.File.WriteAllText(path,
-                "{\n  \"MonoBehaviour\": {\n    \"Version\": 4,\n    \"EnableBurstCompilation\": false\n  }\n}\n");
-            Debug.Log("TurbineIQ: Burst AOT off for the Windows player.");
-        }
+            // Burst keeps per-platform AOT settings; the file name has varied between Burst versions, so write each.
+            const string json = "{\n  \"MonoBehaviour\": {\n    \"Version\": 4,\n    \"EnableBurstCompilation\": false\n  }\n}\n";
+            foreach (var name in new[] { "StandaloneWindows", "StandaloneWindows64", "Win64" })
+                System.IO.File.WriteAllText($"ProjectSettings/BurstAotSettings_{name}.json", json);
 
-        /// <summary>
-        /// Review without a player build: opens the scene and enters Play mode. Pass -tiq-replay -tiq-shots <folder>
-        /// on the editor command line and ShotRunner saves the views, then closes the editor.
-        /// Unity -projectPath . -executeMethod TurbineIQ.EditorTools.SceneBuilder.PlayForShots -tiq-replay -tiq-shots C:\shots
-        /// </summary>
-        public static void PlayForShots()
-        {
-            // Without this the editor draws not-yet-compiled shaders as flat cyan placeholders in the first shots.
-            EditorSettings.asyncShaderCompilation = false;
-            EditorSceneManager.OpenScene(ScenePath);
-            EditorApplication.isPlaying = true;
+            // And through Burst's own (internal) settings object, if this Burst version has it.
+            var settingsType = AppDomain.CurrentDomain.GetAssemblies()
+                .Select(a => a.GetType("Unity.Burst.Editor.BurstPlatformAotSettings", false))
+                .FirstOrDefault(t => t != null);
+            if (settingsType == null) { Debug.Log("TurbineIQ: Burst settings type not found; using the JSON files only."); return; }
+            const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Instance |
+                                                       System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            foreach (var target in new[] { BuildTarget.StandaloneWindows64, BuildTarget.StandaloneWindows })
+            {
+                try
+                {
+                    var get = settingsType.GetMethods(any).FirstOrDefault(m => m.Name == "GetOrCreateSettings" && m.GetParameters().Length == 1);
+                    var settings = get?.Invoke(null, new object[] { target });
+                    if (settings == null) continue;
+                    var field = settingsType.GetField("EnableBurstCompilation", any);
+                    var property = settingsType.GetProperty("EnableBurstCompilation", any);
+                    if (field != null) field.SetValue(settings, false);
+                    else property?.SetValue(settings, false);
+                    var save = settingsType.GetMethods(any).FirstOrDefault(m => m.Name == "Save" && m.GetParameters().Length == 1);
+                    save?.Invoke(settings, new object[] { target });
+                    Debug.Log($"TurbineIQ: Burst AOT off for {target} (field {(field != null ? "set" : property != null ? "set via property" : "missing")}).");
+                }
+                catch (Exception error)
+                {
+                    Debug.LogWarning($"TurbineIQ: could not turn Burst AOT off through its settings for {target}: {error.GetBaseException().Message}");
+                }
+            }
         }
 
         [MenuItem("TurbineIQ/3. Build Windows player", priority = 3)]
