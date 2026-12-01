@@ -14,6 +14,7 @@ def test_health_and_scenario_catalog_are_local_and_synthetic() -> None:
         "status": "ok",
         "synthetic_only": True,
         "industrial_connection": False,
+        "live_twin": False,
     }
     assert scenarios.status_code == 200
     assert {item["scenario_id"] for item in scenarios.json()} == {

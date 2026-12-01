@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import {
+  Activity,
   BookOpen,
   Bot,
   ChevronRight,
@@ -15,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react'
 import { api } from './api'
+import { LiveTwin } from './LiveTwin'
 import { PowerChart } from './PowerChart'
 import type {
   AssistantResponse,
@@ -30,7 +32,13 @@ import './TurbineIQ.css'
 
 const TurbineViewer = lazy(() => import('./TurbineViewer').then((module) => ({ default: module.TurbineViewer })))
 
-type WorkspacePage = 'twin' | 'evidence'
+type WorkspacePage = 'twin' | 'live' | 'evidence'
+
+const PAGE_TITLES: Record<WorkspacePage, string> = {
+  twin: 'Twin workbench',
+  live: 'Live twin',
+  evidence: 'Evidence & assistant',
+}
 
 function formatMW(kw: number): string {
   return `${(kw / 1000).toFixed(2)} MW`
@@ -302,6 +310,7 @@ function App() {
   const [apiStatus, setApiStatus] = useState<'checking' | 'ok' | 'offline'>('checking')
   const [errorMessage, setErrorMessage] = useState('')
   const [evidence, setEvidence] = useState<EvidenceHit[]>([])
+  const [liveEnabled, setLiveEnabled] = useState(false)
 
   const seed = Number.parseInt(seedInput, 10)
   const validSeed = Number.isInteger(seed) && seed >= 0
@@ -312,6 +321,7 @@ function App() {
       .then(([health, definitions]) => {
         if (!active) return
         setApiStatus(health.status === 'ok' ? 'ok' : 'offline')
+        setLiveEnabled(health.live_twin === true)
         setScenarios(definitions)
       })
       .catch(() => { if (active) setApiStatus('offline') })
@@ -385,6 +395,15 @@ function App() {
             <Gauge size={18} /><span className="nav-item-label">Twin workbench</span>
           </button>
           <button
+            className={`nav-item ${page === 'live' ? 'active' : ''}`}
+            aria-label="Live twin"
+            aria-current={page === 'live' ? 'page' : undefined}
+            title="Live twin"
+            onClick={() => setPage('live')}
+          >
+            <Activity size={18} /><span className="nav-item-label">Live twin</span>
+          </button>
+          <button
             className={`nav-item ${page === 'evidence' ? 'active' : ''}`}
             aria-label="Evidence and assistant"
             aria-current={page === 'evidence' ? 'page' : undefined}
@@ -410,12 +429,14 @@ function App() {
 
       <main className="main-area">
         <header className="topbar">
-          <div className="breadcrumb"><span>TurbineIQ</span><ChevronRight size={13} /><strong>{page === 'twin' ? 'Twin workbench' : 'Evidence & assistant'}</strong></div>
-          <div className="topbar-right"><span className="mode-badge"><span className="state-dot" /> Synthetic data</span><span className="topbar-divider" /><span className="local-chip"><span className={`status-indicator ${apiStatus}`} /> Local engine</span></div>
+          <div className="breadcrumb"><span>TurbineIQ</span><ChevronRight size={13} /><strong>{PAGE_TITLES[page]}</strong></div>
+          <div className="topbar-right"><span className="mode-badge"><span className="state-dot" /> {page === 'live' ? 'Simulator data' : 'Synthetic data'}</span><span className="topbar-divider" /><span className="local-chip"><span className={`status-indicator ${apiStatus}`} /> Local engine</span></div>
         </header>
 
         {errorMessage && <div className="error-banner" role="alert"><Info size={15} />{errorMessage}</div>}
-        {page === 'evidence' ? (
+        {page === 'live' ? (
+          <LiveTwin enabled={liveEnabled} />
+        ) : page === 'evidence' ? (
           <EvidenceWorkspace evidence={evidence} setEvidence={setEvidence} selectedTwin={selectedTwin} />
         ) : (
           <div className="workspace-page">

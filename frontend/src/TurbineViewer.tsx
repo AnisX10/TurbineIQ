@@ -65,6 +65,8 @@ function toneForStatus(status: string): string {
   if (status === 'scenario_perturbation') return '#bd8b4f'
   if (status === 'residual_screen' || status === 'synthetic_measurement_fault') return '#b76e60'
   if (status === 'scenario_context') return '#5b8f9b'
+  if (status === 'health_watch') return '#bd8b4f'
+  if (status === 'health_alert') return '#b76e60'
   return '#607681'
 }
 
