@@ -1,9 +1,11 @@
 """Gate 5: does the twin's maintenance advice beat a fixed calendar?
 
-    python -m turbineiq.validation.gate5 [--days 365]
+    python -m turbineiq.validation.gate5 [--days 365] [--seeds 4] [--out data/generated/gate5]
 
-One simulated year at base load, telemetry every 4 h, nominal degradation
-rates. Policies:
+Finished runs are appended to ``<out>/runs.jsonl``; a rerun skips them, so
+an interrupted run can simply be started again.
+
+One simulated year per run, telemetry every 4 h. Policies:
 
 * ``twin``: the health estimator (48 h baseline) feeds the maintenance
   advisor. Each recommendation is approved at once. That stands in for a
@@ -11,16 +13,28 @@ rates. Policies:
   recommendation.
 * ``calendar_30d``: offline wash every 30 days, filter change at the common
   20 mbar high-ΔP alarm. This is the gated reference, chosen before the run.
-* ``calendar_15d``, ``calendar_60d``, ``calendar_90d``: reported for context.
+* ``calendar_60d``: the best calendar of the first, single-seed run, for
+  context. (15 and 90 days were clearly worse there and are not rerun.)
 
-Two environments: constant fouling all year, and a spring dust season
-(day 60 to 150, fouling and filter loading three times faster). Both are
-assumptions.
+Three environments, all assumptions:
+
+* ``constant``: base load, the same fouling all year;
+* ``dust_season``: base load, a 90-day dust season with faster fouling and
+  filter loading;
+* ``daily_cycle``: base load by day, 30 MW from 20:00 to 08:00, the same
+  fouling all year.
+
+Each seed draws its own plant: fouling speed and depth, wash effectiveness,
+filter loading speed, and (with a dust season) its start and severity. The
+calendar policies run the same plant, so every comparison is paired. A seed
+also sets the sensor noise.
 
 The score is net margin from the *true* plant output and fuel (simulator
-truth), minus the direct cost of each action. Lost margin during downtime is
-counted, because the unit produces nothing while offline. The gate passes if
-the twin's net margin beats ``calendar_30d`` in both environments.
+truth), minus the direct cost of each action (a filter trip costs a filter).
+Lost margin during downtime is counted, because the unit produces nothing
+while offline. The gate passes if the twin's net margin beats
+``calendar_30d`` in every environment on average over the seeds; the number
+of seeds it wins is reported alongside.
 """
 
 from __future__ import annotations
@@ -28,37 +42,65 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict, dataclass
+import os
+import statistics
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
+from pathlib import Path
+
+import numpy as np
 
 from turbineiq.engineering.offdesign import Ge6b03OffDesign
 from turbineiq.plant.degradation import DegradationRates
 from turbineiq.plant.sensors import SensorModel
-from turbineiq.plant.simulator import RUNNING, PlantSimulator
+from turbineiq.plant.simulator import FILTER_TRIP, RUNNING, PlantSimulator
 from turbineiq.twin.advisor import FILTER, WASH, Economics, LossModel, MaintenanceAdvisor
 from turbineiq.twin.estimator import HealthEstimator
 
 STEP_H = 4
 BASELINE_SAMPLES = 12  # 48 h at 4 h steps
 FILTER_ALARM_MBAR = 20.0
-ENVIRONMENTS = {
-    "constant": DegradationRates(),
-    "dust_season": DegradationRates(dust_season=(60, 150, 3.0)),
-}
-POLICIES = ("twin", "calendar_30d", "calendar_15d", "calendar_60d", "calendar_90d")
+ENVIRONMENTS = ("constant", "dust_season", "daily_cycle")
+POLICIES = ("twin", "calendar_30d", "calendar_60d")
+PART_LOAD_MW = 30.0
+# Samples (by the hour their 4 h interval ends) run at part load in daily_cycle.
+PART_LOAD_END_HOURS = (0, 4, 8)
+
+
+def plant_rates(environment: str, seed: int) -> DegradationRates:
+    """This seed's plant: nominal rates scaled by seeded draws (assumptions)."""
+
+    rng = np.random.default_rng(seed)
+    nominal = DegradationRates()
+    depth = float(np.exp(rng.normal(0.0, 0.2)))
+    rates = replace(
+        nominal,
+        fouling_time_constant_h=nominal.fouling_time_constant_h * float(np.exp(rng.normal(0, 0.3))),
+        fouling_flow_asymptote=nominal.fouling_flow_asymptote * depth,
+        fouling_efficiency_asymptote=nominal.fouling_efficiency_asymptote * depth,
+        wash_residual_fraction=float(rng.uniform(0.08, 0.25)),
+        filter_loading_mbar_per_h=nominal.filter_loading_mbar_per_h
+        * float(np.exp(rng.normal(0.0, 0.25))),
+    )
+    start, multiplier = int(rng.integers(30, 121)), float(rng.uniform(2.0, 4.0))
+    if environment == "dust_season":
+        rates = replace(rates, dust_season=(start, start + 90, multiplier))
+    return rates
 
 
 @dataclass
 class PolicyResult:
     policy: str
     environment: str
+    seed: int
     days: int
     net_margin_usd: float
     energy_mwh: float
     fuel_gj: float
     washes: int
     filter_changes: int
+    filter_trips: int
     direct_cost_usd: float
     offline_h: float
     wash_days: list[int]
@@ -66,13 +108,15 @@ class PolicyResult:
 
 
 def run_policy(policy: str, environment: str, days: int = 365, seed: int = 51) -> PolicyResult:
+    """One year of one policy on this seed's plant."""
+
     logging.disable(logging.WARNING)
     economics = Economics()
     sim = PlantSimulator(
         start=datetime(2026, 1, 1, tzinfo=timezone.utc),
         step_minutes=STEP_H * 60,
         seed=seed,
-        rates=ENVIRONMENTS[environment],
+        rates=plant_rates(environment, seed),
         sensors=SensorModel(seed=seed),
     )
     estimator = advisor = None
@@ -84,12 +128,17 @@ def run_policy(policy: str, environment: str, days: int = 365, seed: int = 51) -
     interval_h = int(policy.split("_")[1].rstrip("d")) * 24 if policy != "twin" else None
 
     margin = energy = fuel = direct = offline = 0.0
-    washes = filters = 0
+    washes = filters = trips = 0
     wash_days: list[int] = []
     last_wash_h = 0.0
     steps = days * 24 // STEP_H
+    tripped = False
     for step in range(steps):
         hour = step * STEP_H
+        if environment == "daily_cycle":
+            night = (hour + STEP_H) % 24 in PART_LOAD_END_HOURS
+            setpoint = {"command": "load_setpoint", "mw": PART_LOAD_MW}
+            sim.handle_command(setpoint if night else {"command": "base_load"})
         commands: list[str] = []
         if advisor is None:
             if hour - last_wash_h >= interval_h:
@@ -114,6 +163,12 @@ def run_policy(policy: str, environment: str, days: int = 365, seed: int = 51) -
                     advisor.on_maintenance(kind, sim.time)
 
         telemetry, truth = sim.step()
+        if truth.status == FILTER_TRIP and not tripped:
+            trips += 1
+            direct += economics.filter_direct_cost
+            if advisor is not None:
+                advisor.on_maintenance(FILTER, sim.time)
+        tripped = truth.status == FILTER_TRIP
         if truth.status == RUNNING:
             mw = truth.true_tags["DWATT"]
             kg_s = truth.true_tags["FUEL_FLOW"]
@@ -144,12 +199,14 @@ def run_policy(policy: str, environment: str, days: int = 365, seed: int = 51) -
     return PolicyResult(
         policy=policy,
         environment=environment,
+        seed=seed,
         days=days,
         net_margin_usd=round(margin - direct, 0),
         energy_mwh=round(energy, 1),
         fuel_gj=round(fuel, 0),
         washes=washes,
         filter_changes=filters,
+        filter_trips=trips,
         direct_cost_usd=round(direct, 0),
         offline_h=offline,
         wash_days=wash_days,
@@ -157,27 +214,103 @@ def run_policy(policy: str, environment: str, days: int = 365, seed: int = 51) -
     )
 
 
-def _run(args: tuple[str, str, int]) -> PolicyResult:
+def _run(args: tuple[str, str, int, int]) -> PolicyResult:
     return run_policy(*args)
+
+
+def summarise(results: list[PolicyResult]) -> dict:
+    """Paired twin-minus-calendar gains per environment."""
+
+    by_key = {(r.policy, r.environment, r.seed): r for r in results}
+    summary = {}
+    for environment in ENVIRONMENTS:
+        seeds = sorted({r.seed for r in results if r.environment == environment})
+        if not seeds:
+            continue
+        rows = {}
+        for reference in ("calendar_30d", "calendar_60d"):
+            gains = [
+                by_key["twin", environment, s].net_margin_usd
+                - by_key[reference, environment, s].net_margin_usd
+                for s in seeds
+                if ("twin", environment, s) in by_key and (reference, environment, s) in by_key
+            ]
+            if gains:
+                rows[reference] = {
+                    "mean_gain_usd": round(statistics.fmean(gains), 0),
+                    "min_gain_usd": round(min(gains), 0),
+                    "max_gain_usd": round(max(gains), 0),
+                    "seeds_won": sum(g > 0 for g in gains),
+                    "seeds": len(gains),
+                    "gains_usd": gains,
+                }
+        gate = rows.get("calendar_30d")
+        rows["verdict"] = "pass" if gate and gate["mean_gain_usd"] > 0 else "FAIL"
+        summary[environment] = rows
+    return summary
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--days", type=int, default=365)
+    parser.add_argument("--seeds", type=int, default=4)
+    parser.add_argument("--first-seed", type=int, default=101)
+    parser.add_argument("--environments", nargs="+", default=list(ENVIRONMENTS))
+    parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=Path("data/generated/gate5"),
+        help="folder for runs.jsonl (one line per finished run) and summary.json",
+    )
     args = parser.parse_args(argv)
-    jobs = [(p, e, args.days) for e in ENVIRONMENTS for p in POLICIES]
-    with ProcessPoolExecutor(max_workers=len(jobs)) as pool:
-        results = list(pool.map(_run, jobs))
-    for result in results:
-        print(json.dumps(asdict(result)))
-    for environment in ENVIRONMENTS:
-        twin = next(r for r in results if r.environment == environment and r.policy == "twin")
-        ref = next(
-            r for r in results if r.environment == environment and r.policy == "calendar_30d"
-        )
-        gain = twin.net_margin_usd - ref.net_margin_usd
-        verdict = "pass" if gain > 0 else "FAIL"
-        print(f"{environment}: twin - calendar_30d = {gain:+,.0f} USD -> {verdict}")
+    args.out.mkdir(parents=True, exist_ok=True)
+    log = args.out / "runs.jsonl"
+
+    # Resume: runs already in runs.jsonl are not repeated.
+    results = [PolicyResult(**json.loads(line)) for line in _lines(log)]
+    done = {(r.policy, r.environment, r.days, r.seed) for r in results}
+    seeds = range(args.first_seed, args.first_seed + args.seeds)
+    # Twin runs take about four times longer; start them first.
+    every = [(p, e, args.days, s) for p in POLICIES for s in seeds for e in args.environments]
+    jobs = [job for job in every if job not in done]
+    print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
+    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+        futures = [pool.submit(_run, job) for job in jobs]
+        for future in as_completed(futures):
+            result = future.result()
+            results.append(result)
+            with log.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(asdict(result)) + "\n")
+            print(
+                f"done {result.policy} {result.environment} seed {result.seed}: "
+                f"{result.net_margin_usd:,.0f} USD",
+                flush=True,
+            )
+
+    wanted = [
+        r
+        for r in results
+        if r.days == args.days and r.seed in seeds and r.environment in args.environments
+    ]
+    summary = summarise(wanted)
+    for environment, rows in summary.items():
+        for reference in ("calendar_30d", "calendar_60d"):
+            r = rows.get(reference)
+            if r:
+                print(
+                    f"{environment}: twin - {reference}: mean {r['mean_gain_usd']:+,.0f} USD, "
+                    f"range {r['min_gain_usd']:+,.0f} to {r['max_gain_usd']:+,.0f}, "
+                    f"won {r['seeds_won']}/{r['seeds']}"
+                )
+        print(f"{environment}: {rows['verdict']}")
+    (args.out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+
+
+def _lines(path: Path) -> list[str]:
+    if not path.exists():
+        return []
+    return [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 if __name__ == "__main__":

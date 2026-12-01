@@ -182,3 +182,28 @@ def test_health_service_routes_acks_and_rows(plant_model, twin_model) -> None:
     service.on_ack(json.dumps({"accepted": True, "command": {"command": "offline_wash"}}).encode())
     after = np.sqrt(service.estimator.ukf.P[0, 0])
     assert after > 5 * before
+
+
+def test_health_service_treats_a_filter_trip_as_a_filter_change(twin_model) -> None:
+    class _Advisor:
+        def __init__(self):
+            self.maintenance = []
+
+        def on_maintenance(self, kind, time):
+            self.maintenance.append(kind)
+
+        def update(self, estimate, tags):
+            return []
+
+    advisor = _Advisor()
+    service = HealthService(HealthEstimator(offdesign=twin_model), advisor=advisor)
+    for seq, status in enumerate(("filter_trip", "filter_trip", "running"), start=1):
+        message = {
+            "time": f"2026-07-01T{seq:02d}:00:00+00:00",
+            "asset_id": "TIQ-SIM-6B03-001",
+            "seq": seq,
+            "status": status,
+            "tags": {"AMB_T": 30.0, "AMB_P": 0.995, "FILTER_DP": 5.0},
+        }
+        service.on_telemetry(json.dumps(message).encode())
+    assert advisor.maintenance == ["filter_change"]  # once per trip, not per sample

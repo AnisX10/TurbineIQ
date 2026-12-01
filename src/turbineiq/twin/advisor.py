@@ -12,6 +12,16 @@ average cost rate when
 For a loss that grows linearly this is the familiar "act when the area of
 the loss triangle equals the action cost".
 
+Losses are priced at the current operating point. At base load, fouling
+costs output (and some fuel). At part load the output is held by the
+control system, so fouling costs fuel: the heat rate rises. The part-load
+case is recognised from the inlet guide vanes, which close first when the
+load is reduced.
+
+Independently of cost, the advisor recommends a filter change once the
+measured filter pressure drop reaches a limit set below the unit's
+protection trip.
+
 All prices and costs are placeholders until the site supplies real ones;
 every recommendation says which numbers it used.
 
@@ -69,54 +79,84 @@ class AdvisorConfig:
     # Ambient bin width for cached loss sensitivities.
     ambient_bin_k: float = 5.0
     clean_filter_dp_mbar: float = 5.0
+    # IGV closure above which the unit is taken to be at part load.
+    part_load_igv_deg: float = 0.5
+    # Load bin width for cached part-load sensitivities.
+    load_bin_mw: float = 2.0
+    # Recommend a filter change at this measured pressure drop whatever the
+    # cost rule says (site setting, below the high-dP protection trip).
+    filter_dp_limit_mbar: float = 30.0
 
 
 @dataclass(frozen=True)
 class Sensitivity:
-    """Base-load margin change per unit health change, at one ambient."""
+    """Margin change per unit health change, at one ambient and load."""
 
     margin_per_h: float  # clean-machine margin, USD/h
     d_margin_d_health: np.ndarray  # USD/h per unit delta (flow, eta_c, eta_t)
     d_margin_d_filter: float  # USD/h per mbar
+    load_mw: float | None = None  # None = base load
 
 
 class LossModel:
-    """Linearised base-load losses from the twin's own model."""
+    """Linearised losses from the twin's own model, at base or part load."""
 
-    def __init__(self, model: Ge6b03OffDesign, economics: Economics, bin_k: float = 5.0):
+    def __init__(
+        self,
+        model: Ge6b03OffDesign,
+        economics: Economics,
+        bin_k: float = 5.0,
+        load_bin_mw: float = 2.0,
+    ):
         self.model = model
         self.economics = economics
         self.bin_k = bin_k
-        self._cache: dict[tuple[int, int], Sensitivity] = {}
+        self.load_bin_mw = load_bin_mw
+        self._cache: dict[tuple[int, int, int | None], Sensitivity] = {}
 
-    def sensitivity(self, ambient_c: float, ambient_bar: float) -> Sensitivity:
-        key = (round(ambient_c / self.bin_k), round(ambient_bar * 100))
+    def sensitivity(
+        self, ambient_c: float, ambient_bar: float, load_mw: float | None = None
+    ) -> Sensitivity:
+        load_key = None if load_mw is None else round(load_mw / self.load_bin_mw)
+        key = (round(ambient_c / self.bin_k), round(ambient_bar * 100), load_key)
         if key not in self._cache:
-            self._cache[key] = self._compute(key[0] * self.bin_k, key[1] / 100)
+            load = None if load_key is None else load_key * self.load_bin_mw
+            self._cache[key] = self._compute(key[0] * self.bin_k, key[1] / 100, load)
         return self._cache[key]
 
-    def _margin(self, health: HealthState, ambient_c: float, ambient_bar: float) -> float:
+    def _margin(
+        self, health: HealthState, ambient_c: float, ambient_bar: float, load_mw: float | None
+    ) -> float:
         self.model.apply_health(health)
-        p = self.model.base_load(ambient_c, ambient_bar).point
+        if load_mw is None:
+            p = self.model.base_load(ambient_c, ambient_bar).point
+        else:
+            # The control system holds the demand while it can; a degraded
+            # unit that cannot meet it runs at base load (output lost).
+            p = self.model.dispatch(load_mw, ambient_c, ambient_bar).point
         return self.economics.margin_per_h(p.net_output_mw, p.fuel_mass_flow_kg_s)
 
-    def _compute(self, ambient_c: float, ambient_bar: float) -> Sensitivity:
+    def _compute(self, ambient_c: float, ambient_bar: float, load_mw: float | None) -> Sensitivity:
         step = 0.01
-        base = self._margin(HealthState(), ambient_c, ambient_bar)
+        base = self._margin(HealthState(), ambient_c, ambient_bar, load_mw)
         grads = []
         for name in (
             "compressor_flow_delta",
             "compressor_efficiency_delta",
             "turbine_efficiency_delta",
         ):
-            perturbed = self._margin(HealthState(**{name: -step}), ambient_c, ambient_bar)
+            perturbed = self._margin(HealthState(**{name: -step}), ambient_c, ambient_bar, load_mw)
             grads.append((base - perturbed) / step)  # margin lost per unit of loss
-        dirty = self._margin(HealthState(inlet_pressure_loss_mbar=10.0), ambient_c, ambient_bar)
+        dirty = self._margin(
+            HealthState(inlet_pressure_loss_mbar=10.0), ambient_c, ambient_bar, load_mw
+        )
         self.model.apply_health(HealthState())
-        return Sensitivity(base, np.array(grads), (base - dirty) / 10.0)
+        return Sensitivity(base, np.array(grads), (base - dirty) / 10.0, load_mw)
 
-    def downtime_cost(self, hours: float, ambient_c: float, ambient_bar: float) -> float:
-        return max(self.sensitivity(ambient_c, ambient_bar).margin_per_h, 0.0) * hours
+    def downtime_cost(
+        self, hours: float, ambient_c: float, ambient_bar: float, load_mw: float | None = None
+    ) -> float:
+        return max(self.sensitivity(ambient_c, ambient_bar, load_mw).margin_per_h, 0.0) * hours
 
 
 @dataclass
@@ -215,7 +255,8 @@ class MaintenanceAdvisor:
         if estimate.status != UPDATED:
             return []
         time = estimate.time
-        sens = self.loss_model.sensitivity(tags["AMB_T"], tags["AMB_P"])
+        load = self._part_load_mw(tags)
+        sens = self.loss_model.sensitivity(tags["AMB_T"], tags["AMB_P"], load)
         health = np.array(
             [
                 estimate.mean["compressor_flow_delta"],
@@ -235,10 +276,10 @@ class MaintenanceAdvisor:
 
         e = self.economics
         wash_cost = e.wash_direct_cost + self.loss_model.downtime_cost(
-            e.wash_downtime_h, tags["AMB_T"], tags["AMB_P"]
+            e.wash_downtime_h, tags["AMB_T"], tags["AMB_P"], load
         )
         filter_cost = e.filter_direct_cost + self.loss_model.downtime_cost(
-            e.filter_downtime_h, tags["AMB_T"], tags["AMB_P"]
+            e.filter_downtime_h, tags["AMB_T"], tags["AMB_P"], load
         )
         wash_score = wash_smooth * self._wash.hours(time) - self._wash.integral
         filter_score = filter_smooth * self._filter.hours(time) - self._filter.integral
@@ -251,6 +292,7 @@ class MaintenanceAdvisor:
             "filter_score_usd": round(filter_score, 0),
             "filter_cost_usd": round(filter_cost, 0),
             "filter_dp_mbar": round(tags["FILTER_DP"], 1),
+            "operating_point": "base load" if load is None else f"part load {load:.0f} MW",
             "wash_effectiveness": round(self.effectiveness, 3),
             "economics": asdict(e),
         }
@@ -258,14 +300,35 @@ class MaintenanceAdvisor:
         out = []
         if WASH not in self._pending and wash_score >= wash_cost and wash_smooth > 0:
             out.append(self._recommend(time, WASH, wash_smooth, wash_score, wash_cost))
-        if FILTER not in self._pending and filter_score >= filter_cost and filter_smooth > 0:
-            out.append(self._recommend(time, FILTER, filter_smooth, filter_score, filter_cost))
+        at_limit = tags["FILTER_DP"] >= self.config.filter_dp_limit_mbar
+        if FILTER not in self._pending and (
+            at_limit or (filter_score >= filter_cost and filter_smooth > 0)
+        ):
+            out.append(
+                self._recommend(
+                    time, FILTER, filter_smooth, filter_score, filter_cost, limit=at_limit
+                )
+            )
         return out
+
+    def _part_load_mw(self, tags: dict[str, float]) -> float | None:
+        """The load when the unit runs below base load (IGVs closing), else None."""
+
+        igv, mw = tags.get("IGV"), tags.get("DWATT")
+        if igv is None or mw is None or igv <= self.config.part_load_igv_deg:
+            return None
+        return mw
 
     # -- internals -------------------------------------------------------------
 
     def _recommend(
-        self, time: datetime, kind: str, rate: float, score: float, cost: float
+        self,
+        time: datetime,
+        kind: str,
+        rate: float,
+        score: float,
+        cost: float,
+        limit: bool = False,
     ) -> Recommendation:
         self._pending.add(kind)
         e = self.economics
@@ -281,14 +344,25 @@ class MaintenanceAdvisor:
             track = self._filter
         days = track.hours(time) / 24
         note = " Prices and costs are placeholders, not site data." if e.placeholder else ""
+        point = self.last_figures.get("operating_point", "base load")
         justification = (
             f"The twin estimates {cause} now costs {rate:.0f} USD/h "
-            f"({rate * 24:,.0f} USD/day) at base load. Over the {days:.0f} days since the "
+            f"({rate * 24:,.0f} USD/day) at {point}. Over the {days:.0f} days since the "
             f"last action the losses total {track.integral:,.0f} USD. {what.capitalize()} "
             f"costs about {cost:,.0f} USD including {downtime:g} h of lost margin. "
-            f"Acting now lowers the long-run average cost (decision score {score:,.0f} "
-            f"USD >= action cost).{note}"
         )
+        if limit:
+            justification += (
+                f"The filter pressure drop ({self.last_figures.get('filter_dp_mbar')} mbar) "
+                f"has reached the {self.config.filter_dp_limit_mbar:g} mbar limit set below "
+                "the high-dP protection trip, so a change is due whatever the cost rule says."
+            )
+        else:
+            justification += (
+                f"Acting now lowers the long-run average cost (decision score {score:,.0f} "
+                "USD >= action cost)."
+            )
+        justification += note
         return Recommendation(
             time=time,
             kind=kind,

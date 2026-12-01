@@ -1,0 +1,37 @@
+from turbineiq.plant.degradation import DegradationRates
+from turbineiq.validation.gate5 import PolicyResult, plant_rates, summarise
+
+
+def test_each_seed_draws_its_own_plant_and_policies_share_it() -> None:
+    a, b = plant_rates("constant", 101), plant_rates("constant", 102)
+    assert a == plant_rates("constant", 101)  # paired comparison: same plant per seed
+    assert a != b
+    assert a.dust_season is None
+    dusty = plant_rates("dust_season", 101)
+    first, last, multiplier = dusty.dust_season
+    assert last - first == 90 and 2.0 <= multiplier <= 4.0
+    # Apart from the season, a seed's plant is the same in every environment.
+    assert dusty.fouling_time_constant_h == a.fouling_time_constant_h
+    assert 0.08 <= a.wash_residual_fraction <= 0.25
+    assert a.filter_dp_trip_mbar == DegradationRates().filter_dp_trip_mbar
+
+
+def _result(policy, seed, margin, environment="constant"):
+    return PolicyResult(policy, environment, seed, 365, margin, 0, 0, 0, 0, 0, 0, 0, [])
+
+
+def test_summary_pairs_seeds_and_passes_on_the_mean() -> None:
+    results = [
+        _result("twin", 1, 100.0),
+        _result("calendar_30d", 1, 90.0),
+        _result("calendar_60d", 1, 120.0),
+        _result("twin", 2, 100.0),
+        _result("calendar_30d", 2, 105.0),
+        _result("calendar_60d", 2, 95.0),
+    ]
+    summary = summarise(results)["constant"]
+    assert summary["calendar_30d"]["gains_usd"] == [10.0, -5.0]
+    assert summary["calendar_30d"]["seeds_won"] == 1
+    assert summary["calendar_30d"]["mean_gain_usd"] == 2.0
+    assert summary["calendar_60d"]["min_gain_usd"] == -20.0
+    assert summary["verdict"] == "pass"

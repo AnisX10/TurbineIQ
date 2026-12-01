@@ -28,9 +28,9 @@ from turbineiq.plant.bus import (
     decode_telemetry,
     telemetry_topic,
 )
-from turbineiq.plant.simulator import ASSET_ID
+from turbineiq.plant.simulator import ASSET_ID, FILTER_TRIP
 
-from .advisor import Economics, LossModel, MaintenanceAdvisor, Recommendation
+from .advisor import FILTER, Economics, LossModel, MaintenanceAdvisor, Recommendation
 from .baseline import BaselineModel
 from .estimator import UPDATED, HealthEstimate, HealthEstimator
 from .ingest import database_dsn
@@ -59,6 +59,7 @@ class HealthService:
         self.asset_id = asset_id
         self.baseline_path = baseline_path
         self.latest: HealthEstimate | None = None
+        self._last_status: str | None = None
         self._lock = threading.Lock()
 
     def start(self, baseline_samples: int = 48, rebaseline: bool = False) -> str:
@@ -79,6 +80,11 @@ class HealthService:
         if message["asset_id"] != self.asset_id:
             return None
         with self._lock:
+            tripped = message["status"] == FILTER_TRIP and self._last_status != FILTER_TRIP
+            self._last_status = message["status"]
+            if tripped and self.advisor is not None:
+                # A protection trip changes the filter without any command.
+                self.advisor.on_maintenance(FILTER, datetime.fromisoformat(message["time"]))
             had_baseline = self.estimator.baseline
             self.latest = self.estimator.update(message)
             fitted = self.estimator.baseline
