@@ -16,6 +16,9 @@ namespace TurbineIQ
         public OrbitCamera orbit;
         public WorksiteHud hud;
         public SunController sun;
+        public TurbineCutaway cutaway;
+        [Tooltip("Walking within this distance of the gas turbine package opens it.")]
+        public float openDistance = 4.5f;
         [Tooltip("Soft particle material for the stack haze (URP Particles/Unlit). Optional.")]
         public Material plumeMaterial;
         public bool introFlight = true;
@@ -42,6 +45,7 @@ namespace TurbineIQ
             if (orbit == null) orbit = FindAnyObjectByType<OrbitCamera>();
             if (hud == null) hud = FindAnyObjectByType<WorksiteHud>();
             if (sun == null) sun = FindAnyObjectByType<SunController>();
+            if (cutaway == null) cutaway = FindAnyObjectByType<TurbineCutaway>();
         }
 
         void Start()
@@ -67,6 +71,8 @@ namespace TurbineIQ
             hud.SunChanged += (follow, hour) => sun.SetMode(follow, hour);
             hud.QualityChanged += ApplyQuality;
             hud.WalkChanged += SetWalk;
+            hud.Operated += OnOperated;
+            if (cutaway != null) cutaway.Bind(binder);
 
             walker = WalkController.Create(transform, binder, viewCamera);
             walker.PointerBlocked = hud.IsOverHud;
@@ -176,6 +182,34 @@ namespace TurbineIQ
             hud.SetWalkMode(on);
         }
 
+        /// <summary>A command was approved from an inspector: the operator, if walking, operates the equipment.</summary>
+        void OnOperated(string id)
+        {
+            if (!Walking || id == null || !binder.Assets.TryGetValue(id, out var asset)) return;
+            walker.PlayOperate(asset.Bounds.center);
+        }
+
+        /// <summary>The package opens while it or one of its sections is selected, or while the operator stands beside it.</summary>
+        void UpdateCutaway()
+        {
+            if (cutaway == null || !cutaway.Available) return;
+            bool open = selected == SiteModel.Package || SiteModel.IsSection(selected);
+            if (!open && Walking && binder.Assets.TryGetValue(SiteModel.Package, out var package))
+            {
+                var position = walker.transform.position;
+                var closest = package.Bounds.ClosestPoint(position);
+                closest.y = position.y;
+                // A little hysteresis so walking along the edge doesn't flicker it.
+                open = Vector3.Distance(closest, position) < openDistance + (cutaway.IsOpen ? 1.5f : 0f);
+            }
+            if (open != cutaway.IsOpen)
+            {
+                cutaway.SetOpen(open);
+                // Leaving the package with a section selected: fall back to the package itself.
+                if (!open && SiteModel.IsSection(selected)) Select(null, false);
+            }
+        }
+
         void OnClicked(Vector2 screen, bool isDouble)
         {
             var id = binder.Pick(viewCamera, screen);
@@ -194,9 +228,16 @@ namespace TurbineIQ
             hud.Select(id);
             if (id != null && fly && !Walking && binder.Assets.TryGetValue(id, out var asset))
             {
-                float radius = Mathf.Max(asset.Bounds.extents.magnitude, 6f);
+                float radius = Mathf.Max(asset.Bounds.extents.magnitude, SiteModel.IsSection(id) ? 4f : 6f);
                 var target = new Vector3(asset.Bounds.center.x, asset.GroundY + Mathf.Min(asset.Bounds.size.y * 0.45f, 12f), asset.Bounds.center.z);
-                orbit.FlyTo(target, orbit.yaw, Mathf.Clamp(orbit.pitch, 14f, 32f), orbit.FitDistance(radius, 1.5f));
+                float yaw = orbit.yaw;
+                // The machine's cutaway faces the walkway (+Z): view the package and its sections from that side.
+                if (id == SiteModel.Package || SiteModel.IsSection(id))
+                {
+                    float off = Mathf.DeltaAngle(180f, yaw);
+                    if (Mathf.Abs(off) > 55f) yaw = yaw - off + Mathf.Sign(off) * 35f;
+                }
+                orbit.FlyTo(target, yaw, Mathf.Clamp(orbit.pitch, 14f, 32f), orbit.FitDistance(radius, 1.5f));
             }
         }
 
@@ -215,6 +256,8 @@ namespace TurbineIQ
                 if (PointerInput.KeyDown(KeyCode.V)) SetWalk(!Walking);
                 if (!Walking && PointerInput.KeyDown(KeyCode.T)) { orbit.SetTour(!orbit.Touring); nextTourStop = 0f; }
             }
+
+            UpdateCutaway();
 
             // Hover highlight, a few times a second (raycasts against the asset meshes).
             if (Time.unscaledTime - lastHover > 0.06f)

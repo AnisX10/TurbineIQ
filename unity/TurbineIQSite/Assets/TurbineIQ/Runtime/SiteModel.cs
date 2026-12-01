@@ -42,6 +42,20 @@ namespace TurbineIQ
             "transformer", "fuel_gas_skid", "control_room", "met_mast",
         };
 
+        /// <summary>
+        /// Sections of the machine inside the gas turbine package (gas_turbine_internals.glb). They can be inspected
+        /// once the enclosure is opened, by walking up to it or selecting it. Not in the asset list.
+        /// </summary>
+        public static readonly string[] Sections = { "gt_inlet", "gt_compressor", "gt_combustor", "gt_turbine" };
+
+        public const string Package = "gas_turbine";
+
+        public static bool IsSection(string id) => id != null && id.StartsWith("gt_");
+
+        /// <summary>The advisor command that acts on an asset, if any: a wash cleans the compressor, a filter change the inlet.</summary>
+        public static string CommandFor(string id) =>
+            id == "gt_compressor" ? "offline_wash" : id == "gt_inlet" || id == "filter_house" ? "filter_change" : null;
+
         public static readonly Dictionary<string, string> HealthLabels = new Dictionary<string, string>
         {
             { "compressor_efficiency_delta", "Compressor efficiency" },
@@ -120,11 +134,37 @@ namespace TurbineIQ
             AddTag(filter, latest, "CTIM", 1, "°C");
 
             var machineTone = Worst(compressorTone, turbineTone);
-            var turbine = Make("gas_turbine", "Gas turbine package", "6B.03-class single-shaft unit: compressor, combustor and turbine in an acoustic enclosure.", machineTone, health != null ? ToneLabel(machineTone) : unitState);
+            var turbine = Make("gas_turbine", "Gas turbine package", "6B.03-class single-shaft unit in an acoustic enclosure. Walk up to it or select it to see the machine inside.", machineTone, health != null ? ToneLabel(machineTone) : unitState);
             if (health != null)
                 foreach (var kv in HealthLabels) turbine.Values.Add(new SiteValue(kv.Value, Percent(health.MeanOf(kv.Key))));
             AddTag(turbine, latest, "CPD", 2, "bar a");
             AddTag(turbine, latest, "CTD", 1, "°C");
+
+            // Sections inside the package. Conceptual 6B.03-class reference geometry, not OEM drawings.
+            var inlet = Make("gt_inlet", "Inlet and guide vanes", "Bellmouth and variable inlet guide vanes. The IGVs set the airflow into the compressor.", inletTone, ToneLabel(inletTone));
+            AddTag(inlet, latest, "CTIM", 1, "°C");
+            AddTag(inlet, latest, "IGV", 1, "° closed");
+            AddTag(inlet, latest, "FILTER_DP", 1, "mbar");
+
+            var compressor = Make("gt_compressor", "Axial compressor", "17-stage axial compressor. Fouling lowers its efficiency and flow; an offline wash restores most of it.",
+                compressorTone, health != null ? ToneLabel(compressorTone) : unitState);
+            if (health != null)
+            {
+                compressor.Values.Add(new SiteValue("Compressor efficiency", Percent(health.MeanOf("compressor_efficiency_delta"))));
+                compressor.Values.Add(new SiteValue("Compressor flow", Percent(health.MeanOf("compressor_flow_delta"))));
+            }
+            AddTag(compressor, latest, "CPD", 2, "bar a");
+            AddTag(compressor, latest, "CTD", 1, "°C");
+
+            var combustor = Make("gt_combustor", "Combustion system", "Reverse-flow can combustors burn the fuel gas in compressor discharge air.", Tone.Nominal, running ? "Firing" : "Not firing");
+            AddTag(combustor, latest, "FUEL_FLOW", 3, "kg/s");
+            AddTag(combustor, latest, "CPD", 2, "bar a");
+
+            var hot = Make("gt_turbine", "Turbine section", "Three-stage axial turbine that drives the compressor and the generator. Wear shows as lost efficiency and hotter exhaust.",
+                turbineTone, health != null ? ToneLabel(turbineTone) : unitState);
+            if (health != null) hot.Values.Add(new SiteValue("Turbine efficiency", Percent(health.MeanOf("turbine_efficiency_delta"))));
+            AddTag(hot, latest, "TTXM", 1, "°C");
+            AddTag(hot, latest, "DWATT", 2, "MW");
 
             var generator = Make("generator", "Generator", "Driven through the load gear at the cold end.", Tone.Nominal, unitState);
             AddTag(generator, latest, "DWATT", 2, "MW");

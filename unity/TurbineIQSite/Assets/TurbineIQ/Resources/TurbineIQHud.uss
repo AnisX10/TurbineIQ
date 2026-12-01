@@ -243,3 +243,7 @@ TextField > .unity-text-field__input, .unity-base-text-field__input {
 Slider { margin: 4px 0 0 0; }
 .settings-foot { flex-direction: row; justify-content: space-between; align-items: center; margin-top: 6px; }
 .perf { font-size: 11px; color: var(--faint); }
+
+/* Operate block in the inspector (compressor wash, filter change). */
+.detail-ops { margin-top: 12px; }
+.detail-ops .panel-title { margin-bottom: 6px; }

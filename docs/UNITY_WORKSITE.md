@@ -76,6 +76,20 @@ Button Pushing. It sets a Humanoid rig, a `Speed` blend tree (idle 0, walk 1.5, 
 `-executeMethod TurbineIQ.EditorTools.OperatorImporter.ImportFromArgs -tiq-mixamo <folder>`, then rebuild the scene and
 player. Mixamo files are not committed to the repository.
 
+## Inside the gas turbine package
+
+Walk up to the gas turbine package (within about 4.5 m), or select it, and the enclosure fades to a see-through
+shell. Inside is the machine: inlet and guide vanes, the axial compressor, the can combustors and the turbine
+section, with a cutaway facing the walkway. Each section can be inspected (E while walking, or click) and shows its
+own live values and health. Where the advisor has a command for that equipment (an offline wash for the compressor,
+a filter change for the inlet), its inspector shows the open recommendation with Approve and Reject. Approving while
+walking plays the operator's button-pushing animation. Commands still reach the plant simulator only.
+
+The machine is the conceptual 6B.03-class reference model (`models/ge_6b03_reference.blend`, a visual proxy, not OEM
+geometry), fitted into the enclosure by `models/export_turbine_unity.py`:
+
+    python models/export_turbine_unity.py --out unity/TurbineIQSite/Assets/TurbineIQ/Models/gas_turbine_internals.glb
+
 ## Set up on Windows
 
 Needs Unity 6 (6000.x) with Windows Build Support. Signing in to Unity Hub and accepting the licence is

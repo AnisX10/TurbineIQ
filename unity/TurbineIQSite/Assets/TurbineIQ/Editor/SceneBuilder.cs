@@ -21,6 +21,7 @@ namespace TurbineIQ.EditorTools
         const string Root = "Assets/TurbineIQ";
         const string SettingsDir = Root + "/Settings";
         const string ModelPath = Root + "/Models/worksite.glb";
+        const string InternalsPath = Root + "/Models/gas_turbine_internals.glb";
         const string ScenePath = Root + "/Scenes/Worksite.unity";
 
         [MenuItem("TurbineIQ/2. Build worksite scene", priority = 2)]
@@ -226,6 +227,16 @@ namespace TurbineIQ.EditorTools
         }
 
         /// <summary>The desert: baked large-scale colour plus a tiling sand detail so it stays crisp near the camera.</summary>
+        /// <summary>See-through enclosure material. Saved as an asset and referenced from the scene so the player keeps
+        /// URP Lit's transparent variant.</summary>
+        static Material GhostMaterial()
+        {
+            var material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "EnclosureGhost" };
+            TurbineCutaway.MakeTransparent(material);
+            material.SetColor("_BaseColor", new Color(1f, 1f, 1f, 0.14f));
+            return Replace(material, SettingsDir + "/EnclosureGhost.mat");
+        }
+
         static void TerrainMaterial(Transform worksite)
         {
             var terrain = FindDeep(worksite, "terrain");
@@ -319,6 +330,24 @@ namespace TurbineIQ.EditorTools
             }
             TerrainMaterial(worksite.transform);
 
+            // The machine inside the gas turbine package (same coordinates as the worksite), shown when the package opens.
+            GameObject internals = null;
+            var internalsModel = AssetDatabase.LoadAssetAtPath<GameObject>(InternalsPath);
+            if (internalsModel == null) Debug.LogWarning($"TurbineIQ: {InternalsPath} is missing; the package won't open.");
+            else
+            {
+                internals = (GameObject)PrefabUtility.InstantiatePrefab(internalsModel);
+                internals.name = "gas_turbine_internals";
+                internals.transform.SetParent(worksite.transform, false);
+                foreach (var filter in internals.GetComponentsInChildren<MeshFilter>())
+                    if (filter.GetComponent<MeshCollider>() == null) filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+                foreach (var renderer in internals.GetComponentsInChildren<MeshRenderer>())
+                {
+                    renderer.shadowCastingMode = ShadowCastingMode.On;
+                    renderer.receiveShadows = true;
+                }
+            }
+
             // Sun
             var sunGo = new GameObject("Sun");
             var sun = sunGo.AddComponent<Light>();
@@ -397,6 +426,10 @@ namespace TurbineIQ.EditorTools
             worksiteApp.sun = sunController;
             worksiteApp.plumeMaterial = pipeline.defaultParticleMaterial;
             app.AddComponent<ShotRunner>();
+            var cutaway = app.AddComponent<TurbineCutaway>();
+            cutaway.internals = internals != null ? internals.transform : null;
+            cutaway.ghostMaterial = GhostMaterial();
+            worksiteApp.cutaway = cutaway;
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };

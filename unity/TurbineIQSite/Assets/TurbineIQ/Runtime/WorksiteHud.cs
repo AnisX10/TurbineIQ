@@ -24,6 +24,7 @@ namespace TurbineIQ
         public event Action<bool> TourChanged;
         public event Action<bool> QualityChanged;         // true = high
         public event Action<bool> WalkChanged;            // true = walk the site as the field operator
+        public event Action<string> Operated;             // asset id whose command was just approved from its inspector
 
         UIDocument document;
         VisualElement root, labels, toasts, scrim;
@@ -38,6 +39,9 @@ namespace TurbineIQ
         readonly Dictionary<string, double> targetKpi = new Dictionary<string, double>();
         readonly Dictionary<string, (VisualElement row, VisualElement dot, Label status)> rows = new Dictionary<string, (VisualElement, VisualElement, Label)>();
         readonly Dictionary<string, (VisualElement pin, VisualElement dot, Label value)> pins = new Dictionary<string, (VisualElement, VisualElement, Label)>();
+        VisualElement detailOps;
+        TwinState lastState;
+        string renderedOps = "";
         VisualElement detail, detailBody, healthPanel, alarmPanel, recsPanel, recsList;
         Label detailTitle, detailRole, detailStatus, alarmText;
         VisualElement detailDot;
@@ -191,6 +195,7 @@ namespace TurbineIQ
             detailDot = Box(pill, "asset-dot");
             detailStatus = Text(pill, "");
             detailBody = Box(detail);
+            detailOps = Box(detail, "detail-ops");
 
             healthPanel = Box(column, "panel");
             Text(healthPanel, "MACHINE HEALTH (UKF ESTIMATE, ±2σ)", "panel-title");
@@ -479,7 +484,50 @@ namespace TurbineIQ
             RenderHealth(state);
             RenderAlarm(state.LatestHealth);
             RenderRecommendations(state);
+            lastState = state;
             RenderDetail();
+            RenderOps();
+        }
+
+        /// <summary>
+        /// In the inspector of equipment the advisor can act on (compressor: offline wash; inlet and filter house:
+        /// filter change), the open recommendation with Approve and Reject. Commands reach the plant simulator only.
+        /// </summary>
+        void RenderOps()
+        {
+            if (detailOps == null) return;
+            var kind = SiteModel.CommandFor(selected);
+            var recs = lastState?.Recommendations;
+            Recommendation rec = null;
+            if (kind != null && recs != null)
+                foreach (var r in recs) if (r.Kind == kind && r.Status == "open") { rec = r; break; }
+            string signature = $"{selected}|{kind}|{rec?.Id}|{(rec != null && pending.Contains(rec.Id))}|{replay}";
+            if (signature == renderedOps) return;
+            renderedOps = signature;
+            detailOps.Clear();
+            detailOps.style.display = kind == null ? DisplayStyle.None : DisplayStyle.Flex;
+            if (kind == null) return;
+            string title = kind == "offline_wash" ? "Offline compressor wash" : "Inlet filter change";
+            Text(detailOps, "OPERATE", "panel-title");
+            if (rec == null)
+            {
+                Text(detailOps, $"No {title.ToLowerInvariant()} proposed right now. The advisor proposes one when it pays.", "faint").style.whiteSpace = WhiteSpace.Normal;
+                return;
+            }
+            var item = Box(detailOps, "rec", "first");
+            var head = Box(item, "rec-head");
+            Text(head, rec.Title, "rec-title");
+            Text(head, $"#{rec.Id} · {SiteModel.Pretty(rec.Status)}", "rec-status");
+            Text(item, rec.Justification, "rec-why");
+            var actions = Box(item, "rec-actions");
+            bool busy = pending.Contains(rec.Id);
+            string asset = selected;
+            var approve = MakeButton(actions, busy ? "Sending…" : "Approve", () => { if (Decide(rec.Id, true)) Operated?.Invoke(asset); }, "btn", "primary");
+            var reject = MakeButton(actions, "Reject", () => Decide(rec.Id, false), "btn");
+            approve.SetEnabled(!busy && !replay);
+            reject.SetEnabled(!busy && !replay);
+            if (replay) approve.tooltip = reject.tooltip = "Replay mode: decisions need the live twin.";
+            Text(detailOps, "Goes to the plant simulator only, recorded with your name.", "faint").style.whiteSpace = WhiteSpace.Normal;
         }
 
         static Color ToneColor(Tone tone) => SiteModel.ToneColor(tone);
@@ -572,24 +620,27 @@ namespace TurbineIQ
             }
         }
 
-        void Decide(int id, bool approve)
+        bool Decide(int id, bool approve)
         {
             string name = nameField.value.Trim();
             if (name.Length == 0)
             {
                 Toast("Add your name under “Decided by” first.", false);
                 nameField.Focus();
-                return;
+                return false;
             }
             pending.Add(id);
             renderedRecs = "";
+            renderedOps = "";
             Decision?.Invoke(id, approve, name);
+            return true;
         }
 
         public void DecisionDone(int id, bool ok, string message)
         {
             pending.Remove(id);
             renderedRecs = "";
+            renderedOps = "";
             Toast(message, ok);
         }
 
@@ -598,10 +649,13 @@ namespace TurbineIQ
         public void Select(string id)
         {
             selected = id;
-            foreach (var kv in rows) kv.Value.row.EnableInClassList("selected", kv.Key == id);
+            // A section inside the package highlights the package row.
+            string row = SiteModel.IsSection(id) ? SiteModel.Package : id;
+            foreach (var kv in rows) kv.Value.row.EnableInClassList("selected", kv.Key == row);
             foreach (var kv in pins) kv.Value.pin.EnableInClassList("selected", kv.Key == id);
             detail.AddToClassList("enter");
             RenderDetail();
+            RenderOps();
             detail.schedule.Execute(() => detail.RemoveFromClassList("enter")).StartingIn(20);
         }
 

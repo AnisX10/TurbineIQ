@@ -13,6 +13,10 @@ namespace TurbineIQ
         public float GroundY;
         public Collider[] Colliders;
         public RingMarker Ring;
+        /// <summary>For a section inside the gas turbine package, the package id; null for worksite assets.</summary>
+        public string Parent;
+        /// <summary>False while it can't be picked or walked up to (sections while the package is closed, the package while open).</summary>
+        public bool Enabled = true;
     }
 
     /// <summary>
@@ -118,6 +122,44 @@ namespace TurbineIQ
             SiteBounds = anyBounds ? site : new Bounds(Vector3.zero, Vector3.one * 60f);
         }
 
+        /// <summary>
+        /// Registers the machine sections inside the gas turbine package (from gas_turbine_internals.glb) as assets
+        /// that start disabled. Their rings sit on the enclosure floor, at most as wide as the enclosure.
+        /// </summary>
+        public void BindSections(Transform internals)
+        {
+            if (internals == null) return;
+            Assets.TryGetValue(SiteModel.Package, out var package);
+            foreach (var id in SiteModel.Sections)
+            {
+                var root = FindDeep(internals, id);
+                if (root == null || !TryBounds(root, out var bounds))
+                {
+                    Debug.LogWarning($"TurbineIQ: section '{id}' is not in the turbine model.");
+                    continue;
+                }
+                var asset = new SiteAsset { Id = id, Root = root, Bounds = bounds, Colliders = AddColliders(root), Parent = SiteModel.Package, Enabled = false };
+                float floor = package != null ? package.Bounds.min.y + 0.08f : GroundHeight(bounds.center, bounds.min.y) + 0.06f;
+                asset.GroundY = floor;
+                asset.Anchor = new Vector3(bounds.center.x, bounds.max.y + 0.6f, bounds.center.z);
+                float radius = Mathf.Min(Mathf.Max(bounds.extents.x, bounds.extents.z) * 1.05f + 0.4f, 2.9f);
+                asset.Ring = RingMarker.Create(transform, $"{id} ring", new Vector3(bounds.center.x, floor, bounds.center.z), radius, ringMaterial);
+                Assets[id] = asset;
+            }
+        }
+
+        /// <summary>Opens or closes the package for picking: sections become the targets while it is open.</summary>
+        public void SetPackageOpen(bool open)
+        {
+            foreach (var asset in Assets.Values)
+            {
+                if (asset.Parent == SiteModel.Package) asset.Enabled = open;
+                else if (asset.Id == SiteModel.Package) asset.Enabled = !open;
+            }
+            if (!open && SiteModel.IsSection(Hovered)) Hovered = null;
+            Refresh();
+        }
+
         float GroundHeight(Vector3 center, float fallback)
         {
             if (ground == null) return fallback;
@@ -133,6 +175,7 @@ namespace TurbineIQ
             float bestDistance = float.MaxValue;
             foreach (var asset in Assets.Values)
             {
+                if (!asset.Enabled) continue;
                 foreach (var collider in asset.Colliders)
                 {
                     if (collider.Raycast(ray, out var hit, 5000f) && hit.distance < bestDistance)
@@ -169,7 +212,8 @@ namespace TurbineIQ
             foreach (var asset in Assets.Values)
             {
                 tones.TryGetValue(asset.Id, out var tone);
-                if (asset.Id == Selected) asset.Ring.Show(selectColor, 1f, true);
+                if (!asset.Enabled && asset.Id != Selected) asset.Ring.Hide();
+                else if (asset.Id == Selected) asset.Ring.Show(selectColor, 1f, true);
                 else if (tone != Tone.Nominal) asset.Ring.Show(SiteModel.ToneColor(tone), asset.Id == Hovered ? 0.9f : 0.6f, tone == Tone.Alert);
                 else if (asset.Id == Hovered) asset.Ring.Show(Color.white, 0.45f, false);
                 else asset.Ring.Hide();

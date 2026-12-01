@@ -59,6 +59,35 @@ namespace TurbineIQ
             app.SetWalk(false);
             yield return new WaitForSecondsRealtime(2.2f);
 
+            // The machine inside the package: selecting the package opens it; then a section; then on foot.
+            app.Select(SiteModel.Package, true);
+            yield return new WaitForSecondsRealtime(2.8f);
+            yield return Shot(folder, "09-turbine-open", log);
+            app.Select("gt_compressor", true);
+            yield return new WaitForSecondsRealtime(2.6f);
+            yield return Shot(folder, "10-turbine-compressor", log);
+            app.Select(null, false);
+            yield return new WaitForSecondsRealtime(1f);
+            if (app.binder.Assets.TryGetValue("gt_compressor", out var compressor) && app.binder.Assets.TryGetValue(SiteModel.Package, out var package))
+            {
+                // On the walkway beside the enclosure wall (z 3.3 in worksite coordinates), level with the compressor.
+                var stand = new Vector3(compressor.Bounds.center.x, package.Bounds.min.y + 0.3f, 3.95f);
+                app.SetWalk(true);
+                app.Walker.End();
+                app.Walker.Begin(stand, 180f);
+                yield return new WaitForSecondsRealtime(2.2f);
+                log.AppendLine($"turbine walk: open = {(app.cutaway != null && app.cutaway.IsOpen)}, nearby = {app.Walker.Nearby ?? "none"}, at {app.Walker.transform.position}");
+                yield return Shot(folder, "11-walk-turbine", log);
+                if (app.Walker.Nearby != null) app.Select(app.Walker.Nearby, false);
+                app.Walker.PlayOperate(compressor.Bounds.center);
+                yield return new WaitForSecondsRealtime(1.1f);
+                yield return Shot(folder, "12-walk-operate", log);
+                app.Select(null, false);
+                app.SetWalk(false);
+                yield return new WaitForSecondsRealtime(2.2f);
+            }
+            else log.AppendLine("turbine walk: compressor section or package missing");
+
             app.hud.ToggleSettings();
             yield return new WaitForSecondsRealtime(1f);
             yield return Shot(folder, "08-settings", log);

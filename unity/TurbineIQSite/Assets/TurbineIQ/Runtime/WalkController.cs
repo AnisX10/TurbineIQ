@@ -50,6 +50,7 @@ namespace TurbineIQ
 
         const int IgnoreRaycastLayer = 2;
         static readonly int SpeedId = Animator.StringToHash("Speed");
+        static readonly int OperateId = Animator.StringToHash("Operate");
 
         CharacterController body;
         SiteBinder binder;
@@ -254,6 +255,7 @@ namespace TurbineIQ
             var forward = transform.forward;
             foreach (var asset in binder.Assets.Values)
             {
+                if (!asset.Enabled) continue;
                 var closest = asset.Bounds.ClosestPoint(position + Vector3.up);
                 var offset = closest - position;
                 offset.y = 0f;
@@ -261,10 +263,30 @@ namespace TurbineIQ
                 if (distance > reach) continue;
                 float facing = distance < 0.4f ? 1f : Vector3.Dot(forward, offset / distance);
                 if (facing < 0.2f) continue;
-                float score = distance - facing;
+                // Inside the open package the sections sit behind the enclosure wall: prefer them over the package.
+                float score = distance - facing - (asset.Parent != null ? 1.5f : 0f);
                 if (score < bestScore) { bestScore = score; best = asset.Id; }
             }
             Nearby = best;
+        }
+
+        /// <summary>
+        /// The operator turns to the equipment and plays the button-pushing animation (if the character has one),
+        /// for an approved command. Movement keys cancel it.
+        /// </summary>
+        public void PlayOperate(Vector3? toward = null)
+        {
+            if (!Active) return;
+            if (toward.HasValue)
+            {
+                var flat = toward.Value - transform.position;
+                flat.y = 0f;
+                if (flat.sqrMagnitude > 0.01f) transform.rotation = Quaternion.LookRotation(flat);
+            }
+            planar = Vector3.zero;
+            if (animator == null) return;
+            foreach (var parameter in animator.parameters)
+                if (parameter.nameHash == OperateId) { animator.SetTrigger(OperateId); return; }
         }
 
         // ------------------------------------------------------------------ figure
