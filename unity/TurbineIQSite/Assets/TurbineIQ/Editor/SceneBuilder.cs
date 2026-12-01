@@ -21,6 +21,7 @@ namespace TurbineIQ.EditorTools
         const string Root = "Assets/TurbineIQ";
         const string SettingsDir = Root + "/Settings";
         const string ModelPath = Root + "/Models/worksite.glb";
+        const string InternalsPath = Root + "/Models/gas_turbine_internals.glb";
         const string ScenePath = Root + "/Scenes/Worksite.unity";
 
         [MenuItem("TurbineIQ/2. Build worksite scene", priority = 2)]
@@ -226,6 +227,16 @@ namespace TurbineIQ.EditorTools
         }
 
         /// <summary>The desert: baked large-scale colour plus a tiling sand detail so it stays crisp near the camera.</summary>
+        /// <summary>See-through enclosure material. Saved as an asset and referenced from the scene so the player keeps
+        /// URP Lit's transparent variant.</summary>
+        static Material GhostMaterial()
+        {
+            var material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "EnclosureGhost" };
+            TurbineCutaway.MakeTransparent(material);
+            material.SetColor("_BaseColor", new Color(1f, 1f, 1f, 0.14f));
+            return Replace(material, SettingsDir + "/EnclosureGhost.mat");
+        }
+
         static void TerrainMaterial(Transform worksite)
         {
             var terrain = FindDeep(worksite, "terrain");
@@ -308,12 +319,34 @@ namespace TurbineIQ.EditorTools
                 foreach (var filter in node.GetComponentsInChildren<MeshFilter>())
                     if (filter.GetComponent<MeshCollider>() == null) filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
             }
+            // Everything else (desert, pipe rack, coolers, fence, masts) gets a collider too, so the field operator
+            // in walk mode stands on the ground and can't walk through anything.
+            foreach (var filter in worksite.GetComponentsInChildren<MeshFilter>())
+                if (filter.GetComponent<MeshCollider>() == null) filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
             foreach (var renderer in worksite.GetComponentsInChildren<MeshRenderer>())
             {
                 renderer.shadowCastingMode = renderer.name == "terrain" ? ShadowCastingMode.Off : ShadowCastingMode.On;
                 renderer.receiveShadows = true;
             }
             TerrainMaterial(worksite.transform);
+
+            // The machine inside the gas turbine package (same coordinates as the worksite), shown when the package opens.
+            GameObject internals = null;
+            var internalsModel = AssetDatabase.LoadAssetAtPath<GameObject>(InternalsPath);
+            if (internalsModel == null) Debug.LogWarning($"TurbineIQ: {InternalsPath} is missing; the package won't open.");
+            else
+            {
+                internals = (GameObject)PrefabUtility.InstantiatePrefab(internalsModel);
+                internals.name = "gas_turbine_internals";
+                internals.transform.SetParent(worksite.transform, false);
+                foreach (var filter in internals.GetComponentsInChildren<MeshFilter>())
+                    if (filter.GetComponent<MeshCollider>() == null) filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+                foreach (var renderer in internals.GetComponentsInChildren<MeshRenderer>())
+                {
+                    renderer.shadowCastingMode = ShadowCastingMode.On;
+                    renderer.receiveShadows = true;
+                }
+            }
 
             // Sun
             var sunGo = new GameObject("Sun");
@@ -393,6 +426,10 @@ namespace TurbineIQ.EditorTools
             worksiteApp.sun = sunController;
             worksiteApp.plumeMaterial = pipeline.defaultParticleMaterial;
             app.AddComponent<ShotRunner>();
+            var cutaway = app.AddComponent<TurbineCutaway>();
+            cutaway.internals = internals != null ? internals.transform : null;
+            cutaway.ghostMaterial = GhostMaterial();
+            worksiteApp.cutaway = cutaway;
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };

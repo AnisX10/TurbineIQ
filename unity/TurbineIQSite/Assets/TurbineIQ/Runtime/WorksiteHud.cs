@@ -23,17 +23,25 @@ namespace TurbineIQ
         public event Action<bool, float> SunChanged;      // follow twin clock, fixed hour
         public event Action<bool> TourChanged;
         public event Action<bool> QualityChanged;         // true = high
+        public event Action<bool> WalkChanged;            // true = walk the site as the field operator
+        public event Action<string> Operated;             // asset id whose command was just approved from its inspector
 
         UIDocument document;
         VisualElement root, labels, toasts, scrim;
         VisualElement topbar, kpiRow, assetList, side, bottom; // panels that world labels must not cover
-        Label linkChip, unitChip, timeChip, sunChip, assetIdLabel, perfLabel;
+        Label linkChip, unitChip, timeChip, sunChip, assetIdLabel, perfLabel, hint, promptName;
+        VisualElement prompt;
+        Button walkButton;
+        bool walking;
         VisualElement linkDot, unitDot;
         readonly Dictionary<string, (Label value, Label unit, Sparkline spark)> kpis = new Dictionary<string, (Label, Label, Sparkline)>();
         readonly Dictionary<string, double> shownKpi = new Dictionary<string, double>();
         readonly Dictionary<string, double> targetKpi = new Dictionary<string, double>();
         readonly Dictionary<string, (VisualElement row, VisualElement dot, Label status)> rows = new Dictionary<string, (VisualElement, VisualElement, Label)>();
         readonly Dictionary<string, (VisualElement pin, VisualElement dot, Label value)> pins = new Dictionary<string, (VisualElement, VisualElement, Label)>();
+        VisualElement detailOps;
+        TwinState lastState;
+        string renderedOps = "";
         VisualElement detail, detailBody, healthPanel, alarmPanel, recsPanel, recsList;
         Label detailTitle, detailRole, detailStatus, alarmText;
         VisualElement detailDot;
@@ -52,6 +60,16 @@ namespace TurbineIQ
         string renderedRecs = "";
 
         public bool SettingsOpen => scrim != null && !scrim.ClassListContains("closed");
+
+        /// <summary>True while a text field has the keyboard, so typing a name doesn't move the camera or the operator.</summary>
+        public bool Typing
+        {
+            get
+            {
+                var focused = root?.panel?.focusController?.focusedElement as VisualElement;
+                return focused != null && (focused is TextField || focused.GetFirstAncestorOfType<TextField>() != null);
+            }
+        }
 
         void Start() => EnsureBuilt();
 
@@ -111,6 +129,8 @@ namespace TurbineIQ
             boundary.label.parent.AddToClassList("boundary");
             boundary.label.parent.AddToClassList("info");
             boundary.label.parent.tooltip = "Twin commands reach the plant simulator only. On real data the twin is advisory.";
+            walkButton = MakeButton(chips, "Walk", () => WalkChanged?.Invoke(!walking), "icon-button", "walk-button");
+            walkButton.tooltip = "Walk the site as the field operator (V)";
             var tour = MakeButton(chips, "Tour", () => TourChanged?.Invoke(true), "icon-button");
             tour.tooltip = "Tour the site (T)";
             var frame = MakeButton(chips, "Frame", () => FrameAll?.Invoke(), "icon-button");
@@ -175,6 +195,7 @@ namespace TurbineIQ
             detailDot = Box(pill, "asset-dot");
             detailStatus = Text(pill, "");
             detailBody = Box(detail);
+            detailOps = Box(detail, "detail-ops");
 
             healthPanel = Box(column, "panel");
             Text(healthPanel, "MACHINE HEALTH (UKF ESTIMATE, ±2σ)", "panel-title");
@@ -206,7 +227,14 @@ namespace TurbineIQ
             bottom = Box(root, "bottom");
             bottom.pickingMode = PickingMode.Ignore;
             Text(bottom, "Generic, simplified onshore layout. Proportions are class estimates from public photos, not a site or OEM drawing. Commands reach the plant simulator only.", "panel", "note");
-            Text(bottom, "Drag to orbit · Right-drag to pan · Scroll to zoom · Click equipment to inspect · F frame · T tour", "panel", "hint");
+            hint = Text(bottom, OrbitHint, "panel", "hint");
+
+            // Walk mode: what E does with the equipment in reach.
+            prompt = Box(root, "panel", "prompt", "hidden");
+            prompt.pickingMode = PickingMode.Ignore;
+            Text(prompt, "E", "key");
+            Text(prompt, "Inspect", "prompt-verb");
+            promptName = Text(prompt, "", "prompt-name");
 
             toasts = Box(root, "toasts");
             toasts.pickingMode = PickingMode.Ignore;
@@ -384,6 +412,29 @@ namespace TurbineIQ
 
         public void SetSunLabel(string text) => sunChip.text = text;
 
+        const string OrbitHint = "Drag to orbit · Right-drag to pan · Scroll to zoom · Click equipment to inspect · F frame · T tour · V walk";
+        const string WalkHint = "WASD move · Shift run · Drag to look · Scroll camera distance · E inspect · V back to the site view";
+
+        public void SetWalkMode(bool on)
+        {
+            walking = on;
+            walkButton.text = on ? "Site view" : "Walk";
+            walkButton.EnableInClassList("on", on);
+            hint.text = on ? WalkHint : OrbitHint;
+            if (!on) SetPrompt(null);
+        }
+
+        string promptId;
+
+        /// <summary>Shows "E Inspect <asset>" for the equipment in reach while walking; null hides it.</summary>
+        public void SetPrompt(string id)
+        {
+            if (id == promptId) return;
+            promptId = id;
+            prompt.EnableInClassList("hidden", id == null);
+            if (id != null) promptName.text = views.TryGetValue(id, out var view) ? view.Label : id;
+        }
+
         // ------------------------------------------------------------------ render twin state
 
         public void Render(TwinState state, Dictionary<string, SiteAssetView> latestViews)
@@ -433,7 +484,50 @@ namespace TurbineIQ
             RenderHealth(state);
             RenderAlarm(state.LatestHealth);
             RenderRecommendations(state);
+            lastState = state;
             RenderDetail();
+            RenderOps();
+        }
+
+        /// <summary>
+        /// In the inspector of equipment the advisor can act on (compressor: offline wash; inlet and filter house:
+        /// filter change), the open recommendation with Approve and Reject. Commands reach the plant simulator only.
+        /// </summary>
+        void RenderOps()
+        {
+            if (detailOps == null) return;
+            var kind = SiteModel.CommandFor(selected);
+            var recs = lastState?.Recommendations;
+            Recommendation rec = null;
+            if (kind != null && recs != null)
+                foreach (var r in recs) if (r.Kind == kind && r.Status == "open") { rec = r; break; }
+            string signature = $"{selected}|{kind}|{rec?.Id}|{(rec != null && pending.Contains(rec.Id))}|{replay}";
+            if (signature == renderedOps) return;
+            renderedOps = signature;
+            detailOps.Clear();
+            detailOps.style.display = kind == null ? DisplayStyle.None : DisplayStyle.Flex;
+            if (kind == null) return;
+            string title = kind == "offline_wash" ? "Offline compressor wash" : "Inlet filter change";
+            Text(detailOps, "OPERATE", "panel-title");
+            if (rec == null)
+            {
+                Text(detailOps, $"No {title.ToLowerInvariant()} proposed right now. The advisor proposes one when it pays.", "faint").style.whiteSpace = WhiteSpace.Normal;
+                return;
+            }
+            var item = Box(detailOps, "rec", "first");
+            var head = Box(item, "rec-head");
+            Text(head, rec.Title, "rec-title");
+            Text(head, $"#{rec.Id} · {SiteModel.Pretty(rec.Status)}", "rec-status");
+            Text(item, rec.Justification, "rec-why");
+            var actions = Box(item, "rec-actions");
+            bool busy = pending.Contains(rec.Id);
+            string asset = selected;
+            var approve = MakeButton(actions, busy ? "Sending…" : "Approve", () => { if (Decide(rec.Id, true)) Operated?.Invoke(asset); }, "btn", "primary");
+            var reject = MakeButton(actions, "Reject", () => Decide(rec.Id, false), "btn");
+            approve.SetEnabled(!busy && !replay);
+            reject.SetEnabled(!busy && !replay);
+            if (replay) approve.tooltip = reject.tooltip = "Replay mode: decisions need the live twin.";
+            Text(detailOps, "Goes to the plant simulator only, recorded with your name.", "faint").style.whiteSpace = WhiteSpace.Normal;
         }
 
         static Color ToneColor(Tone tone) => SiteModel.ToneColor(tone);
@@ -526,24 +620,27 @@ namespace TurbineIQ
             }
         }
 
-        void Decide(int id, bool approve)
+        bool Decide(int id, bool approve)
         {
             string name = nameField.value.Trim();
             if (name.Length == 0)
             {
                 Toast("Add your name under “Decided by” first.", false);
                 nameField.Focus();
-                return;
+                return false;
             }
             pending.Add(id);
             renderedRecs = "";
+            renderedOps = "";
             Decision?.Invoke(id, approve, name);
+            return true;
         }
 
         public void DecisionDone(int id, bool ok, string message)
         {
             pending.Remove(id);
             renderedRecs = "";
+            renderedOps = "";
             Toast(message, ok);
         }
 
@@ -552,10 +649,13 @@ namespace TurbineIQ
         public void Select(string id)
         {
             selected = id;
-            foreach (var kv in rows) kv.Value.row.EnableInClassList("selected", kv.Key == id);
+            // A section inside the package highlights the package row.
+            string row = SiteModel.IsSection(id) ? SiteModel.Package : id;
+            foreach (var kv in rows) kv.Value.row.EnableInClassList("selected", kv.Key == row);
             foreach (var kv in pins) kv.Value.pin.EnableInClassList("selected", kv.Key == id);
             detail.AddToClassList("enter");
             RenderDetail();
+            RenderOps();
             detail.schedule.Execute(() => detail.RemoveFromClassList("enter")).StartingIn(20);
         }
 
@@ -717,6 +817,7 @@ namespace TurbineIQ
                 if (panel.resolvedStyle.display != DisplayStyle.None) AddBlocker(Clip(panel.worldBound, viewport));
             foreach (var child in bottom.Children()) AddBlocker(child.worldBound);
             foreach (var child in toasts.Children()) AddBlocker(child.worldBound);
+            if (!prompt.ClassListContains("hidden")) AddBlocker(prompt.worldBound);
         }
 
         void AddBlocker(Rect r)
