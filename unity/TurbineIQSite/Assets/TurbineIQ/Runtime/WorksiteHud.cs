@@ -151,7 +151,9 @@ namespace TurbineIQ
             side = Box(root, "side");
             side.pickingMode = PickingMode.Ignore;
             var scroll = Add(side, new ScrollView(ScrollViewMode.Vertical), "side-scroll");
-            scroll.verticalScrollerVisibility = ScrollerVisibility.Hidden;
+            // A slim scrollbar appears only when the column is taller than the screen, so it's clear there is more below.
+            scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
+            scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             // Empty space in the column passes clicks to the scene; wheel events over the panels still bubble to the scroll view.
             scroll.pickingMode = PickingMode.Ignore;
             scroll.contentViewport.pickingMode = PickingMode.Ignore;

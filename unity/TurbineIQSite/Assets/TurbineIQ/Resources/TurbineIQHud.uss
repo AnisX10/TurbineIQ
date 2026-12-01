@@ -94,6 +94,14 @@
 /* ---------- right column ---------- */
 .side { position: absolute; right: 16px; top: 74px; bottom: 14px; width: 372px; }
 .side-scroll { flex-grow: 1; }
+/* Slim scrollbar: no arrows, no track, a soft thumb. */
+.side-scroll .unity-scroller--vertical { width: 6px; margin-left: 4px; border-width: 0; background-color: rgba(0, 0, 0, 0); }
+.side-scroll .unity-scroller__low-button, .side-scroll .unity-scroller__high-button { display: none; }
+.side-scroll .unity-scroller--vertical .unity-base-slider__tracker { background-color: rgba(255, 255, 255, 0.06); border-width: 0; border-radius: 3px; }
+.side-scroll .unity-scroller--vertical .unity-base-slider__dragger { background-color: rgba(255, 255, 255, 0.32); border-width: 0; border-radius: 3px; width: 6px; left: 0; }
+.side-scroll .unity-scroller--vertical .unity-base-slider__dragger:hover { background-color: rgba(255, 255, 255, 0.5); }
+.side-scroll .unity-scroller--vertical .unity-base-slider__drag-container { margin: 0; }
+.side-scroll .unity-scroller--vertical .unity-slider { margin: 0; }
 .side .panel { margin-bottom: 10px; }
 
 .detail { transition-property: opacity, translate; transition-duration: 0.28s; transition-timing-function: ease-out-cubic; }
