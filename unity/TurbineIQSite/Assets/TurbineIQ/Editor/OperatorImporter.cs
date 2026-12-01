@@ -59,6 +59,9 @@ namespace TurbineIQ.EditorTools
             AssetDatabase.CreateFolder(parent, Path.GetFileName(folder));
         }
 
+        static bool IsAnimationName(string slug) =>
+            new[] { "idle", "walk", "run", "button", "push" }.Any(slug.Contains);
+
         static string Slug(string name)
         {
             var chars = name.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray();
@@ -82,10 +85,12 @@ namespace TurbineIQ.EditorTools
             }
             AssetDatabase.Refresh();
 
-            // The character is the file with a skinned mesh (the animations were downloaded without skin).
+            // The character is the file with a mesh whose name is not an animation. Animations downloaded
+            // with skin carry the mesh too, so the name decides first, then size.
             string characterPath = copied
                 .Where(p => AssetDatabase.LoadAllAssetsAtPath(p).OfType<Mesh>().Any())
-                .OrderByDescending(p => new FileInfo(p).Length)
+                .OrderBy(p => IsAnimationName(Path.GetFileNameWithoutExtension(p)) ? 1 : 0)
+                .ThenByDescending(p => new FileInfo(p).Length)
                 .FirstOrDefault();
             if (characterPath == null) throw new Exception("None of the FBX files has a mesh. Download the character with skin.");
             Debug.Log($"TurbineIQ: character is {characterPath}");
