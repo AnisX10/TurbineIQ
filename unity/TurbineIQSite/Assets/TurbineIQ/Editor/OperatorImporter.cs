@@ -107,6 +107,7 @@ namespace TurbineIQ.EditorTools
             character.ExtractTextures(textureDir);
             AssetDatabase.Refresh();
             character.SaveAndReimport();
+            ExtractMaterials(characterPath);
             var avatar = AssetDatabase.LoadAllAssetsAtPath(characterPath).OfType<Avatar>().FirstOrDefault();
             if (avatar == null || !avatar.isHuman) throw new Exception("The character did not import as a Humanoid. Download it as FBX for Unity in T-pose.");
 
@@ -212,7 +213,9 @@ namespace TurbineIQ.EditorTools
             animator.applyRootMotion = false;
             animator.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
 
-            AddHardHat(animator, bounds);
+            NormalizeMaterials(instance);
+            // Mixamo's worker characters already wear a hard hat; add ours only when asked for.
+            if (AddHat) AddHardHat(animator, bounds);
 
             var root = new GameObject("TurbineIQOperator");
             instance.transform.SetParent(root.transform, true);
@@ -221,6 +224,53 @@ namespace TurbineIQ.EditorTools
             AssetDatabase.SaveAssets();
             Debug.Log($"TurbineIQ: operator saved to {PrefabPath} (character {Path.GetFileName(characterPath)}, scale {scale:0.###}, " +
                       $"idle {idle.name}, walk {walk.name}, run {(run != null ? run.name : "none")}, operate {(operate != null ? operate.name : "none")})");
+        }
+
+        /// <summary>Embedded FBX materials are read-only; extract them to .mat assets the importer remaps to.</summary>
+        static void ExtractMaterials(string modelPath)
+        {
+            var materialDir = Dir + "/Materials";
+            Ensure(materialDir);
+            foreach (var material in AssetDatabase.LoadAllAssetsAtPath(modelPath).OfType<Material>().ToArray())
+            {
+                var error = AssetDatabase.ExtractAsset(material, $"{materialDir}/{Slug(material.name)}.mat");
+                if (!string.IsNullOrEmpty(error)) Debug.LogWarning($"TurbineIQ: could not extract {material.name}: {error}");
+            }
+            AssetDatabase.WriteImportSettingsIfDirty(modelPath);
+            AssetDatabase.ImportAsset(modelPath, ImportAssetOptions.ForceUpdate);
+        }
+
+        /// <summary>Set true to put a white hard hat on characters that come without one.</summary>
+        public static bool AddHat = false;
+
+        /// <summary>
+        /// FBX materials from Mixamo's non-PBR characters can import as metallic or glossy, which reads as near-black
+        /// skin and cloth under the desert sun. Make them plain dielectric cloth and skin.
+        /// </summary>
+        static void NormalizeMaterials(GameObject instance)
+        {
+            var seen = new HashSet<Material>();
+            foreach (var renderer in instance.GetComponentsInChildren<Renderer>())
+            {
+                foreach (var material in renderer.sharedMaterials)
+                {
+                    if (material == null || !seen.Add(material)) continue;
+                    var target = material;
+                    if (!AssetDatabase.GetAssetPath(material).EndsWith(".mat", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Debug.LogWarning($"TurbineIQ: material {material.name} is still embedded; left as imported.");
+                        continue;
+                    }
+                    if (target.HasProperty("_Metallic")) target.SetFloat("_Metallic", 0f);
+                    if (target.HasProperty("_Smoothness")) target.SetFloat("_Smoothness", 0.28f);
+                    if (target.HasProperty("_SpecularHighlights")) target.SetFloat("_SpecularHighlights", 1f);
+                    if (target.HasProperty("_BaseColor") && target.GetTexture("_BaseMap") != null)
+                        target.SetColor("_BaseColor", Color.white);
+                    EditorUtility.SetDirty(target);
+                    Debug.Log($"TurbineIQ: material {target.name} shader {target.shader.name} map {(target.HasProperty("_BaseMap") && target.GetTexture("_BaseMap") != null)}");
+                }
+            }
+            AssetDatabase.SaveAssets();
         }
 
         static void AddHardHat(Animator animator, Bounds body)
