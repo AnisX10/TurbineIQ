@@ -308,6 +308,10 @@ namespace TurbineIQ.EditorTools
                 foreach (var filter in node.GetComponentsInChildren<MeshFilter>())
                     if (filter.GetComponent<MeshCollider>() == null) filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
             }
+            // Everything else (desert, pipe rack, coolers, fence, masts) gets a collider too, so the field operator
+            // in walk mode stands on the ground and can't walk through anything.
+            foreach (var filter in worksite.GetComponentsInChildren<MeshFilter>())
+                if (filter.GetComponent<MeshCollider>() == null) filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
             foreach (var renderer in worksite.GetComponentsInChildren<MeshRenderer>())
             {
                 renderer.shadowCastingMode = renderer.name == "terrain" ? ShadowCastingMode.Off : ShadowCastingMode.On;

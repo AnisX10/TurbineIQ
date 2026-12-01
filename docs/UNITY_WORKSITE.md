@@ -52,6 +52,23 @@ The tone rules are the same as the web page (`frontend/src/features/site/siteLay
    times before any snapshot arrives, it replays `Assets/StreamingAssets/live-record.jsonl`, a recording of
    the cloud twin. Approve and Reject are disabled in replay.
 
+## Walk mode
+
+Press **V** (or **Walk** in the top bar) to walk the site as a field operator in PPE. The operator starts beside the
+control room, facing the plant.
+
+* **WASD** or the arrow keys move relative to the camera. **Shift** runs. Left-drag looks around, and scroll moves
+  the camera in or out. **V** goes back to the site view.
+* The operator collides with the equipment, pipe rack and fence. The camera pulls in rather than clip through them.
+* Walk up to a piece of equipment and it is highlighted, with a prompt. **E** opens its live values and health, the
+  same panel as clicking it in the site view.
+* Operating is the existing approval loop. An open maintenance recommendation can be approved or rejected, with
+  your name, and the command goes to the plant simulator only. Walk mode adds no other controls.
+
+The operator is a placeholder built from primitives, with a procedural gait. A rigged character replaces it when a
+prefab named `TurbineIQOperator` is in a `Resources` folder. It needs an Animator with a float parameter `Speed`
+(m/s) that blends idle, walk and run.
+
 ## Set up on Windows
 
 Needs Unity 6 (6000.x) with Windows Build Support. Signing in to Unity Hub and accepting the licence is

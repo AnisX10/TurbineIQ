@@ -41,9 +41,27 @@ namespace TurbineIQ
             yield return new WaitForSecondsRealtime(2.6f);
             yield return Shot(folder, "04-top-down", log);
 
+            // Walk mode: the field operator beside the control room, walking toward the plant, then inspecting.
+            app.SetWalk(true);
+            yield return new WaitForSecondsRealtime(2f);
+            yield return Shot(folder, "05-walk-start", log);
+            app.Walker.ScriptedMove = new Vector2(0f, 1f);
+            yield return new WaitForSecondsRealtime(3.2f);
+            yield return Shot(folder, "06-walk-moving", log);
+            yield return new WaitForSecondsRealtime(2.5f);
+            app.Walker.ScriptedMove = Vector2.zero;
+            yield return new WaitForSecondsRealtime(1f);
+            log.AppendLine($"walk: nearby = {app.Walker.Nearby ?? "none"}, speed {app.Walker.Speed:0.0} m/s, at {app.Walker.transform.position}");
+            if (app.Walker.Nearby != null) app.Select(app.Walker.Nearby, false);
+            yield return new WaitForSecondsRealtime(1.2f);
+            yield return Shot(folder, "07-walk-inspect", log);
+            app.Select(null, false);
+            app.SetWalk(false);
+            yield return new WaitForSecondsRealtime(2.2f);
+
             app.hud.ToggleSettings();
             yield return new WaitForSecondsRealtime(1f);
-            yield return Shot(folder, "05-settings", log);
+            yield return Shot(folder, "08-settings", log);
 
             File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
 #if UNITY_EDITOR

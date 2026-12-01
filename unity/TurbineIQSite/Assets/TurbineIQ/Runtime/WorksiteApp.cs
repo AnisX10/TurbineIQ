@@ -23,11 +23,15 @@ namespace TurbineIQ
 
         Camera viewCamera;
         StackPlume plume;
+        WalkController walker;
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         string selected;
         bool dirty = true;
         float lastRender = -1f, lastHover, nextTourStop;
         int tourIndex = -1;
+
+        public bool Walking => walker != null && walker.Active;
+        public WalkController Walker => walker;
 
         void Awake()
         {
@@ -47,6 +51,7 @@ namespace TurbineIQ
             hud.viewCamera = viewCamera;
             hud.binder = binder;
             orbit.PointerBlocked = hud.IsOverHud;
+            orbit.KeysBlocked = () => hud.Typing;
             orbit.Clicked += OnClicked;
 
             link.State.Changed += () => dirty = true;
@@ -55,12 +60,19 @@ namespace TurbineIQ
 
             hud.AssetChosen += id => Select(id, true);
             hud.FrameAll += FrameSite;
-            hud.TourChanged += on => { orbit.SetTour(on); nextTourStop = 0f; };
+            hud.TourChanged += on => { if (Walking) SetWalk(false); orbit.SetTour(on); nextTourStop = 0f; };
             hud.Decision += (id, approve, name) => link.Decide(id, approve, name, (ok, message) => hud.DecisionDone(id, ok, message));
             hud.ApiChanged += url => { if (!string.IsNullOrEmpty(url)) link.SetApiBase(url); };
             hud.ModeChanged += mode => link.Restart(mode);
             hud.SunChanged += (follow, hour) => sun.SetMode(follow, hour);
             hud.QualityChanged += ApplyQuality;
+            hud.WalkChanged += SetWalk;
+
+            walker = WalkController.Create(transform, binder, viewCamera);
+            walker.PointerBlocked = hud.IsOverHud;
+            walker.KeysBlocked = () => hud.Typing;
+            walker.Clicked += screen => OnClicked(screen, false);
+            walker.Inspect += id => Select(id, false);
 
             if (sun != null)
             {
@@ -114,6 +126,7 @@ namespace TurbineIQ
 
         public void FrameSite()
         {
+            if (Walking) SetWalk(false);
             var bounds = binder.SiteBounds;
             var center = new Vector3(bounds.center.x, Mathf.Max(2f, bounds.min.y + 4f), bounds.center.z);
             orbit.FlyTo(center, orbit.yaw, OverviewPitch, orbit.FitDistance(bounds.extents.magnitude, 1.05f));
@@ -140,6 +153,29 @@ namespace TurbineIQ
             dirty = true;
         }
 
+        /// <summary>Walk mode on or off. Leaving it pulls the orbit camera back from where the operator stands.</summary>
+        public void SetWalk(bool on)
+        {
+            if (on == Walking) return;
+            if (on)
+            {
+                orbit.SetTour(false);
+                orbit.enabled = false;
+                walker.Begin();
+            }
+            else
+            {
+                // Hand the camera back to the orbit view exactly where it is, then ease out to a site view.
+                var focus = walker.FocusPoint;
+                float yaw = walker.Yaw, pitch = Mathf.Clamp(walker.Pitch, orbit.minPitch, orbit.maxPitch), distance = walker.CameraDistance;
+                walker.End();
+                orbit.enabled = true;
+                orbit.SnapTo(focus, yaw, pitch, Mathf.Max(orbit.minDistance, distance));
+                orbit.FlyTo(focus, yaw, 24f, 70f);
+            }
+            hud.SetWalkMode(on);
+        }
+
         void OnClicked(Vector2 screen, bool isDouble)
         {
             var id = binder.Pick(viewCamera, screen);
@@ -156,7 +192,7 @@ namespace TurbineIQ
             selected = id;
             binder.Select(id);
             hud.Select(id);
-            if (id != null && fly && binder.Assets.TryGetValue(id, out var asset))
+            if (id != null && fly && !Walking && binder.Assets.TryGetValue(id, out var asset))
             {
                 float radius = Mathf.Max(asset.Bounds.extents.magnitude, 6f);
                 var target = new Vector3(asset.Bounds.center.x, asset.GroundY + Mathf.Min(asset.Bounds.size.y * 0.45f, 12f), asset.Bounds.center.z);
@@ -173,10 +209,11 @@ namespace TurbineIQ
                 if (hud.SettingsOpen) hud.ToggleSettings();
                 else Select(null, false);
             }
-            if (!hud.SettingsOpen)
+            if (!hud.SettingsOpen && !hud.Typing)
             {
                 if (PointerInput.KeyDown(KeyCode.F)) FrameSite();
-                if (PointerInput.KeyDown(KeyCode.T)) { orbit.SetTour(!orbit.Touring); nextTourStop = 0f; }
+                if (PointerInput.KeyDown(KeyCode.V)) SetWalk(!Walking);
+                if (!Walking && PointerInput.KeyDown(KeyCode.T)) { orbit.SetTour(!orbit.Touring); nextTourStop = 0f; }
             }
 
             // Hover highlight, a few times a second (raycasts against the asset meshes).
@@ -184,7 +221,10 @@ namespace TurbineIQ
             {
                 lastHover = Time.unscaledTime;
                 var pointer = PointerInput.Position;
-                binder.Hover(orbit.IsDragging || hud.IsOverHud(pointer) ? null : binder.Pick(viewCamera, pointer));
+                // Walking, the highlight follows the equipment in reach; otherwise whatever is under the pointer.
+                if (Walking) binder.Hover(walker.Nearby);
+                else binder.Hover(orbit.IsDragging || hud.IsOverHud(pointer) ? null : binder.Pick(viewCamera, pointer));
+                hud.SetPrompt(Walking && walker.Nearby != null ? walker.Nearby : null);
             }
 
             // Apply twin state to the HUD and the scene at most 12 times a second.
@@ -202,7 +242,7 @@ namespace TurbineIQ
 
             if (sun != null) hud.SetSunLabel(sun.Label);
 
-            if (orbit.Touring && Time.unscaledTime >= nextTourStop)
+            if (!Walking && orbit.Touring && Time.unscaledTime >= nextTourStop)
             {
                 nextTourStop = Time.unscaledTime + tourStep;
                 tourIndex = (tourIndex + 1) % (SiteModel.Order.Length + 1);

@@ -37,6 +37,8 @@ namespace TurbineIQ
         public event Action<Vector2, bool> Clicked;
         /// <summary>Return true when the pointer is over the HUD so the camera ignores it.</summary>
         public Func<Vector2, bool> PointerBlocked;
+        /// <summary>Return true while the keyboard belongs to the HUD (typing in a text field).</summary>
+        public Func<bool> KeysBlocked;
 
         public bool Touring { get; private set; }
         public bool IsDragging => dragButton >= 0 && dragMoved;
@@ -222,11 +224,12 @@ namespace TurbineIQ
             }
 
             var move = Vector2.zero;
-            if (PointerInput.KeyHeld(KeyCode.W) || PointerInput.KeyHeld(KeyCode.UpArrow)) move.y += 1f;
-            if (PointerInput.KeyHeld(KeyCode.S) || PointerInput.KeyHeld(KeyCode.DownArrow)) move.y -= 1f;
-            if (PointerInput.KeyHeld(KeyCode.D) || PointerInput.KeyHeld(KeyCode.RightArrow)) move.x += 1f;
-            if (PointerInput.KeyHeld(KeyCode.A) || PointerInput.KeyHeld(KeyCode.LeftArrow)) move.x -= 1f;
-            float turn = (PointerInput.KeyHeld(KeyCode.E) ? 1f : 0f) - (PointerInput.KeyHeld(KeyCode.Q) ? 1f : 0f);
+            bool keys = KeysBlocked == null || !KeysBlocked();
+            if (keys && (PointerInput.KeyHeld(KeyCode.W) || PointerInput.KeyHeld(KeyCode.UpArrow))) move.y += 1f;
+            if (keys && (PointerInput.KeyHeld(KeyCode.S) || PointerInput.KeyHeld(KeyCode.DownArrow))) move.y -= 1f;
+            if (keys && (PointerInput.KeyHeld(KeyCode.D) || PointerInput.KeyHeld(KeyCode.RightArrow))) move.x += 1f;
+            if (keys && (PointerInput.KeyHeld(KeyCode.A) || PointerInput.KeyHeld(KeyCode.LeftArrow))) move.x -= 1f;
+            float turn = keys ? (PointerInput.KeyHeld(KeyCode.E) ? 1f : 0f) - (PointerInput.KeyHeld(KeyCode.Q) ? 1f : 0f) : 0f;
             if (move != Vector2.zero || turn != 0f)
             {
                 CancelAutomation();
