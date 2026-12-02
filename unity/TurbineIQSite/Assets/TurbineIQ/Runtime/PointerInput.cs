@@ -40,6 +40,8 @@ namespace TurbineIQ
                 case KeyCode.T: return Key.T;
                 case KeyCode.H: return Key.H;
                 case KeyCode.V: return Key.V;
+                case KeyCode.X: return Key.X;
+                case KeyCode.G: return Key.G;
                 case KeyCode.Escape: return Key.Escape;
                 case KeyCode.Tab: return Key.Tab;
                 case KeyCode.LeftArrow: return Key.LeftArrow;

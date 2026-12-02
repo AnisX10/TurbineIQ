@@ -148,6 +148,22 @@ namespace TurbineIQ
             }
         }
 
+        /// <summary>
+        /// Recomputes where the package's sections are after they moved (exploded view), so their rings, labels and
+        /// camera framing follow. The ring stays on the enclosure floor.
+        /// </summary>
+        public void RefreshSections()
+        {
+            foreach (var asset in Assets.Values)
+            {
+                if (asset.Parent != SiteModel.Package || !TryBounds(asset.Root, out var bounds)) continue;
+                asset.Bounds = bounds;
+                asset.Anchor = new Vector3(bounds.center.x, bounds.max.y + 0.6f, bounds.center.z);
+                var ring = asset.Ring.transform.position;
+                asset.Ring.transform.position = new Vector3(bounds.center.x, ring.y, bounds.center.z);
+            }
+        }
+
         /// <summary>Opens or closes the package for picking: sections become the targets while it is open.</summary>
         public void SetPackageOpen(bool open)
         {

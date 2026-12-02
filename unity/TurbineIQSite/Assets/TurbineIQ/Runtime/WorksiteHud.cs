@@ -25,6 +25,8 @@ namespace TurbineIQ
         public event Action<bool> QualityChanged;         // true = high
         public event Action<bool> WalkChanged;            // true = walk the site as the field operator
         public event Action<string> Operated;             // asset id whose command was just approved from its inspector
+        public event Action<bool> ExplodeChanged;         // exploded view of the machine inside the package
+        public event Action<bool> GasPathChanged;         // gas path animation on or off
 
         UIDocument document;
         VisualElement root, labels, toasts, scrim;
@@ -40,6 +42,10 @@ namespace TurbineIQ
         readonly Dictionary<string, (VisualElement row, VisualElement dot, Label status)> rows = new Dictionary<string, (VisualElement, VisualElement, Label)>();
         readonly Dictionary<string, (VisualElement pin, VisualElement dot, Label value)> pins = new Dictionary<string, (VisualElement, VisualElement, Label)>();
         VisualElement detailOps;
+        VisualElement machinePanel;
+        Button explodeButton, gasPathButton;
+        readonly Dictionary<string, Label> gasStations = new Dictionary<string, Label>();
+        bool machineOpen, exploded, gasPathOn;
         TwinState lastState;
         string renderedOps = "";
         VisualElement detail, detailBody, healthPanel, alarmPanel, recsPanel, recsList;
@@ -196,6 +202,31 @@ namespace TurbineIQ
             detailStatus = Text(pill, "");
             detailBody = Box(detail);
             detailOps = Box(detail, "detail-ops");
+
+            // Inside the package: exploded view, gas path and the measurements that drive its colours.
+            machinePanel = Box(column, "panel", "machine");
+            Text(machinePanel, "INSIDE THE MACHINE", "panel-title");
+            var toggles = Box(machinePanel, "segmented");
+            explodeButton = MakeButton(toggles, "Exploded view", () => ExplodeChanged?.Invoke(!exploded), "segment", "first");
+            explodeButton.tooltip = "Slide the sections apart and lift the casings off the rotor (X)";
+            gasPathButton = MakeButton(toggles, "Gas path", () => GasPathChanged?.Invoke(!gasPathOn), "segment", "last");
+            gasPathButton.tooltip = "Show the air and gas flowing through the machine (G)";
+            var gradient = Box(machinePanel, "gas-legend");
+            foreach (var (stop, label) in new[] { ("gas-cool", "Inlet air"), ("gas-warm", "Compressed"), ("gas-flame", "Burning"), ("gas-hot", "Exhaust") })
+            {
+                var item = Box(gradient, "gas-legend-item");
+                Box(item, "gas-swatch", stop);
+                Text(item, label, "gas-legend-label");
+            }
+            foreach (var (key, label) in new[] { ("CTIM", "Inlet air (CTIM)"), ("CTD", "Compressor discharge (CTD)"), ("CPD", "Discharge pressure (CPD)"), ("FUEL_FLOW", "Fuel flow"), ("TTXM", "Exhaust (TTXM)") })
+            {
+                var kv = Box(machinePanel, "kv");
+                Text(kv, label, "kv-label");
+                gasStations[key] = Text(kv, "—", "kv-value");
+            }
+            Text(machinePanel, "Colours follow the measured temperatures. Firing temperature is not measured, so the combustor glow scales with fuel flow. " +
+                "Flow speed scales with discharge pressure and is slowed far below the real gas velocity; rotor spin is illustrative, not shaft speed.", "settings-help");
+            machinePanel.style.display = DisplayStyle.None;
 
             healthPanel = Box(column, "panel");
             Text(healthPanel, "MACHINE HEALTH (UKF ESTIMATE, ±2σ)", "panel-title");
@@ -421,6 +452,23 @@ namespace TurbineIQ
         public void SetSunLabel(string text) => sunChip.text = text;
 
         const string OrbitHint = "Drag to orbit · Right-drag to pan · Scroll to zoom · Click equipment to inspect · F frame · T tour · V walk";
+        const string MachineHint = " · X exploded view · G gas path";
+
+        /// <summary>Shows the machine panel while the package is open.</summary>
+        public void SetMachineOpen(bool open)
+        {
+            machineOpen = open;
+            if (machinePanel != null) machinePanel.style.display = open ? DisplayStyle.Flex : DisplayStyle.None;
+            if (hint != null) hint.text = (walking ? WalkHint : OrbitHint) + (open ? MachineHint : "");
+        }
+
+        public void SetMachineOptions(bool explodedOn, bool gasPath)
+        {
+            exploded = explodedOn;
+            gasPathOn = gasPath;
+            explodeButton?.EnableInClassList("on", explodedOn);
+            gasPathButton?.EnableInClassList("on", gasPath);
+        }
         const string WalkHint = "WASD move · Shift run · Drag to look · Scroll camera distance · E inspect · V back to the site view";
 
         public void SetWalkMode(bool on)
@@ -428,7 +476,7 @@ namespace TurbineIQ
             walking = on;
             walkButton.text = on ? "Site view" : "Walk";
             walkButton.EnableInClassList("on", on);
-            hint.text = on ? WalkHint : OrbitHint;
+            hint.text = (on ? WalkHint : OrbitHint) + (machineOpen ? MachineHint : "");
             if (!on) SetPrompt(null);
         }
 
@@ -487,6 +535,14 @@ namespace TurbineIQ
                 pin.pin.Q<Label>("name").text = view.Label;
                 pin.value.text = view.Values.Count > 0 ? view.Values[0].Value : "";
                 SetDotTone(pin.dot, view.Tone);
+            }
+
+            foreach (var kv in gasStations)
+            {
+                var value = latest?.Tag(kv.Key);
+                string unit = kv.Key == "CPD" ? "bar a" : kv.Key == "FUEL_FLOW" ? "kg/s" : "°C";
+                int digits = kv.Key == "CPD" ? 2 : kv.Key == "FUEL_FLOW" ? 3 : 1;
+                kv.Value.text = value != null ? $"{SiteModel.Number(value.Value, digits)} {unit}" : "—";
             }
 
             RenderHealth(state);
@@ -821,7 +877,7 @@ namespace TurbineIQ
             AddBlocker(assetList.worldBound);
             // The right column scrolls: only the part of each panel inside its viewport covers the scene.
             var viewport = side.worldBound;
-            foreach (var panel in new[] { alarmPanel, detail, healthPanel, recsPanel })
+            foreach (var panel in new[] { alarmPanel, detail, machinePanel, healthPanel, recsPanel })
                 if (panel.resolvedStyle.display != DisplayStyle.None) AddBlocker(Clip(panel.worldBound, viewport));
             foreach (var child in bottom.Children()) AddBlocker(child.worldBound);
             foreach (var child in toasts.Children()) AddBlocker(child.worldBound);

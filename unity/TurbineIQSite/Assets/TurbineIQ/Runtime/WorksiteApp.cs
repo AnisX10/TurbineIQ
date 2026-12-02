@@ -17,6 +17,7 @@ namespace TurbineIQ
         public WorksiteHud hud;
         public SunController sun;
         public TurbineCutaway cutaway;
+        public TurbineParts parts;
         [Tooltip("Walking within this distance of the gas turbine package opens it.")]
         public float openDistance = 4.5f;
         [Tooltip("Soft particle material for the stack haze (URP Particles/Unlit). Optional.")]
@@ -26,6 +27,7 @@ namespace TurbineIQ
 
         Camera viewCamera;
         StackPlume plume;
+        GasPathFlow gasPath;
         WalkController walker;
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         string selected;
@@ -46,6 +48,7 @@ namespace TurbineIQ
             if (hud == null) hud = FindAnyObjectByType<WorksiteHud>();
             if (sun == null) sun = FindAnyObjectByType<SunController>();
             if (cutaway == null) cutaway = FindAnyObjectByType<TurbineCutaway>();
+            if (parts == null) parts = FindAnyObjectByType<TurbineParts>();
         }
 
         void Start()
@@ -72,6 +75,10 @@ namespace TurbineIQ
             hud.QualityChanged += ApplyQuality;
             hud.WalkChanged += SetWalk;
             hud.Operated += OnOperated;
+            hud.ExplodeChanged += SetExploded;
+            hud.GasPathChanged += SetGasPath;
+            // Parts first: they measure the machine while it is still drawn (the cutaway hides it until opened).
+            BindParts();
             if (cutaway != null) cutaway.Bind(binder);
 
             walker = WalkController.Create(transform, binder, viewCamera);
@@ -112,6 +119,30 @@ namespace TurbineIQ
             foreach (var point in rim) radius = Mathf.Max(radius, new Vector2(point.x - outlet.x, point.z - outlet.z).magnitude);
             plume = StackPlume.Create(new Vector3(outlet.x, top + 0.2f, outlet.z), radius, plumeMaterial);
             plume.transform.SetParent(transform, true);
+        }
+
+        void BindParts()
+        {
+            if (parts == null) parts = gameObject.AddComponent<TurbineParts>();
+            var machine = cutaway != null && cutaway.internals != null ? cutaway.internals : GameObject.Find("gas_turbine_internals")?.transform;
+            if (!parts.Bind(machine)) return;
+            gasPath = GasPathFlow.Create(transform, parts, plumeMaterial);
+            hud.SetMachineOptions(false, gasPath.Requested);
+        }
+
+        /// <summary>Exploded view of the machine: sections slide apart along the shaft and the casings lift off the rotor.</summary>
+        public void SetExploded(bool on)
+        {
+            if (parts == null || !parts.Bound) return;
+            parts.SetExploded(on);
+            hud.SetMachineOptions(parts.Exploded, gasPath != null && gasPath.Requested);
+        }
+
+        public void SetGasPath(bool on)
+        {
+            if (gasPath == null) return;
+            gasPath.SetRequested(on);
+            hud.SetMachineOptions(parts.Exploded, on);
         }
 
         // Low enough that a band of sky shows above the far desert (the view is 38 degrees tall).
@@ -205,8 +236,13 @@ namespace TurbineIQ
             if (open != cutaway.IsOpen)
             {
                 cutaway.SetOpen(open);
+                // Section bounds can't be measured while the machine is hidden: take them again once it shows.
+                if (open) binder.RefreshSections();
                 // Leaving the package with a section selected: fall back to the package itself.
                 if (!open && SiteModel.IsSection(selected)) Select(null, false);
+                // Closing reassembles the machine.
+                if (!open && parts != null && parts.Exploded) SetExploded(false);
+                hud.SetMachineOpen(open && parts != null && parts.Bound);
             }
         }
 
@@ -255,9 +291,15 @@ namespace TurbineIQ
                 if (PointerInput.KeyDown(KeyCode.F)) FrameSite();
                 if (PointerInput.KeyDown(KeyCode.V)) SetWalk(!Walking);
                 if (!Walking && PointerInput.KeyDown(KeyCode.T)) { orbit.SetTour(!orbit.Touring); nextTourStop = 0f; }
+                if (cutaway != null && cutaway.IsOpen && parts != null && parts.Bound)
+                {
+                    if (PointerInput.KeyDown(KeyCode.X)) SetExploded(!parts.Exploded);
+                    if (PointerInput.KeyDown(KeyCode.G) && gasPath != null) SetGasPath(!gasPath.Requested);
+                }
             }
 
             UpdateCutaway();
+            if (parts != null && parts.Moving) binder.RefreshSections();
 
             // Hover highlight, a few times a second (raycasts against the asset meshes).
             if (Time.unscaledTime - lastHover > 0.06f)
@@ -281,6 +323,8 @@ namespace TurbineIQ
                 binder.SetTones(views);
                 var latest = link.State.Latest;
                 if (plume != null) plume.Drive(SiteModel.IsRunning(latest), latest?.Tag("TTXM"));
+                if (parts != null) parts.Drive(SiteModel.IsRunning(latest));
+                if (gasPath != null) gasPath.Drive(latest);
             }
 
             if (sun != null) hud.SetSunLabel(sun.Label);

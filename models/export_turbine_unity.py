@@ -2,12 +2,24 @@
 
 Takes the conceptual 6B.03-class reference model (models/ge_6b03_reference.blend, a visual proxy, not OEM
 geometry), drops its generator (the worksite has its own), turns the cutaway towards the walkway side, scales it
-to sit inside the gas turbine enclosure of build_worksite.py, and joins it into one mesh per section:
+to sit inside the gas turbine enclosure of build_worksite.py, and joins it into one mesh per part of each section:
 
-    gt_inlet, gt_compressor, gt_combustor, gt_turbine, gt_rotor, gt_supports
+    gas_turbine_internals
+      gt_inlet       gt_inlet_casing, gt_inlet_igv
+      gt_compressor  gt_compressor_casing, gt_compressor_stator, gt_compressor_rotor
+      gt_combustor   gt_combustor_casing, gt_combustor_liners
+      gt_turbine     gt_turbine_casing, gt_turbine_nozzles, gt_turbine_rotor, gt_turbine_exhaust
+      gt_rotor       (the shaft line)
+      gt_supports
+      gt_frame       gt_frame_x, gt_frame_y, gt_frame_z
 
-under an empty "gas_turbine_internals". The GLB is in the same coordinates as worksite.glb, so Unity places both
-at the origin. Materials stay simple metallic-roughness; nothing is baked.
+Section and part origins sit on the shaft axis at their axial centre, so Unity can spin the rotating parts
+(gt_*_rotor, gt_rotor) about their own origin and slide sections apart for the exploded view. gt_frame and its
+children are empties at reference-model points (0,0,0), (1,0,0), (0,1,0) and (0,0,1), before the cutaway turn:
+Unity maps reference coordinates (the gas path) through them without assuming the importer's axis conversion.
+
+The GLB is in the same coordinates as worksite.glb, so Unity places both at the origin. Materials stay simple
+metallic-roughness; nothing is baked.
 
     python models/export_turbine_unity.py --out unity/TurbineIQSite/Assets/TurbineIQ/Models/gas_turbine_internals.glb
 """
@@ -45,6 +57,43 @@ SECTIONS = {
 }
 # Parts that are not round about the shaft keep their orientation when the cutaway turns.
 KEEP_UPRIGHT = ("Exhaust outlet",)
+
+# Part of each section, by the name of the part in the reference model (first match wins; the last entry has no
+# patterns and takes the rest). Rotating parts end in _rotor.
+PARTS = {
+    "gt_inlet": [("gt_inlet_igv", ("Inlet guide vanes",)), ("gt_inlet_casing", ())],
+    "gt_compressor": [
+        ("gt_compressor_rotor", ("Compressor rotor",)),
+        ("gt_compressor_stator", ("Compressor stator",)),
+        ("gt_compressor_casing", ()),
+    ],
+    "gt_combustor": [("gt_combustor_liners", ("Combustion liner", "Transition piece")), ("gt_combustor_casing", ())],
+    "gt_turbine": [
+        ("gt_turbine_rotor", ("rotating buckets", "rotor wheel", "rotor drum")),
+        ("gt_turbine_nozzles", ("nozzle guide vanes",)),
+        ("gt_turbine_exhaust", ("Exhaust outlet",)),
+        ("gt_turbine_casing", ()),
+    ],
+}
+
+
+def part_name(obj) -> str:
+    """Name of the reference part an object belongs to: the child of its component root."""
+    node = obj
+    while node.parent is not None and node.parent.parent is not None and node.parent.parent.parent is not None:
+        node = node.parent
+    return node.name
+
+
+def part_of(section: str, obj) -> str:
+    rules = PARTS.get(section)
+    if not rules:
+        return section
+    name = part_name(obj)
+    for part, patterns in rules:
+        if not patterns or any(p in name for p in patterns):
+            return part
+    return section
 
 
 def component_of(obj) -> str | None:
@@ -141,22 +190,67 @@ def build(out: Path) -> None:
 
     root = bpy.data.objects.new("gas_turbine_internals", None)
     bpy.context.scene.collection.objects.link(root)
+    exported = [root]
+
+    def empty(name: str, location: Vector, parent):
+        obj = bpy.data.objects.new(name, None)
+        bpy.context.scene.collection.objects.link(obj)
+        obj.empty_display_size = 0.3
+        obj.parent = parent
+        bpy.context.view_layer.update()
+        obj.matrix_world = Matrix.Translation(location)
+        exported.append(obj)
+        return obj
+
+    def on_axis(objects) -> Vector:
+        xs = [(o.matrix_world @ v.co).x for o in objects for v in o.data.vertices]
+        return Vector(((min(xs) + max(xs)) / 2, 0.0, AXIS_Z))
+
+    def finish(joined, parent, pivot: Vector):
+        """Origin at the pivot (on the shaft axis), parented without moving the geometry."""
+        joined.data.transform(Matrix.Translation(-pivot))
+        joined.data.update()
+        joined.parent = parent
+        bpy.context.view_layer.update()
+        joined.matrix_world = Matrix.Translation(pivot)
+        for poly in joined.data.polygons:
+            poly.use_smooth = True
+        exported.append(joined)
+        lo = [min(v.co[i] for v in joined.data.vertices) + pivot[i] for i in range(3)]
+        hi = [max(v.co[i] for v in joined.data.vertices) + pivot[i] for i in range(3)]
+        print(f"  {joined.name}: {len(joined.data.vertices)} verts, x {lo[0]:.2f}..{hi[0]:.2f}, "
+              f"y {lo[1]:.2f}..{hi[1]:.2f}, z {lo[2]:.2f}..{hi[2]:.2f}")
+
     for name, objects in groups.items():
         if not objects:
             print(f"warning: no meshes for {name}")
             continue
-        joined = join(objects, name)
-        joined.parent = root
-        for poly in joined.data.polygons:
-            poly.use_smooth = True
-        lo = Vector((min(v.co.x for v in joined.data.vertices), min(v.co.y for v in joined.data.vertices), min(v.co.z for v in joined.data.vertices)))
-        hi = Vector((max(v.co.x for v in joined.data.vertices), max(v.co.y for v in joined.data.vertices), max(v.co.z for v in joined.data.vertices)))
-        print(f"{name}: {len(joined.data.vertices)} verts, x {lo.x:.2f}..{hi.x:.2f}, y {lo.y:.2f}..{hi.y:.2f}, z {lo.z:.2f}..{hi.z:.2f}")
+        if name not in PARTS:
+            print(name)
+            pivot = on_axis(objects)
+            finish(join(objects, name), root, pivot)
+            continue
+        section = empty(name, on_axis(objects), root)
+        print(f"{name} (section)")
+        parts: dict[str, list] = {}
+        for obj in objects:
+            parts.setdefault(part_of(name, obj), []).append(obj)
+        for part, _ in PARTS[name]:
+            members = parts.get(part)
+            if not members:
+                print(f"warning: no meshes for {part}")
+                continue
+            pivot = on_axis(members)
+            finish(join(members, part), section, pivot)
+
+    # Reference frame for the gas path: reference-model points before the cutaway turn.
+    frame = empty("gt_frame", place @ Vector((0, 0, 0)), root)
+    for axis, point in (("x", (1, 0, 0)), ("y", (0, 1, 0)), ("z", (0, 0, 1))):
+        empty(f"gt_frame_{axis}", place @ Vector(point), frame)
 
     bpy.ops.object.select_all(action="DESELECT")
-    root.select_set(True)
-    for child in root.children:
-        child.select_set(True)
+    for obj in exported:
+        obj.select_set(True)
     out.parent.mkdir(parents=True, exist_ok=True)
     bpy.ops.export_scene.gltf(
         filepath=str(out),

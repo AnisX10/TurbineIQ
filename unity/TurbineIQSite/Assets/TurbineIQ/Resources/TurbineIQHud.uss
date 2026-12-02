@@ -247,3 +247,14 @@ Slider { margin: 4px 0 0 0; }
 /* Operate block in the inspector (compressor wash, filter change). */
 .detail-ops { margin-top: 12px; }
 .detail-ops .panel-title { margin-bottom: 6px; }
+
+/* machine panel: exploded view, gas path legend */
+.machine .segmented { margin-bottom: 10px; }
+.gas-legend { flex-direction: row; justify-content: space-between; margin-bottom: 6px; }
+.gas-legend-item { flex-direction: row; align-items: center; }
+.gas-swatch { width: 10px; height: 10px; border-radius: 5px; margin-right: 5px; }
+.gas-legend-label { font-size: 11px; color: var(--muted); }
+.gas-cool { background-color: rgb(140, 204, 255); }
+.gas-warm { background-color: rgb(255, 219, 140); }
+.gas-flame { background-color: rgb(255, 92, 26); }
+.gas-hot { background-color: rgb(255, 171, 84); }
