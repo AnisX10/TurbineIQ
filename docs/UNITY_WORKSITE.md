@@ -90,6 +90,28 @@ geometry), fitted into the enclosure by `models/export_turbine_unity.py`:
 
     python models/export_turbine_unity.py --out unity/TurbineIQSite/Assets/TurbineIQ/Models/gas_turbine_internals.glb
 
+It needs Blender 5.3 or newer, or the `bpy` module from PyPI (`pip install bpy==5.3.0`, Python 3.13). Each section is
+split into parts: casing, stationary vanes (IGVs, stators, nozzles), rotating parts and, for the combustor, the liners
+and transition pieces. Every part has its origin on the shaft axis. Empties `gt_frame`, `gt_frame_x/y/z` mark reference
+model points so Unity can place things in the machine's own coordinates.
+
+### Exploded view, rotor and gas path
+
+While the package is open, the **Inside the machine** panel (and the keys X and G) controls two views:
+
+- **Exploded view** slides the sections apart along the shaft and lifts the casings and stationary vanes clear of the
+  rotor, as when the upper casing half comes off. The rotor line, combustion liners and exhaust outlet stay in place.
+  Labels and selection rings follow the sections. Closing the package reassembles the machine.
+- **Gas path** shows the flow as particles. Air enters the bellmouth, passes through the compressor annulus, flows
+  forward around the ten reverse-flow cans, burns aft through the liners and transition pieces, expands through the
+  turbine and leaves down the exhaust outlet. The twin drives it: colour follows the measured temperatures (CTIM, CTD,
+  TTXM). Firing temperature is not measured, so the combustor glow scales with fuel flow relative to the highest fuel
+  flow seen this session. Flow speed scales with compressor discharge pressure relative to the highest CPD seen, and
+  is slowed far below the real gas velocity. The flow fades out when the unit isn't running and while exploded.
+
+The rotating parts spin while the twin reports the unit running and coast down when it stops. The spin is
+illustrative: it is not the shaft speed, which isn't in the telemetry.
+
 ## Set up on Windows
 
 Needs Unity 6 (6000.x) with Windows Build Support. Signing in to Unity Hub and accepting the licence is
@@ -118,7 +140,8 @@ Command-line options for the player:
 
 Left-drag orbits (with momentum), right- or middle-drag pans, the scroll wheel zooms toward the cursor,
 WASD moves, Q/E turns. Click equipment, its label or its row to fly to it and open its card. F frames the
-whole site, T starts a slow tour, Esc clears the selection. After 45 s idle the camera tours on its own.
+whole site, T starts a slow tour, Esc clears the selection. After 45 s idle the camera tours on its own. With the turbine package open, X toggles
+the exploded view and G the gas path.
 
 ## Performance
 
