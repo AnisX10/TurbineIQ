@@ -1,0 +1,157 @@
+<title>TurbineIQ Worksite</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an operator's console for the worksite twin
+   IDEA a control-room screen: the 3D site fills it, one slim steel strip carries the name and controls
+   PICTURE the Unity worksite itself, full window; while loading, a long readout bar with real bytes
+   COLOUR night #16191c ground, steel #d5dbe0 ink, white, alarm red #e8251a only for errors, cyan readout #5cc8e6
+   TYPE Inter Tight 600 + Inter
+   LAYOUT one screen: 44px strip on top, canvas below to the edges; on a phone the strip wraps to two short lines */
+:root{color-scheme:dark;--bg:#16191c;--panel:#1f2327;--line:#30363c;--ink:#e9edf0;--muted:#9aa4ad;--accent:#5cc8e6;--alarm:#e8251a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow:hidden;display:flex;flex-direction:column}
+.strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:8px max(16px,env(safe-area-inset-right,0px)) 8px max(16px,env(safe-area-inset-left,0px));padding-top:calc(8px + env(safe-area-inset-top,0px));background:var(--panel);border-bottom:1px solid var(--line)}
+.strip h1{font:600 18px/1.1 "Inter Tight",Inter,sans-serif;letter-spacing:-.01em;margin:0}
+.strip .note{color:var(--muted);font-size:13px;flex:1 1 260px}
+.strip button{font:500 14px Inter,sans-serif;color:var(--ink);background:transparent;border:1px solid var(--line);border-radius:6px;padding:8px 14px;min-height:36px;cursor:pointer}
+.strip button:hover{border-color:var(--accent)}
+.strip button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.stage{position:relative;flex:1;min-height:0;background:#0d0f11}
+#unity-canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;background:#0d0f11}
+.boot{position:absolute;inset:0;display:grid;place-items:center;padding:16px;background:radial-gradient(120% 80% at 50% 100%,#2a2620 0%,#16191c 60%)}
+.boot .card{width:min(560px,100%)}
+.boot .label{font:600 28px/1.1 "Inter Tight",Inter,sans-serif;letter-spacing:-.02em;margin:0 0 6px}
+.boot .sub{color:var(--muted);margin:0 0 22px}
+.meter{height:10px;border-radius:5px;background:#262b30;overflow:hidden;border:1px solid var(--line)}
+.meter i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s linear}
+.readout{display:flex;justify-content:space-between;gap:12px;margin-top:10px;color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.readout b{color:var(--ink);font-weight:500;white-space:nowrap}
+.keys{margin-top:26px;display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:8px 18px;color:var(--muted);font-size:13px}
+.keys span b{color:var(--ink);font-weight:500}
+.boot.error .label{color:#ff8a80}
+.boot.error .meter i{background:var(--alarm)}
+@media (prefers-reduced-motion:reduce){.meter i{transition:none}}
+</style>
+
+<header class="strip">
+  <h1>TurbineIQ Worksite</h1>
+  <span class="note">Recorded stream of the twin. Conceptual turbine model, not OEM geometry. Live data and approvals run in the Windows app.</span>
+  <button id="full" type="button">Full screen</button>
+</header>
+<main class="stage">
+  <canvas id="unity-canvas" tabindex="-1"></canvas>
+  <div class="boot" id="boot">
+    <div class="card">
+      <p class="label" id="stage-label">Loading the worksite</p>
+      <p class="sub" id="stage-sub">The first open downloads the site, the turbine and the recorded stream. Later opens come from the browser cache.</p>
+      <div class="meter"><i id="bar"></i></div>
+      <div class="readout"><span id="what">Connecting</span><b id="bytes"></b></div>
+      <div class="keys">
+        <span><b>Drag</b> to orbit</span>
+        <span><b>Scroll</b> to zoom</span>
+        <span><b>Click</b> equipment to inspect</span>
+        <span><b>W A S D</b> in walk mode</span>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+{
+  // Filled in by package_web.py: the Unity build files, the large ones split into parts the host accepts.
+  const BUILD = /*BUILD*/{"loader":"Build/Web.loader.js","data":"Build/Web.data.unityweb","framework":"Build/Web.framework.js.unityweb","code":"Build/Web.wasm.unityweb","parts":{},"sizes":{}}/*END*/;
+
+  const $ = id => document.getElementById(id);
+  const boot = $('boot'), bar = $('bar');
+  const mb = n => (n / 1048576).toFixed(1);
+  const total = Object.values(BUILD.sizes).reduce((a, b) => a + b, 0);
+  let received = 0, phase = 'download';
+
+  function show(text, fraction) {
+    $('what').textContent = text;
+    if (fraction != null) bar.style.width = Math.max(2, Math.min(100, fraction * 100)).toFixed(1) + '%';
+  }
+  function fail(message) {
+    boot.hidden = false;
+    boot.classList.add('error');
+    $('stage-label').textContent = 'The worksite could not start';
+    $('stage-sub').textContent = message;
+    $('what').textContent = 'Stopped';
+  }
+  function tick() {
+    if (phase !== 'download' || !total) return;
+    $('bytes').textContent = mb(received) + ' of ' + mb(total) + ' MB';
+    show('Downloading', received / total * 0.85);
+  }
+
+  // Read a response body while counting bytes, so the bar shows real progress.
+  async function counted(url) {
+    const response = await fetch(url, { cache: 'force-cache' });
+    if (!response.ok) throw new Error(url + ': ' + response.status);
+    const reader = response.body.getReader();
+    const chunks = [];
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.length;
+      tick();
+    }
+    return new Blob(chunks);
+  }
+
+  // Large build files arrive as parts; the loader asks for the whole file and gets the parts joined.
+  const nativeFetch = window.fetch.bind(window);
+  const whole = new Map();
+  function assemble(name) {
+    if (!whole.has(name)) whole.set(name, Promise.all(BUILD.parts[name].map(counted)).then(blobs => new Blob(blobs)));
+    return whole.get(name);
+  }
+  window.fetch = async (input, init) => {
+    const url = typeof input === 'string' ? input : input.url;
+    const name = Object.keys(BUILD.parts).find(n => url.split('?')[0].endsWith(n));
+    if (!name) return nativeFetch(input, init);
+    const blob = await assemble(name);
+    return new Response(blob, { status: 200, headers: { 'Content-Type': 'application/octet-stream', 'Content-Length': String(blob.size) } });
+  };
+
+  function start() {
+    const canvas = $('unity-canvas');
+    if (!document.createElement('canvas').getContext('webgl2')) {
+      fail('This browser has WebGL 2 turned off. Chrome, Edge or Firefox on a PC with hardware acceleration on can run it.');
+      return;
+    }
+    Object.keys(BUILD.parts).forEach(assemble); // start every download at once
+    tick();
+    const config = {
+      dataUrl: BUILD.data,
+      frameworkUrl: BUILD.framework,
+      codeUrl: BUILD.code,
+      streamingAssetsUrl: 'StreamingAssets',
+      companyName: 'TurbineIQ',
+      productName: 'TurbineIQ Worksite',
+      productVersion: '1.0',
+      devicePixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
+    };
+    createUnityInstance(canvas, config, p => {
+      if (received >= total) { phase = 'start'; show('Starting the worksite', 0.85 + p * 0.15); }
+    }).then(instance => {
+      phase = 'running';
+      show('Running', 1);
+      boot.hidden = true;
+      canvas.focus();
+      $('full').onclick = () => { try { instance.SetFullscreen(1); } catch (e) { canvas.requestFullscreen?.().catch(() => {}); } };
+    }).catch(error => fail(String(error && error.message || error)));
+  }
+
+  $('full').onclick = () => document.documentElement.requestFullscreen?.().catch(() => {});
+  const script = document.createElement('script');
+  script.src = BUILD.loader;
+  script.onload = start;
+  script.onerror = () => fail('The loader script did not arrive. Reload the page to try again.');
+  document.body.appendChild(script);
+}
+</script>

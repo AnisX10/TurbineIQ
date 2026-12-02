@@ -54,9 +54,18 @@ namespace TurbineIQ
 
         void OnDisable() => Stop();
 
+        /// <summary>The web build has no threads or socket client, so it always plays the recorded stream.</summary>
+        public static bool LiveSupported =>
+#if UNITY_WEBGL && !UNITY_EDITOR
+            false;
+#else
+            true;
+#endif
+
         public void Restart(LinkMode requested)
         {
             Stop();
+            if (!LiveSupported) requested = LinkMode.Replay;
             mode = requested;
             failedAttempts = 0;
             if (requested == LinkMode.Replay) StartReplay();
@@ -214,7 +223,7 @@ namespace TurbineIQ
 
         public void Decide(int recommendationId, bool approve, string decidedBy, Action<bool, string> done)
         {
-            if (ActiveMode == LinkMode.Replay)
+            if (ActiveMode == LinkMode.Replay || !LiveSupported)
             {
                 done?.Invoke(false, "Replay mode: decisions need the live twin.");
                 return;

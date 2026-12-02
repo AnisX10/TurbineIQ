@@ -487,6 +487,37 @@ namespace TurbineIQ.EditorTools
             }
         }
 
+        /// <summary>
+        /// Browser build for the online version: WebGL 2, gzip with the loader's own decompression (the host page
+        /// can't set Content-Encoding), so the files work from any static host. Plays the recorded twin stream.
+        /// Batch mode: Unity -batchmode -projectPath . -buildTarget WebGL -executeMethod TurbineIQ.EditorTools.SceneBuilder.BuildWeb
+        /// </summary>
+        [MenuItem("TurbineIQ/5. Build web player", priority = 5)]
+        public static void BuildWeb()
+        {
+            PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
+            PlayerSettings.WebGL.decompressionFallback = true;
+            PlayerSettings.WebGL.nameFilesAsHashes = false;
+            PlayerSettings.WebGL.dataCaching = false; // the host page fetches with the browser cache
+            PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly;
+            PlayerSettings.WebGL.memoryGrowthMode = WebGLMemoryGrowthMode.Geometric;
+            PlayerSettings.WebGL.maximumMemorySize = 4096;
+            PlayerSettings.SetManagedStrippingLevel(UnityEditor.Build.NamedBuildTarget.WebGL, ManagedStrippingLevel.Minimal);
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.WebGL, false);
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.WebGL, new[] { GraphicsDeviceType.OpenGLES3 });
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { ScenePath },
+                locationPathName = "Build/Web",
+                target = BuildTarget.WebGL,
+                options = BuildOptions.None,
+            };
+            var report = BuildPipeline.BuildPlayer(options);
+            var summary = report.summary;
+            Debug.Log($"TurbineIQ: web build {summary.result}, {summary.totalErrors} errors, {summary.totalSize / (1024 * 1024)} MB, {summary.totalTime}");
+            if (Application.isBatchMode) EditorApplication.Exit(summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded ? 0 : 1);
+        }
+
         [MenuItem("TurbineIQ/3. Build Windows player", priority = 3)]
         public static void BuildPlayer()
         {

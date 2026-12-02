@@ -278,7 +278,8 @@ namespace TurbineIQ
             Text(api, "Twin API", "field-label");
             var inline = Box(api, "settings-inline");
             apiField = Add(inline, new TextField { value = PlayerPrefs.GetString("turbineiq.apiBase", "http://127.0.0.1:8001") });
-            MakeButton(inline, "Connect", () => ApiChanged?.Invoke(apiField.value.Trim()), "btn", "primary");
+            var connect = MakeButton(inline, "Connect", () => ApiChanged?.Invoke(apiField.value.Trim()), "btn", "primary");
+            connect.SetEnabled(TwinLink.LiveSupported);
             Text(api, "The TurbineIQ API with the live bridge on (TURBINEIQ_LIVE=1). Without it, the HUD replays a recorded stream.", "settings-help");
 
             var source = Box(card, "settings-row");
@@ -286,6 +287,13 @@ namespace TurbineIQ
             var seg = Box(source, "segmented");
             modeLive = MakeButton(seg, "Live twin", () => ModeChanged?.Invoke(LinkMode.Live), "segment", "first");
             modeReplay = MakeButton(seg, "Recorded replay", () => ModeChanged?.Invoke(LinkMode.Replay), "segment", "last");
+            if (!TwinLink.LiveSupported)
+            {
+                // Web build: no live link from a browser page, so the API settings are shown read-only with why.
+                modeLive.SetEnabled(false);
+                apiField.SetEnabled(false);
+                Text(source, "The web version plays a recorded stream of the twin. Live data and approvals run in the Windows app.", "settings-help");
+            }
 
             var sun = Box(card, "settings-row");
             var sunHead = Box(sun, "settings-head");

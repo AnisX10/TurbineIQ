@@ -124,3 +124,16 @@ whole site, T starts a slow tour, Esc clears the selection. After 45 s idle the 
 
 Aimed at a laptop with a 2 GB GPU (MX570). Frame rate on that laptop is not measured yet. **Settings → Rendering → Balanced** lowers the
 render scale to 85 %, shadow distance to 200 m and MSAA to 2×. The HUD shows frames per second in Settings.
+
+## Online version (web build)
+
+**TurbineIQ > 5. Build web player** (or `-buildTarget WebGL -executeMethod TurbineIQ.EditorTools.SceneBuilder.BuildWeb`)
+writes a WebGL 2 build to `Build/Web`, gzip-compressed with the loader's own decompression so any static host can
+serve it. It needs the Web Build Support module. A browser page has no threads or socket client, so the web build
+always plays the recorded stream (`StreamingAssets/live-record.jsonl`); Live twin, Connect and approvals are turned
+off there and stay in the Windows app.
+
+`unity/web-host/package_web.py Build/Web <out>` splits the large build files into parts under 14 MB, fills
+`unity/web-host/index.html` (loader page with real download progress) with the part list, and prints the files to
+publish. The build includes the Mixamo operator, so it is published privately and never committed to this public
+repository.
