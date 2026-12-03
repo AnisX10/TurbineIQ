@@ -22,6 +22,7 @@ namespace TurbineIQ.EditorTools
         const string SettingsDir = Root + "/Settings";
         const string ModelPath = Root + "/Models/worksite.glb";
         const string InternalsPath = Root + "/Models/gas_turbine_internals.glb";
+        const string ControlRoomPath = Root + "/Models/control_room.glb";
         const string ScenePath = Root + "/Scenes/Worksite.unity";
 
         [MenuItem("TurbineIQ/2. Build worksite scene", priority = 2)]
@@ -293,6 +294,76 @@ namespace TurbineIQ.EditorTools
             return Replace(panel, SettingsDir + "/HudPanel.asset");
         }
 
+        // ------------------------------------------------------------------ control room
+
+        /// <summary>
+        /// Swaps the worksite's closed control room box for the enterable building (control_room.glb, in worksite
+        /// coordinates). It goes under the "control_room" node, so picking, rings and the inspector work as before.
+        /// </summary>
+        static Transform PlaceControlRoom(Transform worksite)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(ControlRoomPath);
+            var node = FindDeep(worksite, "control_room");
+            if (model == null || node == null)
+            {
+                Debug.LogWarning($"TurbineIQ: {ControlRoomPath} or the control_room node is missing; the control room stays closed.");
+                return null;
+            }
+            foreach (var collider in node.GetComponentsInChildren<MeshCollider>()) UnityEngine.Object.DestroyImmediate(collider);
+            foreach (var renderer in node.GetComponentsInChildren<MeshRenderer>()) UnityEngine.Object.DestroyImmediate(renderer);
+            foreach (var filter in node.GetComponentsInChildren<MeshFilter>()) UnityEngine.Object.DestroyImmediate(filter);
+
+            var building = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            building.name = "control_room_building";
+            building.transform.SetParent(worksite, false);
+            building.transform.SetParent(node, true);
+            // Baked colliders for everything: walls and furniture stop the operator, doors swing clear as they come
+            // near, and screens and glass stay pickable from the site view.
+            foreach (var filter in building.GetComponentsInChildren<MeshFilter>())
+                if (filter.GetComponent<MeshCollider>() == null) filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+            foreach (var renderer in building.GetComponentsInChildren<MeshRenderer>())
+            {
+                renderer.shadowCastingMode = ShadowCastingMode.On;
+                renderer.receiveShadows = true;
+            }
+            return building.transform;
+        }
+
+        static Material GlassMaterial()
+        {
+            var material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ControlRoomGlass" };
+            TurbineCutaway.MakeTransparent(material);
+            material.SetColor("_BaseColor", new Color(0.62f, 0.74f, 0.82f, 0.22f));
+            material.SetFloat("_Smoothness", 0.94f);
+            material.SetFloat("_Metallic", 0f);
+            return Replace(material, SettingsDir + "/ControlRoomGlass.mat");
+        }
+
+        /// <summary>The control room screens: one UI Toolkit panel drawn into a render texture, mapped region by region.</summary>
+        static (PanelSettings panel, Material material) ScreenAssets()
+        {
+            var texture = new RenderTexture(new RenderTextureDescriptor(ControlRoomScreens.Width, ControlRoomScreens.Height,
+                UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB, 24) { useMipMap = true, autoGenerateMips = true })
+            { name = "ControlRoomScreens", filterMode = FilterMode.Trilinear, anisoLevel = 4, wrapMode = TextureWrapMode.Clamp };
+            Replace(texture, SettingsDir + "/ControlRoomScreens.renderTexture");
+
+            var panel = ScriptableObject.CreateInstance<PanelSettings>();
+            panel.themeStyleSheet = AssetDatabase.LoadAssetAtPath<ThemeStyleSheet>(Root + "/Resources/TurbineIQTheme.tss");
+            panel.targetTexture = texture;
+            panel.scaleMode = PanelScaleMode.ConstantPixelSize;
+            panel.scale = 1f;
+            panel.clearColor = true;
+            panel.colorClearValue = new Color(0.02f, 0.03f, 0.045f, 1f);
+            panel.sortingOrder = -100;
+            Replace(panel, SettingsDir + "/ControlRoomScreensPanel.asset");
+
+            var material = new Material(Shader.Find("Universal Render Pipeline/Unlit")) { name = "ControlRoomScreen" };
+            material.SetTexture("_BaseMap", texture);
+            material.SetColor("_BaseColor", Color.white);
+            Replace(material, SettingsDir + "/ControlRoomScreen.mat");
+            return (panel, material);
+        }
+
         // ------------------------------------------------------------------ scene
 
         static void BuildScene()
@@ -329,6 +400,7 @@ namespace TurbineIQ.EditorTools
                 renderer.receiveShadows = true;
             }
             TerrainMaterial(worksite.transform);
+            var controlRoomBuilding = PlaceControlRoom(worksite.transform);
 
             // The machine inside the gas turbine package (same coordinates as the worksite), shown when the package opens.
             GameObject internals = null;
@@ -430,6 +502,22 @@ namespace TurbineIQ.EditorTools
             cutaway.internals = internals != null ? internals.transform : null;
             cutaway.ghostMaterial = GhostMaterial();
             worksiteApp.cutaway = cutaway;
+
+            // The enterable control room: doors, roof and lights (ControlRoom) and its live screens (ControlRoomScreens).
+            if (controlRoomBuilding != null)
+            {
+                var controlRoom = app.AddComponent<ControlRoom>();
+                controlRoom.building = controlRoomBuilding;
+                controlRoom.glassMaterial = GlassMaterial();
+                worksiteApp.controlRoom = controlRoom;
+                var (screenPanel, screenMaterial) = ScreenAssets();
+                var screensGo = new GameObject("Control room screens");
+                screensGo.AddComponent<UIDocument>().panelSettings = screenPanel;
+                var screens = screensGo.AddComponent<ControlRoomScreens>();
+                screens.building = controlRoomBuilding;
+                screens.screenMaterial = screenMaterial;
+                worksiteApp.screens = screens;
+            }
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };

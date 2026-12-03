@@ -258,3 +258,15 @@ Slider { margin: 4px 0 0 0; }
 .gas-warm { background-color: rgb(255, 219, 140); }
 .gas-flame { background-color: rgb(255, 92, 26); }
 .gas-hot { background-color: rgb(255, 171, 84); }
+
+/* ---------- unit control (control room) ---------- */
+.unit .unit-now { font-size: 18px; -unity-font-style: bold; margin-bottom: 2px; }
+.unit .faint { white-space: normal; margin-bottom: 10px; }
+.unit .unit-row { flex-direction: row; margin-bottom: 10px; }
+.unit .settings-inline { margin-bottom: 10px; }
+.unit .settings-inline .btn { margin-right: 0; }
+.unit .unit-confirm { padding: 10px 12px; margin-bottom: 10px; border-width: 1px; border-radius: 8px; border-color: var(--line-strong); background-color: rgba(255, 255, 255, 0.04); }
+.unit .unit-confirm .rec-why { color: var(--text); margin-top: 0; }
+.unit .unit-log { margin-bottom: 8px; }
+.unit .unit-log .kv-label { flex-shrink: 1; white-space: normal; margin-right: 8px; }
+.unit .unit-log .kv-value { flex-shrink: 0; }

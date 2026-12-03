@@ -27,6 +27,7 @@ namespace TurbineIQ
         public event Action<string> Operated;             // asset id whose command was just approved from its inspector
         public event Action<bool> ExplodeChanged;         // exploded view of the machine inside the package
         public event Action<bool> GasPathChanged;         // gas path animation on or off
+        public event Action<string, double?, string> UnitCommand; // "base_load" or "load_setpoint", MW, decided by (after confirmation)
 
         UIDocument document;
         VisualElement root, labels, toasts, scrim;
@@ -46,6 +47,17 @@ namespace TurbineIQ
         Button explodeButton, gasPathButton;
         readonly Dictionary<string, Label> gasStations = new Dictionary<string, Label>();
         bool machineOpen, exploded, gasPathOn;
+        // Unit control (control room): base load or a load set point, confirmed, then sent with the person's name.
+        public const string ControlRoomId = "control_room";
+        public const double MinSetPointMw = 22.0, MaxSetPointMw = 60.0;
+        VisualElement unitPanel, unitConfirm, unitLog;
+        Label unitNow, unitDispatch, unitConfirmText;
+        TextField unitName, setPointField;
+        Button baseLoadButton, setLoadButton;
+        string confirmCommand;
+        double? confirmMw;
+        bool unitPending;
+        string renderedUnitLog = "";
         TwinState lastState;
         string renderedOps = "";
         VisualElement detail, detailBody, healthPanel, alarmPanel, recsPanel, recsList;
@@ -228,6 +240,8 @@ namespace TurbineIQ
                 "Flow speed scales with discharge pressure and is slowed far below the real gas velocity; rotor spin is illustrative, not shaft speed.", "settings-help");
             machinePanel.style.display = DisplayStyle.None;
 
+            BuildUnitPanel(column);
+
             healthPanel = Box(column, "panel");
             Text(healthPanel, "MACHINE HEALTH (UKF ESTIMATE, ±2σ)", "panel-title");
             foreach (var kv in SiteModel.HealthLabels)
@@ -250,7 +264,11 @@ namespace TurbineIQ
             Text(recsPanel, "MAINTENANCE RECOMMENDATIONS", "panel-title");
             Text(recsPanel, "Decided by", "field-label");
             nameField = Add(recsPanel, new TextField { value = PlayerPrefs.GetString("turbineiq.decidedBy", "") }, "name-field");
-            nameField.RegisterValueChangedCallback(e => PlayerPrefs.SetString("turbineiq.decidedBy", e.newValue.Trim()));
+            nameField.RegisterValueChangedCallback(e =>
+            {
+                PlayerPrefs.SetString("turbineiq.decidedBy", e.newValue.Trim());
+                unitName?.SetValueWithoutNotify(e.newValue);
+            });
             recsList = Box(recsPanel);
 
             // Bottom
@@ -548,6 +566,7 @@ namespace TurbineIQ
             RenderHealth(state);
             RenderAlarm(state.LatestHealth);
             RenderRecommendations(state);
+            RenderUnit(state);
             lastState = state;
             RenderDetail();
             RenderOps();
@@ -708,6 +727,156 @@ namespace TurbineIQ
             Toast(message, ok);
         }
 
+        // ------------------------------------------------------------------ unit control (control room)
+
+        void BuildUnitPanel(VisualElement column)
+        {
+            unitPanel = Box(column, "panel", "unit");
+            Text(unitPanel, "UNIT CONTROL", "panel-title");
+            unitNow = Text(unitPanel, "No sample yet", "unit-now");
+            unitDispatch = Text(unitPanel, "", "faint");
+            unitDispatch.style.whiteSpace = WhiteSpace.Normal;
+
+            Text(unitPanel, "Operator", "field-label");
+            unitName = Add(unitPanel, new TextField { value = PlayerPrefs.GetString("turbineiq.decidedBy", "") }, "name-field");
+            unitName.RegisterValueChangedCallback(e =>
+            {
+                PlayerPrefs.SetString("turbineiq.decidedBy", e.newValue.Trim());
+                nameField?.SetValueWithoutNotify(e.newValue);
+            });
+
+            var baseRow = Box(unitPanel, "unit-row");
+            baseLoadButton = MakeButton(baseRow, "Base load", () => RequestUnit("base_load", null), "btn");
+            baseLoadButton.tooltip = "Run the unit at base load (full output for today's ambient)";
+
+            Text(unitPanel, $"Load set point (MW, {MinSetPointMw:0} to {MaxSetPointMw:0})", "field-label");
+            var setRow = Box(unitPanel, "settings-inline");
+            setPointField = Add(setRow, new TextField { value = PlayerPrefs.GetString("turbineiq.setPoint", "35") }, "setpoint-field");
+            setPointField.RegisterValueChangedCallback(e => PlayerPrefs.SetString("turbineiq.setPoint", e.newValue.Trim()));
+            setLoadButton = MakeButton(setRow, "Set load", () =>
+            {
+                if (!double.TryParse(setPointField.value.Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var mw)
+                    || double.IsNaN(mw) || mw < MinSetPointMw || mw > MaxSetPointMw)
+                {
+                    Toast($"Enter a set point between {MinSetPointMw:0} and {MaxSetPointMw:0} MW.", false);
+                    setPointField.Focus();
+                    return;
+                }
+                RequestUnit("load_setpoint", Math.Round(mw, 1));
+            }, "btn");
+
+            // Confirmation step: nothing is sent until the operator confirms what, and under which name.
+            unitConfirm = Box(unitPanel, "rec", "first", "unit-confirm");
+            unitConfirmText = Text(unitConfirm, "", "rec-why");
+            var actions = Box(unitConfirm, "rec-actions");
+            MakeButton(actions, "Confirm and send", ConfirmUnit, "btn", "primary");
+            MakeButton(actions, "Cancel", CancelUnit, "btn");
+            unitConfirm.style.display = DisplayStyle.None;
+
+            unitLog = Box(unitPanel, "unit-log");
+            Text(unitPanel, "Goes to the plant simulator only, recorded with the operator's name. The simulator answers on the control room screens.", "faint")
+                .style.whiteSpace = WhiteSpace.Normal;
+            unitPanel.style.display = DisplayStyle.None;
+        }
+
+        static string UnitTitle(string command, double? mw) =>
+            command == "base_load" ? "Base load" : $"Load set point {SiteModel.Number(mw ?? 0, 1)} MW";
+
+        void RequestUnit(string command, double? mw)
+        {
+            if (replay)
+            {
+                Toast("Replay mode: unit commands need the live twin.", false);
+                return;
+            }
+            string name = unitName.value.Trim();
+            if (name.Length == 0)
+            {
+                Toast("Add your name under “Operator” first.", false);
+                unitName.Focus();
+                return;
+            }
+            confirmCommand = command;
+            confirmMw = mw;
+            unitConfirmText.text = $"Send “{UnitTitle(command, mw)}” to the plant simulator as {name}?";
+            unitConfirm.style.display = DisplayStyle.Flex;
+            ApplyUnitButtons();
+        }
+
+        void ConfirmUnit()
+        {
+            if (confirmCommand == null) return;
+            string name = unitName.value.Trim();
+            if (name.Length == 0) { CancelUnit(); return; }
+            unitPending = true;
+            unitConfirm.style.display = DisplayStyle.None;
+            var command = confirmCommand;
+            var mw = confirmMw;
+            confirmCommand = null;
+            ApplyUnitButtons();
+            UnitCommand?.Invoke(command, mw, name);
+        }
+
+        void CancelUnit()
+        {
+            confirmCommand = null;
+            unitConfirm.style.display = DisplayStyle.None;
+            ApplyUnitButtons();
+        }
+
+        public void UnitCommandDone(bool ok, string message)
+        {
+            unitPending = false;
+            ApplyUnitButtons();
+            Toast(message, ok);
+        }
+
+        void ApplyUnitButtons()
+        {
+            if (baseLoadButton == null) return;
+            bool free = !unitPending && confirmCommand == null && !replay;
+            baseLoadButton.SetEnabled(free);
+            setLoadButton.SetEnabled(free);
+            setLoadButton.text = unitPending ? "Sending…" : "Set load";
+            baseLoadButton.tooltip = replay ? "Replay mode: unit commands need the live twin." : "Run the unit at base load (full output for today's ambient)";
+            setLoadButton.tooltip = replay ? "Replay mode: unit commands need the live twin." : "";
+        }
+
+        void ShowUnitPanel()
+        {
+            if (unitPanel == null) return;
+            bool show = selected == ControlRoomId;
+            unitPanel.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!show && confirmCommand != null) CancelUnit();
+        }
+
+        void RenderUnit(TwinState state)
+        {
+            if (unitPanel == null) return;
+            ApplyUnitButtons();
+            var latest = state.Latest;
+            var load = latest?.Tag("DWATT");
+            unitNow.text = latest == null ? "No sample yet"
+                : $"{(load != null ? SiteModel.Number(load.Value, 1) + " MW" : "—")} · {(SiteModel.IsRunning(latest) ? "running" : SiteModel.Pretty(latest.Status))}";
+            var active = state.ActiveOperation;
+            unitDispatch.text = active == null ? "Dispatch not set from the control room yet." : $"Dispatch: {active.Title}, set by {active.DecidedBy}.";
+
+            var recent = state.Operations.AsEnumerable().Reverse().Take(3).ToList();
+            string signature = string.Join("|", recent.Select(o => $"{o.RequestId}:{state.AckFor(o.RequestId)?.Accepted}"));
+            if (signature == renderedUnitLog) return;
+            renderedUnitLog = signature;
+            unitLog.Clear();
+            foreach (var op in recent)
+            {
+                var ack = state.AckFor(op.RequestId);
+                string answer = ack == null ? "waiting for the simulator" : ack.Accepted ? "accepted" : $"refused: {ack.Reason}";
+                var row = Box(unitLog, "kv");
+                Text(row, $"{op.Title} · {op.DecidedBy}", "kv-label");
+                var status = Text(row, answer, "kv-value");
+                status.EnableInClassList("text-alert", ack != null && !ack.Accepted);
+            }
+        }
+
         // ------------------------------------------------------------------ selection and detail
 
         public void Select(string id)
@@ -720,6 +889,7 @@ namespace TurbineIQ
             detail.AddToClassList("enter");
             RenderDetail();
             RenderOps();
+            ShowUnitPanel();
             detail.schedule.Execute(() => detail.RemoveFromClassList("enter")).StartingIn(20);
         }
 

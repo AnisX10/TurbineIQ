@@ -82,9 +82,21 @@ class _Approver:
         return {"id": rec_id, "kind": "offline_wash", "asset_id": ASSET}
 
 
-def _client(state: LiveState, approver) -> TestClient:
+class _Operator:
+    def __init__(self, fail: str | None = None) -> None:
+        self.calls: list[tuple[str, float | None, str]] = []
+        self.fail = fail
+
+    def __call__(self, command: str, mw: float | None, decided_by: str) -> dict:
+        if self.fail:
+            raise ValueError(self.fail)
+        self.calls.append((command, mw, decided_by))
+        return {"request_id": "op-1", "command": command, "mw": mw, "decided_by": decided_by, "target": "simulator"}
+
+
+def _client(state: LiveState, approver, operator=None) -> TestClient:
     app = FastAPI()
-    app.include_router(create_router(state, approver))
+    app.include_router(create_router(state, approver, operator))
     return TestClient(app)
 
 
@@ -92,8 +104,8 @@ def test_decisions_need_a_name_and_go_through_the_approver() -> None:
     approver = _Approver()
     client = _client(LiveState(ASSET), approver)
 
-    ok = client.post("/api/live/recommendations/12/approve", json={"decided_by": "Anis"})
-    no = client.post("/api/live/recommendations/13/reject", json={"decided_by": "Anis"})
+    ok = client.post("/api/live/recommendations/12/approve", json={"decided_by": "Field operator"})
+    no = client.post("/api/live/recommendations/13/reject", json={"decided_by": "Field operator"})
     blank = client.post("/api/live/recommendations/14/approve", json={"decided_by": "   "})
     missing = client.post("/api/live/recommendations/15/approve", json={})
 
@@ -106,22 +118,22 @@ def test_decisions_need_a_name_and_go_through_the_approver() -> None:
     }
     assert no.json()["status"] == "rejected"
     assert blank.status_code == 422 and missing.status_code == 422
-    assert approver.calls == [(12, True, "Anis"), (13, False, "Anis")]
+    assert approver.calls == [(12, True, "Field operator"), (13, False, "Field operator")]
 
 
 def test_closed_recommendation_is_a_conflict_and_disabled_twin_refuses() -> None:
     closed = _client(LiveState(ASSET), _Approver(fail="recommendation 3 is not open"))
-    response = closed.post("/api/live/recommendations/3/approve", json={"decided_by": "Anis"})
+    response = closed.post("/api/live/recommendations/3/approve", json={"decided_by": "Field operator"})
     assert response.status_code == 409 and "not open" in response.json()["detail"]
 
     disabled = _client(LiveState(ASSET), None)
-    response = disabled.post("/api/live/recommendations/3/approve", json={"decided_by": "Anis"})
+    response = disabled.post("/api/live/recommendations/3/approve", json={"decided_by": "Field operator"})
     assert response.status_code == 503
     assert disabled.get("/api/live/state").status_code == 200
 
 
 def test_router_has_no_arbitrary_command_endpoint() -> None:
-    router = create_router(LiveState(ASSET), _Approver())
+    router = create_router(LiveState(ASSET), _Approver(), _Operator())
     writes = sorted(
         route.path
         for route in router.routes
@@ -130,7 +142,65 @@ def test_router_has_no_arbitrary_command_endpoint() -> None:
     assert writes == [
         "/api/live/recommendations/{rec_id}/approve",
         "/api/live/recommendations/{rec_id}/reject",
+        "/api/live/unit/base-load",
+        "/api/live/unit/load-setpoint",
     ]
+
+
+def test_unit_commands_need_a_name_and_a_sane_set_point() -> None:
+    operator = _Operator()
+    client = _client(LiveState(ASSET), _Approver(), operator)
+
+    base = client.post("/api/live/unit/base-load", json={"decided_by": " Field operator "})
+    setpoint = client.post("/api/live/unit/load-setpoint", json={"decided_by": "Field operator", "mw": 35.5})
+    blank = client.post("/api/live/unit/base-load", json={"decided_by": "  "})
+    no_mw = client.post("/api/live/unit/load-setpoint", json={"decided_by": "Field operator"})
+    negative = client.post("/api/live/unit/load-setpoint", json={"decided_by": "Field operator", "mw": -5})
+    huge = client.post("/api/live/unit/load-setpoint", json={"decided_by": "Field operator", "mw": 900})
+
+    assert base.status_code == 200 and base.json()["target"] == "simulator"
+    assert setpoint.status_code == 200 and setpoint.json()["mw"] == 35.5
+    assert [r.status_code for r in (blank, no_mw, negative, huge)] == [422, 422, 422, 422]
+    assert operator.calls == [("base_load", None, "Field operator"), ("load_setpoint", 35.5, "Field operator")]
+
+
+def test_unit_commands_refused_when_the_twin_is_off_or_disconnected() -> None:
+    off = _client(LiveState(ASSET), None, None)
+    assert off.post("/api/live/unit/base-load", json={"decided_by": "Field operator"}).status_code == 503
+
+    down = _client(LiveState(ASSET), _Approver(), _Operator(fail="the twin is not connected to the plant simulator"))
+    response = down.post("/api/live/unit/base-load", json={"decided_by": "Field operator"})
+    assert response.status_code == 409 and "not connected" in response.json()["detail"]
+
+
+class _FakeMqtt:
+    def __init__(self) -> None:
+        self.published: list[tuple[str, bytes]] = []
+
+    def publish(self, topic: str, payload: bytes, qos: int = 0) -> None:
+        self.published.append((topic, payload))
+
+
+def test_bridge_sends_only_unit_commands_to_the_simulator_topic() -> None:
+    from turbineiq.api.live import Bridge
+
+    state = LiveState(ASSET)
+    bridge = Bridge(state, "127.0.0.1", 1883)
+    bridge.client = _FakeMqtt()
+
+    with pytest.raises(ValueError, match="not connected"):
+        bridge.operate("base_load", None, "Field operator")
+    state.connected = True
+    with pytest.raises(ValueError, match="not a unit command"):
+        bridge.operate("offline_wash", None, "Field operator")
+
+    operation = bridge.operate("load_setpoint", 30.0, "Field operator")
+    ((topic, payload),) = bridge.client.published
+    assert topic == f"turbineiq/{ASSET}/commands"
+    message = json.loads(payload)
+    assert message == {"command": "load_setpoint", "mw": 30.0, "request_id": operation["request_id"]}
+    assert operation["request_id"].startswith("op-") and operation["decided_by"] == "Field operator"
+    assert state.snapshot()["operations"] == [operation]
 
 
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")

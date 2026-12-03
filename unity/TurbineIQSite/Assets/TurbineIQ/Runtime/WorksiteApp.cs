@@ -18,6 +18,8 @@ namespace TurbineIQ
         public SunController sun;
         public TurbineCutaway cutaway;
         public TurbineParts parts;
+        public ControlRoom controlRoom;
+        public ControlRoomScreens screens;
         [Tooltip("Walking within this distance of the gas turbine package opens it.")]
         public float openDistance = 4.5f;
         [Tooltip("Soft particle material for the stack haze (URP Particles/Unlit). Optional.")]
@@ -49,6 +51,8 @@ namespace TurbineIQ
             if (sun == null) sun = FindAnyObjectByType<SunController>();
             if (cutaway == null) cutaway = FindAnyObjectByType<TurbineCutaway>();
             if (parts == null) parts = FindAnyObjectByType<TurbineParts>();
+            if (controlRoom == null) controlRoom = FindAnyObjectByType<ControlRoom>();
+            if (screens == null) screens = FindAnyObjectByType<ControlRoomScreens>();
         }
 
         void Start()
@@ -77,6 +81,9 @@ namespace TurbineIQ
             hud.Operated += OnOperated;
             hud.ExplodeChanged += SetExploded;
             hud.GasPathChanged += SetGasPath;
+            hud.UnitCommand += OnUnitCommand;
+            if (controlRoom != null) controlRoom.Bind();
+            if (screens != null) screens.Bind();
             // Parts first: they measure the machine while it is still drawn (the cutaway hides it until opened).
             BindParts();
             if (cutaway != null) cutaway.Bind(binder);
@@ -220,6 +227,16 @@ namespace TurbineIQ
             walker.PlayOperate(asset.Bounds.center);
         }
 
+        /// <summary>
+        /// A unit command confirmed in the control room panel. The API forwards it to the plant simulator only; if the
+        /// operator is walking, they reach for the console while it goes.
+        /// </summary>
+        void OnUnitCommand(string command, double? mw, string decidedBy)
+        {
+            link.Operate(command, mw, decidedBy, (ok, message) => hud.UnitCommandDone(ok, message));
+            if (Walking && controlRoom != null && controlRoom.Bound) walker.PlayOperate(controlRoom.Console);
+        }
+
         /// <summary>The package opens while it or one of its sections is selected, or while the operator stands beside it.</summary>
         void UpdateCutaway()
         {
@@ -299,6 +316,7 @@ namespace TurbineIQ
             }
 
             UpdateCutaway();
+            if (controlRoom != null) controlRoom.Drive(Walking ? walker.transform.position : (Vector3?)null, selected == SiteModel.ControlRoom);
             if (parts != null && parts.Moving) binder.RefreshSections();
 
             // Hover highlight, a few times a second (raycasts against the asset meshes).
@@ -325,6 +343,7 @@ namespace TurbineIQ
                 if (plume != null) plume.Drive(SiteModel.IsRunning(latest), latest?.Tag("TTXM"));
                 if (parts != null) parts.Drive(SiteModel.IsRunning(latest));
                 if (gasPath != null) gasPath.Drive(latest);
+                if (screens != null) screens.Render(link.State, open, link.ActiveMode == LinkMode.Replay);
             }
 
             if (sun != null) hud.SetSunLabel(sun.Label);

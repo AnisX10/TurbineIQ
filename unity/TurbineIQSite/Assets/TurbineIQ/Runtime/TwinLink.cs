@@ -231,6 +231,44 @@ namespace TurbineIQ
             StartCoroutine(PostDecision(recommendationId, approve, decidedBy, done));
         }
 
+        /// <summary>
+        /// A unit command from the control room: "base_load", or "load_setpoint" with a set point in MW. The API
+        /// forwards it to the plant simulator only, recorded with the person's name; the simulator's ack follows on the stream.
+        /// </summary>
+        public void Operate(string command, double? mw, string decidedBy, Action<bool, string> done)
+        {
+            if (ActiveMode == LinkMode.Replay || !LiveSupported)
+            {
+                done?.Invoke(false, "Replay mode: unit commands need the live twin.");
+                return;
+            }
+            StartCoroutine(PostOperation(command, mw, decidedBy, done));
+        }
+
+        static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
+
+        IEnumerator PostOperation(string command, double? mw, string decidedBy, Action<bool, string> done)
+        {
+            var route = command == "base_load" ? "base-load" : "load-setpoint";
+            var json = "{\"decided_by\":" + Quote(decidedBy)
+                + (mw != null ? ",\"mw\":" + mw.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : "") + "}";
+            using (var request = new UnityWebRequest($"{apiBase}/api/live/unit/{route}", "POST"))
+            {
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.SetRequestHeader("Content-Type", "application/json");
+                yield return request.SendWebRequest();
+                bool ok = request.result == UnityWebRequest.Result.Success;
+                string detail = null;
+                if (!ok)
+                {
+                    try { detail = Json.Str(Json.Parse(request.downloadHandler.text), "detail"); } catch (Exception) { }
+                    if (string.IsNullOrEmpty(detail)) detail = request.error;
+                }
+                done?.Invoke(ok, ok ? "Sent to the plant simulator. Its answer shows on the screens." : $"Not sent ({request.responseCode}): {detail}");
+            }
+        }
+
         IEnumerator PostDecision(int id, bool approve, string decidedBy, Action<bool, string> done)
         {
             var url = $"{apiBase}/api/live/recommendations/{id}/{(approve ? "approve" : "reject")}";

@@ -42,7 +42,13 @@ app = FastAPI(
     version="0.2.0",
 )
 LIVE_STATE, LIVE_BRIDGE = build_live()
-app.include_router(create_router(LIVE_STATE, LIVE_BRIDGE.decide if LIVE_BRIDGE else None))
+app.include_router(
+    create_router(
+        LIVE_STATE,
+        LIVE_BRIDGE.decide if LIVE_BRIDGE else None,
+        LIVE_BRIDGE.operate if LIVE_BRIDGE else None,
+    )
+)
 
 app.add_middleware(
     CORSMiddleware,

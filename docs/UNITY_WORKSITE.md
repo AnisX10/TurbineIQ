@@ -112,6 +112,29 @@ While the package is open, the **Inside the machine** panel (and the keys X and 
 The rotating parts spin while the twin reports the unit running and coast down when it stops. The spin is
 illustrative: it is not the shaft speed, which isn't in the telemetry.
 
+## Control room
+
+The control room is an enterable building (`models/export_control_room_unity.py`, baked in Blender like the rest of
+the site, to `Assets/TurbineIQ/Models/control_room.glb`). The scene builder swaps it in for the closed box in
+`worksite.glb`, under the same `control_room` node, so picking, rings and the inspector work as before.
+
+- **Doors** swing open as the field operator walks up to them, and close behind.
+- **Roof**: while the operator is inside, the roof and ceiling stop drawing but still cast their shadow, so the
+  camera can look in. Selecting the control room from the site view lifts the roof off the same way. The ceiling
+  lights come on while the room is selected or the operator is near.
+- **Screens**: three wall screens, two desk screens and the console screen show the twin live. They show the unit
+  (output, status, dispatch, key tags), trends, alarms and advice, machine health, the unit command log with the
+  simulator's answers, and the unit console. They are one UI Toolkit panel drawn into a render texture
+  (`ControlRoomScreens`), so they never take the mouse from the HUD.
+- **Unit control** (HUD panel when the control room is selected): **Base load**, or a **Load set point** from 22 to
+  60 MW. Nothing is sent until the operator confirms the command and the name it is recorded under. The API
+  (`POST /api/live/unit/base-load` and `/api/live/unit/load-setpoint`) forwards only these two commands, and only to
+  the plant simulator's command topic. The simulator refuses set points below 22 MW. Its ack shows in the HUD log and
+  on the screens. In recorded replay and in the web build, unit commands are off.
+
+A second API (for example a test instance on another port) can run beside the live one: each API process connects to
+the MQTT broker with its own client id.
+
 ## Set up on Windows
 
 Needs Unity 6 (6000.x) with Windows Build Support. Signing in to Unity Hub and accepting the licence is

@@ -52,6 +52,20 @@ namespace TurbineIQ
         public string Command;
         public bool Accepted;
         public string Reason;
+        /// <summary>The request id the command carried: "rec-N" for an approved recommendation, "op-…" for a unit command.</summary>
+        public string RequestId;
+    }
+
+    /// <summary>A unit command a person sent from the control room (base load or a load set point), plant simulator only.</summary>
+    public sealed class Operation
+    {
+        public string RequestId;
+        public string Command;
+        public double? Mw;
+        public string DecidedBy;
+        public DateTime Time;
+
+        public string Title => Command == "load_setpoint" && Mw != null ? $"Load set point {SiteModel.Number(Mw.Value, 1)} MW" : Command == "base_load" ? "Base load" : SiteModel.Pretty(Command);
     }
 
     /// <summary>What the twin currently believes, built from the snapshot plus stream events (same contract as the web page).</summary>
@@ -64,6 +78,8 @@ namespace TurbineIQ
         public readonly List<Telemetry> Telemetry = new List<Telemetry>();
         public readonly List<Health> Health = new List<Health>();
         public readonly List<Recommendation> Recommendations = new List<Recommendation>();
+        public readonly List<Operation> Operations = new List<Operation>();
+        public readonly List<Ack> Acks = new List<Ack>();
         public Ack LastAck;
         public bool HasSnapshot;
 
@@ -102,6 +118,12 @@ namespace TurbineIQ
                     break;
                 case "ack" when HasSnapshot:
                     LastAck = ParseAck(data);
+                    Keep(Acks, LastAck, 50);
+                    break;
+                case "operation" when HasSnapshot:
+                    var operation = ParseOperation(data);
+                    Operations.RemoveAll(o => o.RequestId == operation.RequestId);
+                    Keep(Operations, operation, 50);
                     break;
                 default:
                     return;
@@ -121,15 +143,37 @@ namespace TurbineIQ
             foreach (var h in Json.Arr(data, "health") ?? new List<object>()) Keep(Health, ParseHealth(h));
             foreach (var r in Json.Arr(data, "recommendations") ?? new List<object>()) Recommendations.Add(ParseRecommendation(r));
             Recommendations.Sort((a, b) => b.Id.CompareTo(a.Id));
-            var acks = Json.Arr(data, "acks");
-            LastAck = acks != null && acks.Count > 0 ? ParseAck(acks[acks.Count - 1]) : null;
+            Acks.Clear();
+            foreach (var a in Json.Arr(data, "acks") ?? new List<object>()) Keep(Acks, ParseAck(a), 50);
+            LastAck = Acks.Count > 0 ? Acks[Acks.Count - 1] : null;
+            Operations.Clear();
+            foreach (var o in Json.Arr(data, "operations") ?? new List<object>()) Keep(Operations, ParseOperation(o), 50);
             HasSnapshot = true;
         }
 
-        static void Keep<T>(List<T> list, T item)
+        static void Keep<T>(List<T> list, T item, int limit = History)
         {
             list.Add(item);
-            if (list.Count > History) list.RemoveRange(0, list.Count - History);
+            if (list.Count > limit) list.RemoveRange(0, list.Count - limit);
+        }
+
+        /// <summary>The simulator's answer to a command, if it has come back.</summary>
+        public Ack AckFor(string requestId)
+        {
+            if (string.IsNullOrEmpty(requestId)) return null;
+            for (int i = Acks.Count - 1; i >= 0; i--) if (Acks[i].RequestId == requestId) return Acks[i];
+            return null;
+        }
+
+        /// <summary>The last unit command the simulator accepted, which sets how it is dispatched now (null: not known).</summary>
+        public Operation ActiveOperation
+        {
+            get
+            {
+                for (int i = Operations.Count - 1; i >= 0; i--)
+                    if (AckFor(Operations[i].RequestId)?.Accepted == true) return Operations[i];
+                return null;
+            }
         }
 
         static DateTime Time(object o, string key)
@@ -178,6 +222,16 @@ namespace TurbineIQ
             Command = Json.Str(Json.Obj(o, "command"), "command", "command"),
             Accepted = Json.Bool(o, "accepted"),
             Reason = Json.Str(o, "reason"),
+            RequestId = Json.Str(Json.Obj(o, "command"), "request_id"),
+        };
+
+        static Operation ParseOperation(object o) => new Operation
+        {
+            RequestId = Json.Str(o, "request_id"),
+            Command = Json.Str(o, "command", ""),
+            Mw = Json.Num(o, "mw"),
+            DecidedBy = Json.Str(o, "decided_by", ""),
+            Time = Time(o, "time"),
         };
     }
 }

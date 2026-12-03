@@ -49,6 +49,7 @@ namespace TurbineIQ
         public static readonly string[] Sections = { "gt_inlet", "gt_compressor", "gt_combustor", "gt_turbine" };
 
         public const string Package = "gas_turbine";
+        public const string ControlRoom = "control_room";
 
         public static bool IsSection(string id) => id != null && id.StartsWith("gt_");
 

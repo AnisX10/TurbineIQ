@@ -5,10 +5,16 @@ alarms, recommendations, command acks) and keeps a short in-memory history.
 The browser gets it over REST (``/api/live/state``) and a WebSocket
 (``/api/live/stream``).
 
-The only write is a person's decision on a recommendation. Approving
-publishes the recommended command to the plant *simulator's* command topic,
-exactly as ``python -m turbineiq.twin.recommendations approve`` does. There
-is no endpoint for an arbitrary command, and no path to a real control
+Writes are a person's decisions, always with their name:
+
+* A decision on a recommendation. Approving publishes the recommended
+  command to the plant *simulator's* command topic, exactly as
+  ``python -m turbineiq.twin.recommendations approve`` does.
+* A unit load command from the control room: base load, or a load set point
+  in MW (``UNIT_COMMANDS``). The simulator refuses set points below its
+  turndown.
+
+There is no endpoint for an arbitrary command, and no path to a real control
 system. Recorded-data sources (``twin.replay``) never produce
 recommendations that can be approved.
 
@@ -22,7 +28,9 @@ import json
 import logging
 import os
 import threading
+import uuid
 from collections import deque
+from datetime import datetime, timezone
 from typing import Any, Protocol
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
@@ -42,6 +50,12 @@ _log = logging.getLogger(__name__)
 
 HISTORY = 500
 
+# The only commands a person can send to the unit directly, from the control room. Washes and
+# filter changes stay behind the advisor's recommendations.
+UNIT_COMMANDS = ("base_load", "load_setpoint")
+# A sanity cap for typed set points; the simulator decides the floor (its turndown) and what it can carry.
+MAX_SETPOINT_MW = 60.0
+
 
 class LiveState:
     """Thread-safe latest state plus a bounded history. No I/O."""
@@ -52,6 +66,7 @@ class LiveState:
         self.health: deque[dict] = deque(maxlen=history)
         self.recommendations: dict[int, dict] = {}
         self.acks: deque[dict] = deque(maxlen=50)
+        self.operations: deque[dict] = deque(maxlen=50)
         self.connected = False
         self._lock = threading.Lock()
         self._listeners: list[asyncio.Queue] = []
@@ -122,6 +137,13 @@ class LiveState:
             self.acks.append(ack)
         self._publish("ack", ack)
 
+    def on_operation(self, operation: dict) -> None:
+        """A unit command a person sent from the control room (the simulator's ack follows)."""
+
+        with self._lock:
+            self.operations.append(operation)
+        self._publish("operation", operation)
+
     # -- outputs ------------------------------------------------------------------
 
     def snapshot(self) -> dict[str, Any]:
@@ -135,6 +157,7 @@ class LiveState:
                     self.recommendations.values(), key=lambda r: r["id"], reverse=True
                 ),
                 "acks": list(self.acks),
+                "operations": list(self.operations),
                 "simulator_only": True,
             }
 
@@ -178,6 +201,10 @@ class Approver(Protocol):
     def __call__(self, rec_id: int, approved: bool, decided_by: str) -> dict: ...
 
 
+class Operator(Protocol):
+    def __call__(self, command: str, mw: float | None, decided_by: str) -> dict: ...
+
+
 class Bridge:
     """MQTT subscription feeding a LiveState, and the approval publisher."""
 
@@ -198,7 +225,10 @@ class Bridge:
             decisions_topic(asset): self.state.on_decision,
             ack_topic(asset): self.state.on_ack,
         }
-        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"turbineiq-ui-{asset}")
+        # A client id of its own per process: the broker drops the older of two connections that share one, so a
+        # second API (a test instance beside the live one) would otherwise knock the first off the bus.
+        client_id = f"turbineiq-ui-{asset}-{uuid.uuid4().hex[:8]}"
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
 
         def on_connect(c, *_):
             self.state.connected = True
@@ -251,12 +281,42 @@ class Bridge:
         )
         return decision
 
+    def operate(self, command: str, mw: float | None, decided_by: str) -> dict:
+        """Sends one unit command (``UNIT_COMMANDS`` only) to the plant simulator's command topic."""
+
+        from turbineiq.plant.bus import command_topic, encode_command
+
+        if command not in UNIT_COMMANDS:
+            raise ValueError(f"{command!r} is not a unit command")
+        if self.client is None or not self.state.connected:
+            raise ValueError("the twin is not connected to the plant simulator")
+        request_id = f"op-{uuid.uuid4().hex[:12]}"
+        payload = encode_command(command, mw=mw, request_id=request_id)
+        self.client.publish(command_topic(self.state.asset_id), payload, qos=1)
+        operation = {
+            "request_id": request_id,
+            "command": command,
+            "mw": mw,
+            "decided_by": decided_by,
+            "time": datetime.now(timezone.utc).isoformat(),
+            "target": "simulator",
+        }
+        _log.info("unit command %s (mw=%s) by %s, %s", command, mw, decided_by, request_id)
+        self.state.on_operation(operation)
+        return operation
+
 
 class Decision(BaseModel):
     decided_by: str = Field(min_length=1, max_length=120)
 
 
-def create_router(state: LiveState, approver: Approver | None) -> APIRouter:
+class SetPoint(Decision):
+    mw: float = Field(gt=0, le=MAX_SETPOINT_MW, allow_inf_nan=False)
+
+
+def create_router(
+    state: LiveState, approver: Approver | None, operator: Operator | None = None
+) -> APIRouter:
     router = APIRouter(prefix="/api/live", tags=["live"])
 
     @router.get("/state")
@@ -286,6 +346,24 @@ def create_router(state: LiveState, approver: Approver | None) -> APIRouter:
     @router.post("/recommendations/{rec_id}/reject")
     def reject(rec_id: int, body: Decision) -> dict[str, Any]:
         return _decide(rec_id, False, body)
+
+    def _operate(command: str, mw: float | None, decided_by: str) -> dict[str, Any]:
+        if operator is None:
+            raise HTTPException(status_code=503, detail="live twin is not enabled")
+        if not decided_by.strip():
+            raise HTTPException(status_code=422, detail="decided_by must not be blank")
+        try:
+            return operator(command, mw, decided_by.strip())
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.post("/unit/base-load")
+    def base_load(body: Decision) -> dict[str, Any]:
+        return _operate("base_load", None, body.decided_by)
+
+    @router.post("/unit/load-setpoint")
+    def load_setpoint(body: SetPoint) -> dict[str, Any]:
+        return _operate("load_setpoint", body.mw, body.decided_by)
 
     @router.websocket("/stream")
     async def stream(websocket: WebSocket) -> None:
