@@ -156,7 +156,13 @@ serve it. It needs the Web Build Support module. A browser page has no threads o
 always plays the recorded stream (`StreamingAssets/live-record.jsonl`); Live twin, Connect and approvals are turned
 off there and stay in the Windows app.
 
-`unity/web-host/package_web.py Build/Web <out>` splits the large build files into parts under 14 MB, fills
-`unity/web-host/index.html` (loader page with real download progress) with the part list, and prints the files to
-publish. The build includes the Mixamo operator, so it is published privately and never committed to this public
+`unity/web-host/package_web.py Build/Web <out> --part-mb 10` splits the large build files into parts and writes each
+as base64 text (`.txt`, about 14 MB each), since the artifact host serves text and web types but not raw binary
+files. It gives StreamingAssets files the host would not serve a `.txt` name (`live-record.jsonl.txt`), fills
+`unity/web-host/index.html` (loader page with real download progress, which decodes the parts and maps the renamed
+files) with the part list, and prints the files to publish: about 102 MB for a 73 MB build, in two publish calls
+under the 64 MB per-call limit.
+
+On a PC where process launches during the build sometimes fail with "Access is denied", set `BEE_BUILD_THREADS=2`
+before the batch-mode build: fewer build jobs at once avoided the failures here. The build includes the Mixamo operator, so it is published privately and never committed to this public
 repository.
