@@ -23,6 +23,7 @@ namespace TurbineIQ.EditorTools
         const string ModelPath = Root + "/Models/worksite.glb";
         const string InternalsPath = Root + "/Models/gas_turbine_internals.glb";
         const string ControlRoomPath = Root + "/Models/control_room.glb";
+        const string PackagePath = Root + "/Models/gas_turbine_package.glb";
         const string ScenePath = Root + "/Scenes/Worksite.unity";
 
         [MenuItem("TurbineIQ/2. Build worksite scene", priority = 2)]
@@ -127,6 +128,8 @@ namespace TurbineIQ.EditorTools
             Set(so, 1, "m_ColorGradingMode");  // HDR grading
             Set(so, 32, "m_ColorGradingLutSize");
             Set(so, true, "m_UseSRPBatcher");
+            // The package compartment has eight lamps on one interior mesh; URP's default of four would light it patchily.
+            Set(so, 8, "m_AdditionalLightsPerObjectLimit");
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorUtility.SetDirty(pipeline);
             return pipeline;
@@ -300,13 +303,24 @@ namespace TurbineIQ.EditorTools
         /// Swaps the worksite's closed control room box for the enterable building (control_room.glb, in worksite
         /// coordinates). It goes under the "control_room" node, so picking, rings and the inspector work as before.
         /// </summary>
-        static Transform PlaceControlRoom(Transform worksite)
+        static Transform PlaceControlRoom(Transform worksite) =>
+            PlaceBuilding(worksite, ControlRoomPath, "control_room", "control_room_building", "the control room stays closed");
+
+        /// <summary>The gas turbine package you can walk into, in place of the worksite's closed enclosure.</summary>
+        static Transform PlacePackage(Transform worksite) =>
+            PlaceBuilding(worksite, PackagePath, "gas_turbine", "gas_turbine_building", "the package stays closed");
+
+        /// <summary>
+        /// Swaps a worksite asset's closed mesh for a building model in the same coordinates, parented under the asset's
+        /// node so the twin still binds to it by name.
+        /// </summary>
+        static Transform PlaceBuilding(Transform worksite, string path, string nodeName, string buildingName, string fallback)
         {
-            var model = AssetDatabase.LoadAssetAtPath<GameObject>(ControlRoomPath);
-            var node = FindDeep(worksite, "control_room");
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            var node = FindDeep(worksite, nodeName);
             if (model == null || node == null)
             {
-                Debug.LogWarning($"TurbineIQ: {ControlRoomPath} or the control_room node is missing; the control room stays closed.");
+                Debug.LogWarning($"TurbineIQ: {path} or the {nodeName} node is missing; {fallback}.");
                 return null;
             }
             foreach (var collider in node.GetComponentsInChildren<MeshCollider>()) UnityEngine.Object.DestroyImmediate(collider);
@@ -314,7 +328,7 @@ namespace TurbineIQ.EditorTools
             foreach (var filter in node.GetComponentsInChildren<MeshFilter>()) UnityEngine.Object.DestroyImmediate(filter);
 
             var building = (GameObject)PrefabUtility.InstantiatePrefab(model);
-            building.name = "control_room_building";
+            building.name = buildingName;
             building.transform.SetParent(worksite, false);
             building.transform.SetParent(node, true);
             // Baked colliders for everything: walls and furniture stop the operator, doors swing clear as they come
@@ -401,6 +415,7 @@ namespace TurbineIQ.EditorTools
             }
             TerrainMaterial(worksite.transform);
             var controlRoomBuilding = PlaceControlRoom(worksite.transform);
+            var packageBuilding = PlacePackage(worksite.transform);
 
             // The machine inside the gas turbine package (same coordinates as the worksite), shown when the package opens.
             GameObject internals = null;
@@ -502,6 +517,17 @@ namespace TurbineIQ.EditorTools
             cutaway.internals = internals != null ? internals.transform : null;
             cutaway.ghostMaterial = GhostMaterial();
             worksiteApp.cutaway = cutaway;
+
+            // The gas turbine package you can walk into: doors, roof and lamps.
+            if (packageBuilding != null)
+            {
+                var package = app.AddComponent<PackageRoom>();
+                package.building = packageBuilding;
+                // Eight lamps light a 21 m compartment with the roof closed: brighter and further than the control room's.
+                package.lightIntensity = 14f;
+                package.lightRange = 9f;
+                worksiteApp.package = package;
+            }
 
             // The enterable control room: doors, roof and lights (ControlRoom) and its live screens (ControlRoomScreens).
             if (controlRoomBuilding != null)
@@ -612,10 +638,14 @@ namespace TurbineIQ.EditorTools
             DisableBurstAot();
             // Fewer build tools to launch (no managed code stripping); the player is a little larger.
             PlayerSettings.SetManagedStrippingLevel(UnityEditor.Build.NamedBuildTarget.Standalone, ManagedStrippingLevel.Disabled);
+            // -tiq-out <path to .exe> builds somewhere else, for example while the usual player is open.
+            var args = System.Environment.GetCommandLineArgs();
+            int outArg = Array.IndexOf(args, "-tiq-out");
+            var location = outArg >= 0 && outArg + 1 < args.Length ? args[outArg + 1] : "Build/TurbineIQ Worksite.exe";
             var options = new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
-                locationPathName = "Build/TurbineIQ Worksite.exe",
+                locationPathName = location,
                 target = BuildTarget.StandaloneWindows64,
                 options = BuildOptions.None,
             };

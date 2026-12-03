@@ -22,23 +22,23 @@ Ground rules for every phase:
 | Turbine internals | Cutaway package, per-section parts, exploded view, live gas path | `f1896b8` |
 | Web build | Replay-only WebGL player, published privately | `0763b81`, `94d266e` |
 | 1. Control room | Enterable building, doors, six live screens, unit control (base load, 22 to 60 MW set point) | `152ee63` |
+| 2. Gas turbine package | Walk-in enclosure, three doors, walkways and lamps, live readings by section, offline wash from the compressor | `claude/gt-package` |
 
-## Phase 2: gas turbine package, full access
+## Phase 2: gas turbine package, full access (done)
 
-**Goal:** walk into the enclosure and work around the machine, not only look at it through the cutaway.
+Built as planned: `gas_turbine_package.glb` (`models/export_package_unity.py`) with three access doors that open on
+approach, side walkways and a cold-end platform with handrails, lamps, and the compressor wash local panel. Inside the
+enclosure, the section the operator walks up to is selected and shows its live readings. **Offline wash** goes from
+the compressor section through `POST /api/live/unit/offline-wash`, with the same confirmation and name as the control
+room, enabled only while the unit runs; the ack and any refusal show in the HUD and on the control room screens.
 
-- **3D:** enclosure doors (as in the control room, opening on approach), an inner walkway and platform along the
-  machine with handrails, lighting inside the enclosure. The cutaway stays for the site view.
-- **Inspect by section:** walking up to the compressor, combustion section or turbine selects it and shows that
-  section's live readings: CTIM, CTD, CPD and IGV at the compressor, fuel flow at the combustors, TTXM at the
-  turbine exit, with health (compressor efficiency and flow, turbine efficiency) from the twin's estimate.
-- **Commands:** **Offline wash** from the compressor section, already a simulator command (8 h outage). Same
-  confirmation step and name as the control room, and only while the unit is in a state the simulator accepts.
-- **New data:** none needed.
-- **Done when:** the operator can walk in, round the machine and out without clipping; each section shows its
-  readings; an offline wash goes to the simulator and its ack, outage and recovery show in the HUD and on the
-  control room screens.
-- **Size:** about one working day.
+Verified against a throwaway simulator under its own asset id and an API on port 8002, then put back as it was: the
+wash was accepted, the unit stayed offline 8 h and came back with compressor fouling cut to about 15 %, and a second
+wash during the outage was refused ("unit already offline").
+
+- **Open:** the health estimate's recovery after a wash was not watched in the HUD, because the health service writes
+  to the database and did not run for the test asset. Check it on the live twin after the next real wash.
+- **Open:** the review shot at the compressor sits close to the wall; the view from the walkway is fine in play.
 
 ## Phase 3: inlet filter house
 

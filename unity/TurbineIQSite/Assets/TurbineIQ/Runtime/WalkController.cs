@@ -37,6 +37,8 @@ namespace TurbineIQ
         public Func<Vector2, bool> PointerBlocked;
         /// <summary>Return true while the keyboard belongs to the HUD (typing in a text field).</summary>
         public Func<bool> KeysBlocked;
+        /// <summary>Return false for equipment that can't be in reach from where the operator is (behind a wall).</summary>
+        public Func<string, bool> NearbyFilter;
         /// <summary>For the review screenshots: a move input that stands in for the keyboard when non-zero.</summary>
         public Vector2 ScriptedMove;
 
@@ -255,7 +257,7 @@ namespace TurbineIQ
             var forward = transform.forward;
             foreach (var asset in binder.Assets.Values)
             {
-                if (!asset.Enabled) continue;
+                if (!asset.Enabled || (NearbyFilter != null && !NearbyFilter(asset.Id))) continue;
                 var closest = asset.Bounds.ClosestPoint(position + Vector3.up);
                 var offset = closest - position;
                 offset.y = 0f;

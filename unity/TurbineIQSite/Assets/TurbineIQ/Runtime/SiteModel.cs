@@ -154,8 +154,10 @@ namespace TurbineIQ
                 compressor.Values.Add(new SiteValue("Compressor efficiency", Percent(health.MeanOf("compressor_efficiency_delta"))));
                 compressor.Values.Add(new SiteValue("Compressor flow", Percent(health.MeanOf("compressor_flow_delta"))));
             }
-            AddTag(compressor, latest, "CPD", 2, "bar a");
+            AddTag(compressor, latest, "CTIM", 1, "°C");
             AddTag(compressor, latest, "CTD", 1, "°C");
+            AddTag(compressor, latest, "CPD", 2, "bar a");
+            AddTag(compressor, latest, "IGV", 1, "° closed");
 
             var combustor = Make("gt_combustor", "Combustion system", "Reverse-flow can combustors burn the fuel gas in compressor discharge air.", Tone.Nominal, running ? "Firing" : "Not firing");
             AddTag(combustor, latest, "FUEL_FLOW", 3, "kg/s");

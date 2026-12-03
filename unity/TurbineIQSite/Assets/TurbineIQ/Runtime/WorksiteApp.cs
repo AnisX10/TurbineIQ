@@ -19,8 +19,9 @@ namespace TurbineIQ
         public TurbineCutaway cutaway;
         public TurbineParts parts;
         public ControlRoom controlRoom;
+        public PackageRoom package;
         public ControlRoomScreens screens;
-        [Tooltip("Walking within this distance of the gas turbine package opens it.")]
+        [Tooltip("Walking within this distance of the gas turbine package draws the machine inside (seen through the doors).")]
         public float openDistance = 4.5f;
         [Tooltip("Soft particle material for the stack haze (URP Particles/Unlit). Optional.")]
         public Material plumeMaterial;
@@ -33,12 +34,15 @@ namespace TurbineIQ
         WalkController walker;
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         string selected;
+        bool sectionsLive;        // the machine's sections can be inspected (package open in the site view, or operator inside)
+        string autoSection;       // the section last selected by walking up to it
         bool dirty = true;
         float lastRender = -1f, lastHover, nextTourStop;
         int tourIndex = -1;
 
         public bool Walking => walker != null && walker.Active;
         public WalkController Walker => walker;
+        public string Selected => selected;
 
         void Awake()
         {
@@ -52,6 +56,7 @@ namespace TurbineIQ
             if (cutaway == null) cutaway = FindAnyObjectByType<TurbineCutaway>();
             if (parts == null) parts = FindAnyObjectByType<TurbineParts>();
             if (controlRoom == null) controlRoom = FindAnyObjectByType<ControlRoom>();
+            if (package == null) package = FindAnyObjectByType<PackageRoom>();
             if (screens == null) screens = FindAnyObjectByType<ControlRoomScreens>();
         }
 
@@ -83,6 +88,7 @@ namespace TurbineIQ
             hud.GasPathChanged += SetGasPath;
             hud.UnitCommand += OnUnitCommand;
             if (controlRoom != null) controlRoom.Bind();
+            if (package != null) package.Bind();
             if (screens != null) screens.Bind();
             // Parts first: they measure the machine while it is still drawn (the cutaway hides it until opened).
             BindParts();
@@ -93,6 +99,8 @@ namespace TurbineIQ
             walker.KeysBlocked = () => hud.Typing;
             walker.Clicked += screen => OnClicked(screen, false);
             walker.Inspect += id => Select(id, false);
+            // Inside the package only the machine is in reach, not the filter house and ducting over the roof.
+            walker.NearbyFilter = id => package == null || !package.OperatorInside || id == SiteModel.Package || SiteModel.IsSection(id);
 
             if (sun != null)
             {
@@ -228,38 +236,87 @@ namespace TurbineIQ
         }
 
         /// <summary>
-        /// A unit command confirmed in the control room panel. The API forwards it to the plant simulator only; if the
-        /// operator is walking, they reach for the console while it goes.
+        /// A unit command confirmed in the control room panel, or an offline wash confirmed at the compressor. The API
+        /// forwards it to the plant simulator only; if the operator is walking, they reach for the console or the
+        /// compressor's local panel while it goes.
         /// </summary>
         void OnUnitCommand(string command, double? mw, string decidedBy)
         {
             link.Operate(command, mw, decidedBy, (ok, message) => hud.UnitCommandDone(ok, message));
-            if (Walking && controlRoom != null && controlRoom.Bound) walker.PlayOperate(controlRoom.Console);
+            if (!Walking) return;
+            if (command == "offline_wash" && package != null && package.Bound && package.OperatorInside)
+                walker.PlayOperate(package.WashPanel);
+            else if (command == "offline_wash" && binder.Assets.TryGetValue("gt_compressor", out var compressor))
+                walker.PlayOperate(compressor.Bounds.center);
+            else if (controlRoom != null && controlRoom.Bound)
+                walker.PlayOperate(controlRoom.Console);
         }
 
-        /// <summary>The package opens while it or one of its sections is selected, or while the operator stands beside it.</summary>
+        /// <summary>
+        /// From the site view, the package opens see-through while it or one of its sections is selected. Walking, it
+        /// stays solid: the machine is drawn once the operator is at the package (seen through the open doors), and its
+        /// sections can be inspected from inside, where walking up to one selects it. Without the walk-in model the
+        /// package opens see-through beside the operator instead.
+        /// </summary>
         void UpdateCutaway()
         {
             if (cutaway == null || !cutaway.Available) return;
-            bool open = selected == SiteModel.Package || SiteModel.IsSection(selected);
-            if (!open && Walking && binder.Assets.TryGetValue(SiteModel.Package, out var package))
+            bool selectedHere = selected == SiteModel.Package || SiteModel.IsSection(selected);
+            bool ghost, shown = false, sections;
+            if (!Walking)
+            {
+                ghost = selectedHere;
+                sections = ghost;
+            }
+            else if (package != null && package.Bound)
             {
                 var position = walker.transform.position;
-                var closest = package.Bounds.ClosestPoint(position);
-                closest.y = position.y;
+                ghost = false;
                 // A little hysteresis so walking along the edge doesn't flicker it.
-                open = Vector3.Distance(closest, position) < openDistance + (cutaway.IsOpen ? 1.5f : 0f);
+                shown = package.OperatorInside || package.DistanceTo(position) < openDistance + (cutaway.MachineShown ? 1.5f : 0f);
+                sections = package.OperatorInside;
             }
-            if (open != cutaway.IsOpen)
+            else
             {
-                cutaway.SetOpen(open);
-                // Section bounds can't be measured while the machine is hidden: take them again once it shows.
-                if (open) binder.RefreshSections();
-                // Leaving the package with a section selected: fall back to the package itself.
-                if (!open && SiteModel.IsSection(selected)) Select(null, false);
+                ghost = selectedHere;
+                if (!ghost && binder.Assets.TryGetValue(SiteModel.Package, out var asset))
+                {
+                    var position = walker.transform.position;
+                    var closest = asset.Bounds.ClosestPoint(position);
+                    closest.y = position.y;
+                    ghost = Vector3.Distance(closest, position) < openDistance + (cutaway.IsOpen ? 1.5f : 0f);
+                }
+                sections = ghost;
+            }
+
+            if (ghost != cutaway.IsOpen)
+            {
+                cutaway.SetOpen(ghost);
                 // Closing reassembles the machine.
-                if (!open && parts != null && parts.Exploded) SetExploded(false);
-                hud.SetMachineOpen(open && parts != null && parts.Bound);
+                if (!ghost && parts != null && parts.Exploded) SetExploded(false);
+                hud.SetMachineOpen(ghost && parts != null && parts.Bound);
+            }
+            if (shown != cutaway.MachineShown) cutaway.ShowMachine(shown);
+            if (sections != sectionsLive)
+            {
+                sectionsLive = sections;
+                binder.SetPackageOpen(sections);
+                // Section bounds can't be measured while the machine is hidden: take them again once it shows.
+                if (sections) binder.RefreshSections();
+                // Leaving the package with a section selected: fall back to nothing.
+                if (!sections && SiteModel.IsSection(selected)) Select(null, false);
+                autoSection = null;
+            }
+
+            // Inside, the section the operator walks up to is selected, so its readings show without pressing E.
+            if (Walking && sections && package != null && package.OperatorInside)
+            {
+                var near = walker.Nearby;
+                if (SiteModel.IsSection(near) && near != autoSection)
+                {
+                    autoSection = near;
+                    if (near != selected) Select(near, false);
+                }
             }
         }
 
@@ -315,6 +372,8 @@ namespace TurbineIQ
                 }
             }
 
+            // The package roof stays put in the site view: the see-through shell already shows the machine.
+            if (package != null) package.Drive(Walking ? walker.transform.position : (Vector3?)null, false);
             UpdateCutaway();
             if (controlRoom != null) controlRoom.Drive(Walking ? walker.transform.position : (Vector3?)null, selected == SiteModel.ControlRoom);
             if (parts != null && parts.Moving) binder.RefreshSections();

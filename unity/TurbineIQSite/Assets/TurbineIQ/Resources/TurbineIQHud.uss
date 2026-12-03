@@ -270,3 +270,5 @@ Slider { margin: 4px 0 0 0; }
 .unit .unit-log { margin-bottom: 8px; }
 .unit .unit-log .kv-label { flex-shrink: 1; white-space: normal; margin-right: 8px; }
 .unit .unit-log .kv-value { flex-shrink: 0; }
+.detail-ops .wash { margin-top: 8px; padding: 10px 12px; border-width: 1px; border-radius: 8px; border-color: var(--line-strong); background-color: rgba(255, 255, 255, 0.04); }
+.detail-ops .wash .rec-why { color: var(--text); white-space: normal; }

@@ -5,9 +5,10 @@ using UnityEngine.Rendering;
 namespace TurbineIQ
 {
     /// <summary>
-    /// Opens the gas turbine package: the enclosure fades to a see-through shell and stops casting shadows, so the
-    /// machine inside (gas_turbine_internals.glb) shows in daylight and its sections can be inspected. Closing reverses
-    /// it. The machine is only drawn while open.
+    /// Opens the gas turbine package from the site view: the enclosure fades to a see-through shell and stops casting
+    /// shadows, so the machine inside (gas_turbine_internals.glb) shows in daylight. Closing reverses it. The machine is
+    /// drawn while open, and also while <see cref="MachineShown"/> (the walking operator is at or inside the package,
+    /// which stays solid). Which sections can be inspected is the app's call (<see cref="SiteBinder.SetPackageOpen"/>).
     /// </summary>
     public sealed class TurbineCutaway : MonoBehaviour
     {
@@ -19,6 +20,8 @@ namespace TurbineIQ
         public float fadeSeconds = 0.45f;
 
         public bool IsOpen { get; private set; }
+        /// <summary>The machine is drawn without the see-through shell (the operator is at or inside the package).</summary>
+        public bool MachineShown { get; private set; }
         public bool Available => internals != null && shell.Count > 0;
 
         SiteBinder binder;
@@ -118,13 +121,17 @@ namespace TurbineIQ
                 internals.gameObject.SetActive(true);
                 Swap(true);
                 IsOpen = true;
-                binder.SetPackageOpen(true);
             }
-            else
-            {
-                IsOpen = false;
-                binder.SetPackageOpen(false);
-            }
+            else IsOpen = false;
+        }
+
+        /// <summary>Draws the machine inside the solid enclosure, or stops drawing it once the shell is closed too.</summary>
+        public void ShowMachine(bool show)
+        {
+            if (!Available || show == MachineShown) return;
+            MachineShown = show;
+            if (show) internals.gameObject.SetActive(true);
+            else if (!target && amount <= 0f) internals.gameObject.SetActive(false);
         }
 
         void Swap(bool ghost)
@@ -156,7 +163,7 @@ namespace TurbineIQ
             if (amount <= 0f && !target)
             {
                 Swap(false);
-                internals.gameObject.SetActive(false);
+                internals.gameObject.SetActive(MachineShown);
             }
         }
     }

@@ -56,7 +56,7 @@ namespace TurbineIQ
         public string RequestId;
     }
 
-    /// <summary>A unit command a person sent from the control room (base load or a load set point), plant simulator only.</summary>
+    /// <summary>A unit command a person sent (base load, a load set point or an offline wash), plant simulator only.</summary>
     public sealed class Operation
     {
         public string RequestId;
@@ -65,7 +65,10 @@ namespace TurbineIQ
         public string DecidedBy;
         public DateTime Time;
 
-        public string Title => Command == "load_setpoint" && Mw != null ? $"Load set point {SiteModel.Number(Mw.Value, 1)} MW" : Command == "base_load" ? "Base load" : SiteModel.Pretty(Command);
+        /// <summary>Base load or a set point: what the unit is dispatched to. A wash is not a dispatch.</summary>
+        public bool IsLoad => Command == "base_load" || Command == "load_setpoint";
+
+        public string Title => Command == "load_setpoint" && Mw != null ? $"Load set point {SiteModel.Number(Mw.Value, 1)} MW" : Command == "base_load" ? "Base load" : Command == "offline_wash" ? "Offline compressor wash" : SiteModel.Pretty(Command);
     }
 
     /// <summary>What the twin currently believes, built from the snapshot plus stream events (same contract as the web page).</summary>
@@ -171,7 +174,7 @@ namespace TurbineIQ
             get
             {
                 for (int i = Operations.Count - 1; i >= 0; i--)
-                    if (AckFor(Operations[i].RequestId)?.Accepted == true) return Operations[i];
+                    if (Operations[i].IsLoad && AckFor(Operations[i].RequestId)?.Accepted == true) return Operations[i];
                 return null;
             }
         }

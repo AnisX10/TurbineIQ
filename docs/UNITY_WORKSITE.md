@@ -62,8 +62,10 @@ control room, facing the plant.
 * The operator collides with the equipment, pipe rack and fence. The camera pulls in rather than clip through them.
 * Walk up to a piece of equipment and it is highlighted, with a prompt. **E** opens its live values and health, the
   same panel as clicking it in the site view.
-* Operating is the existing approval loop. An open maintenance recommendation can be approved or rejected, with
-  your name, and the command goes to the plant simulator only. Walk mode adds no other controls.
+* Operating is the existing approval loop, plus the unit commands. An open maintenance recommendation can be
+  approved or rejected, with your name; load is set from the control room and an offline wash from the compressor
+  inside the package. Every command goes to the plant simulator only.
+* The control room and the gas turbine package can be walked into: their doors open as you come up to them.
 
 The operator is a placeholder built from primitives, with a procedural gait. A rigged character replaces it when a
 prefab named `TurbineIQOperator` is in a `Resources` folder. It needs an Animator with a float parameter `Speed`
@@ -78,12 +80,37 @@ player. Mixamo files are not committed to the repository.
 
 ## Inside the gas turbine package
 
-Walk up to the gas turbine package (within about 4.5 m), or select it, and the enclosure fades to a see-through
-shell. Inside is the machine: inlet and guide vanes, the axial compressor, the can combustors and the turbine
-section, with a cutaway facing the walkway. Each section can be inspected (E while walking, or click) and shows its
-own live values and health. Where the advisor has a command for that equipment (an offline wash for the compressor,
-a filter change for the inlet), its inspector shows the open recommendation with Approve and Reject. Approving while
-walking plays the operator's button-pushing animation. Commands still reach the plant simulator only.
+Select the gas turbine package from the site view and the enclosure fades to a see-through shell. Inside is the
+machine: inlet and guide vanes, the axial compressor, the can combustors and the turbine section, with a cutaway
+facing the walkway. Each section can be inspected (click it) and shows its own live values and health. Where the
+advisor has a command for that equipment (an offline wash for the compressor, a filter change for the inlet), its
+inspector shows the open recommendation with Approve and Reject. Commands reach the plant simulator only.
+
+### Walking into the package
+
+On foot the package is a compartment you can enter (`models/export_package_unity.py`, baked to
+`Assets/TurbineIQ/Models/gas_turbine_package.glb`; the scene builder swaps it in for the closed box under the same
+`gas_turbine` node, as for the control room):
+
+    python models/export_package_unity.py --out unity/TurbineIQSite/Assets/TurbineIQ/Models/gas_turbine_package.glb
+
+- **Doors:** two on the walkway side the cutaway faces (cold end and hot end) and one at the hot end of the far side.
+  They open as the operator comes up to them. The machine is drawn once the operator is at the package, so it shows
+  through an open door. The enclosure stays solid while walking; the see-through shell is for the site view.
+- **Inside:** grating walkways down both sides and across the cold-end platform, with a handrail between them and the
+  machine, wall lamps that come on as the operator comes near, and the compressor wash local panel on the cold-end
+  platform. The roof stops drawing while the operator is inside (it still casts its shadow), so the camera can follow.
+  The walkways are narrow beside the combustion cans (about 0.8 m), as in a real package.
+- **Inspect by section:** walking up to the inlet, compressor, combustion system or turbine selects it and shows its
+  readings: CTIM, CTD, CPD and IGV with compressor efficiency and flow at the compressor, fuel flow at the
+  combustors, TTXM and output with turbine efficiency at the turbine.
+- **Offline wash:** the compressor's inspector has **Offline wash**, on the operator's own call, besides any open
+  recommendation. It asks for confirmation and the name it is recorded under, like the control room's unit control,
+  and is offered only while the unit runs (the simulator refuses a wash while it is offline). The API
+  (`POST /api/live/unit/offline-wash`) forwards it to the plant simulator's command topic. The unit then stops for an
+  8 h simulated outage and compressor efficiency and flow recover most of their loss. The ack, the outage (unit
+  status) and the recovery show in the HUD and on the control room screens. The operator reaches for the wash panel
+  while it goes.
 
 The machine is the conceptual 6B.03-class reference model (`models/ge_6b03_reference.blend`, a visual proxy, not OEM
 geometry), fitted into the enclosure by `models/export_turbine_unity.py`:
@@ -128,8 +155,8 @@ the site, to `Assets/TurbineIQ/Models/control_room.glb`). The scene builder swap
   (`ControlRoomScreens`), so they never take the mouse from the HUD.
 - **Unit control** (HUD panel when the control room is selected): **Base load**, or a **Load set point** from 22 to
   60 MW. Nothing is sent until the operator confirms the command and the name it is recorded under. The API
-  (`POST /api/live/unit/base-load` and `/api/live/unit/load-setpoint`) forwards only these two commands, and only to
-  the plant simulator's command topic. The simulator refuses set points below 22 MW. Its ack shows in the HUD log and
+  (`POST /api/live/unit/base-load` and `/api/live/unit/load-setpoint`, plus `/api/live/unit/offline-wash` from the
+  package) forwards only these unit commands, and only to the plant simulator's command topic. The simulator refuses set points below 22 MW. Its ack shows in the HUD log and
   on the screens. In recorded replay and in the web build, unit commands are off.
 
 A second API (for example a test instance on another port) can run beside the live one: each API process connects to
@@ -146,7 +173,8 @@ done by you.
     "C:\Program Files\Unity\Hub\Editor\<version>\Editor\Unity.exe" -batchmode -projectPath . -executeMethod TurbineIQ.EditorTools.SceneBuilder.BuildPlayer -logFile build.log
 
 The same three steps are in the editor's **TurbineIQ** menu. Then run `Build\TurbineIQ Worksite.exe`, or open
-`Assets/TurbineIQ/Scenes/Worksite.unity` and press Play.
+`Assets/TurbineIQ/Scenes/Worksite.unity` and press Play. Add `-tiq-out "<folder>\TurbineIQ Worksite.exe"` to the
+player build to write it somewhere else (for example while the usual player is open).
 
 To use the live twin, run the API with the live bridge (`TURBINEIQ_LIVE=1`) and the plant, health and MQTT
 services, then set the API address in Settings (default `http://127.0.0.1:8001`).

@@ -105,25 +105,7 @@ namespace TurbineIQ
             app.SetGasPath(false);
             app.Select(null, false);
             yield return new WaitForSecondsRealtime(1f);
-            if (app.binder.Assets.TryGetValue("gt_compressor", out var compressor) && app.binder.Assets.TryGetValue(SiteModel.Package, out var package))
-            {
-                // On the walkway beside the enclosure wall (z 3.3 in worksite coordinates), level with the compressor.
-                var stand = new Vector3(compressor.Bounds.center.x, package.Bounds.min.y + 0.3f, 3.95f);
-                app.SetWalk(true);
-                app.Walker.End();
-                app.Walker.Begin(stand, 180f);
-                yield return new WaitForSecondsRealtime(2.2f);
-                log.AppendLine($"turbine walk: open = {(app.cutaway != null && app.cutaway.IsOpen)}, nearby = {app.Walker.Nearby ?? "none"}, at {app.Walker.transform.position}");
-                yield return Shot(folder, "11-walk-turbine", log);
-                if (app.Walker.Nearby != null) app.Select(app.Walker.Nearby, false);
-                app.Walker.PlayOperate(compressor.Bounds.center);
-                yield return new WaitForSecondsRealtime(1.1f);
-                yield return Shot(folder, "12-walk-operate", log);
-                app.Select(null, false);
-                app.SetWalk(false);
-                yield return new WaitForSecondsRealtime(2.2f);
-            }
-            else log.AppendLine("turbine walk: compressor section or package missing");
+            yield return PackageShots(app, folder, log);
 
             yield return ControlRoomShots(app, folder, log);
 
@@ -141,6 +123,94 @@ namespace TurbineIQ
         }
 
         static float YawOf(Vector3 direction) => Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
+
+        /// <summary>
+        /// The gas turbine package on foot: up to the cold-end door as it opens, through it, along the walkway to the
+        /// compressor (selected by walking up to it, with its readings and the wash button), at the wash panel, down the
+        /// far side, and out of the hot-end door.
+        /// </summary>
+        static IEnumerator PackageShots(WorksiteApp app, string folder, System.Text.StringBuilder log)
+        {
+            var room = app.package;
+            var entry = GameObject.Find("gt_door_0");
+            var exit = GameObject.Find("gt_door_2");
+            if (room == null || !room.Bound || entry == null || exit == null || !app.binder.Assets.TryGetValue("gt_compressor", out var compressor))
+            {
+                log.AppendLine($"package walk: not bound (room {room != null && room.Bound}, doors {entry != null}/{exit != null})");
+                yield break;
+            }
+            Vector3 Outward(GameObject door, out Vector3 leaf)
+            {
+                leaf = door.GetComponentInChildren<Renderer>().bounds.center;
+                var outward = leaf - room.Interior.center;
+                outward.y = 0f;
+                outward.x = 0f; // doors are in the long walls
+                return outward.normalized;
+            }
+            float floor = room.WashPanel.y - 1.1f;
+            var entryOut = Outward(entry, out var entryLeaf);
+            var exitOut = Outward(exit, out var exitLeaf);
+            // Along the machine, from the cold end (wash panel) toward the hot end.
+            var hot = new Vector3(Mathf.Sign(compressor.Bounds.center.x - room.WashPanel.x), 0f, 0f);
+            const float walkway = 2.68f; // centre of a side walkway from the middle of the package (export_package_unity.py)
+
+            // Up to the door: it opens as the operator comes within reach, and they walk in.
+            app.SetWalk(true);
+            app.Walker.End();
+            app.Walker.Begin(new Vector3(entryLeaf.x, floor, entryLeaf.z) + entryOut * 4.2f, YawOf(-entryOut));
+            yield return new WaitForSecondsRealtime(1.2f);
+            app.Walker.ScriptedMove = new Vector2(0f, 1f);
+            yield return new WaitForSecondsRealtime(1.6f);
+            log.AppendLine($"package door: walker at {app.Walker.transform.position}, door turned to {entry.transform.rotation.eulerAngles}, machine shown = {app.cutaway != null && app.cutaway.MachineShown}");
+            yield return Shot(folder, "11-package-door", log);
+            yield return new WaitForSecondsRealtime(1.9f);
+            app.Walker.ScriptedMove = Vector2.zero;
+            yield return new WaitForSecondsRealtime(0.6f);
+            log.AppendLine($"package entering: inside = {room.OperatorInside}, at {app.Walker.transform.position}");
+            yield return Shot(folder, "12-package-entering", log);
+
+            // On the walkway level with the compressor: walking up to it selects it.
+            app.Walker.End();
+            app.Walker.Begin(new Vector3(compressor.Bounds.center.x - hot.x * 1.5f, floor, room.Interior.center.z + Mathf.Sign(entryOut.z) * walkway),
+                YawOf(hot - entryOut * 0.9f));
+            yield return new WaitForSecondsRealtime(2.4f);
+            log.AppendLine($"package compressor: inside = {room.OperatorInside}, nearby = {app.Walker.Nearby ?? "none"}, selected = {app.Selected ?? "none"}, at {app.Walker.transform.position}");
+            yield return Shot(folder, "21-package-compressor", log);
+
+            // At the wash local panel on the cold-end platform.
+            app.Walker.End();
+            app.Walker.Begin(new Vector3(room.WashPanel.x + hot.x * 1.1f, floor, room.WashPanel.z - entryOut.z * 0.3f), YawOf(-hot + entryOut * 0.4f));
+            yield return new WaitForSecondsRealtime(1.6f);
+            app.Select("gt_compressor", false);
+            app.Walker.PlayOperate(room.WashPanel);
+            yield return new WaitForSecondsRealtime(1.1f);
+            log.AppendLine($"package wash panel: inside = {room.OperatorInside}, at {app.Walker.transform.position}");
+            yield return Shot(folder, "22-package-wash-panel", log);
+
+            // Round the machine: the far walkway, looking toward the hot end.
+            app.Walker.End();
+            app.Walker.Begin(new Vector3(compressor.Bounds.center.x, floor, room.Interior.center.z - Mathf.Sign(entryOut.z) * walkway), YawOf(hot));
+            app.Walker.ScriptedMove = new Vector2(0f, 1f);
+            yield return new WaitForSecondsRealtime(2.5f);
+            app.Walker.ScriptedMove = Vector2.zero;
+            yield return new WaitForSecondsRealtime(0.5f);
+            log.AppendLine($"package far side: inside = {room.OperatorInside}, nearby = {app.Walker.Nearby ?? "none"}, selected = {app.Selected ?? "none"}, at {app.Walker.transform.position}");
+            yield return Shot(folder, "23-package-far-side", log);
+
+            // Out through the hot-end door on that side.
+            app.Walker.End();
+            app.Walker.Begin(new Vector3(exitLeaf.x, floor, exitLeaf.z) - exitOut * 0.6f, YawOf(exitOut));
+            yield return new WaitForSecondsRealtime(0.8f);
+            app.Walker.ScriptedMove = new Vector2(0f, 1f);
+            yield return new WaitForSecondsRealtime(2.2f);
+            app.Walker.ScriptedMove = Vector2.zero;
+            yield return new WaitForSecondsRealtime(0.6f);
+            log.AppendLine($"package exit: inside = {room.OperatorInside}, at {app.Walker.transform.position}, selected = {app.Selected ?? "none"}");
+            yield return Shot(folder, "24-package-exit", log);
+            app.Select(null, false);
+            app.SetWalk(false);
+            yield return new WaitForSecondsRealtime(2.2f);
+        }
 
         /// <summary>The control room: from the site with the roof off, at the door as it opens, at the desk, at the console.</summary>
         static IEnumerator ControlRoomShots(WorksiteApp app, string folder, System.Text.StringBuilder log)

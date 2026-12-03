@@ -27,7 +27,7 @@ namespace TurbineIQ
         public event Action<string> Operated;             // asset id whose command was just approved from its inspector
         public event Action<bool> ExplodeChanged;         // exploded view of the machine inside the package
         public event Action<bool> GasPathChanged;         // gas path animation on or off
-        public event Action<string, double?, string> UnitCommand; // "base_load" or "load_setpoint", MW, decided by (after confirmation)
+        public event Action<string, double?, string> UnitCommand; // "base_load", "load_setpoint" or "offline_wash", MW, decided by (after confirmation)
 
         UIDocument document;
         VisualElement root, labels, toasts, scrim;
@@ -57,6 +57,7 @@ namespace TurbineIQ
         string confirmCommand;
         double? confirmMw;
         bool unitPending;
+        bool washConfirm;   // the compressor's "Offline wash" is waiting for Confirm or Cancel
         string renderedUnitLog = "";
         TwinState lastState;
         string renderedOps = "";
@@ -584,7 +585,8 @@ namespace TurbineIQ
             Recommendation rec = null;
             if (kind != null && recs != null)
                 foreach (var r in recs) if (r.Kind == kind && r.Status == "open") { rec = r; break; }
-            string signature = $"{selected}|{kind}|{rec?.Id}|{(rec != null && pending.Contains(rec.Id))}|{replay}";
+            if (kind != "offline_wash") washConfirm = false;
+            string signature = $"{selected}|{kind}|{rec?.Id}|{(rec != null && pending.Contains(rec.Id))}|{replay}|{washConfirm}|{unitPending}|{lastState?.Latest?.Status}";
             if (signature == renderedOps) return;
             renderedOps = signature;
             detailOps.Clear();
@@ -593,10 +595,15 @@ namespace TurbineIQ
             string title = kind == "offline_wash" ? "Offline compressor wash" : "Inlet filter change";
             Text(detailOps, "OPERATE", "panel-title");
             if (rec == null)
-            {
                 Text(detailOps, $"No {title.ToLowerInvariant()} proposed right now. The advisor proposes one when it pays.", "faint").style.whiteSpace = WhiteSpace.Normal;
-                return;
-            }
+            else
+                RenderRecommendationOps(rec);
+            if (kind == "offline_wash") RenderWash();
+            Text(detailOps, "Goes to the plant simulator only, recorded with your name.", "faint").style.whiteSpace = WhiteSpace.Normal;
+        }
+
+        void RenderRecommendationOps(Recommendation rec)
+        {
             var item = Box(detailOps, "rec", "first");
             var head = Box(item, "rec-head");
             Text(head, rec.Title, "rec-title");
@@ -610,7 +617,59 @@ namespace TurbineIQ
             approve.SetEnabled(!busy && !replay);
             reject.SetEnabled(!busy && !replay);
             if (replay) approve.tooltip = reject.tooltip = "Replay mode: decisions need the live twin.";
-            Text(detailOps, "Goes to the plant simulator only, recorded with your name.", "faint").style.whiteSpace = WhiteSpace.Normal;
+        }
+
+        /// <summary>
+        /// At the compressor: an offline wash on the operator's own call, with the same confirmation step and name as
+        /// the control room. Only offered while the unit runs; the simulator refuses a wash while it is offline.
+        /// </summary>
+        void RenderWash()
+        {
+            bool running = SiteModel.IsRunning(lastState?.Latest);
+            var box = Box(detailOps, "rec", "first", "wash");
+            Text(box, "Wash now, on your call", "rec-title");
+            if (!washConfirm)
+            {
+                Text(box, "Stops the unit for an 8 h offline wash on the simulator. Compressor efficiency and flow recover most of their loss.", "rec-why");
+                var actions = Box(box, "rec-actions");
+                var start = MakeButton(actions, unitPending ? "Sending…" : "Offline wash", RequestWash, "btn");
+                start.SetEnabled(running && !unitPending && !replay);
+                start.tooltip = replay ? "Replay mode: unit commands need the live twin."
+                    : !running ? "The unit is not running. The simulator takes a wash only while it runs." : "Asks for confirmation before anything is sent";
+                if (!running && lastState?.Latest != null)
+                    Text(box, $"Unit {SiteModel.Pretty(lastState.Latest.Status)}: a wash can start once it runs again.", "faint").style.whiteSpace = WhiteSpace.Normal;
+            }
+            else
+            {
+                Text(box, $"Take the unit offline for an 8 h compressor wash on the plant simulator as {nameField.value.Trim()}?", "rec-why");
+                var actions = Box(box, "rec-actions");
+                MakeButton(actions, "Confirm and send", ConfirmWash, "btn", "primary");
+                MakeButton(actions, "Cancel", () => { washConfirm = false; RenderOps(); }, "btn");
+            }
+        }
+
+        void RequestWash()
+        {
+            if (replay) { Toast("Replay mode: unit commands need the live twin.", false); return; }
+            if (nameField.value.Trim().Length == 0)
+            {
+                Toast("Add your name under “Decided by” first.", false);
+                nameField.Focus();
+                return;
+            }
+            washConfirm = true;
+            RenderOps();
+        }
+
+        void ConfirmWash()
+        {
+            string name = nameField.value.Trim();
+            washConfirm = false;
+            if (name.Length == 0 || replay) { RenderOps(); return; }
+            unitPending = true;
+            ApplyUnitButtons();
+            RenderOps();
+            UnitCommand?.Invoke("offline_wash", null, name);
         }
 
         static Color ToneColor(Tone tone) => SiteModel.ToneColor(tone);
@@ -780,7 +839,7 @@ namespace TurbineIQ
         }
 
         static string UnitTitle(string command, double? mw) =>
-            command == "base_load" ? "Base load" : $"Load set point {SiteModel.Number(mw ?? 0, 1)} MW";
+            command == "base_load" ? "Base load" : command == "offline_wash" ? "Offline compressor wash" : $"Load set point {SiteModel.Number(mw ?? 0, 1)} MW";
 
         void RequestUnit(string command, double? mw)
         {
@@ -828,6 +887,7 @@ namespace TurbineIQ
         {
             unitPending = false;
             ApplyUnitButtons();
+            RenderOps();
             Toast(message, ok);
         }
 
@@ -869,11 +929,14 @@ namespace TurbineIQ
             foreach (var op in recent)
             {
                 var ack = state.AckFor(op.RequestId);
-                string answer = ack == null ? "waiting for the simulator" : ack.Accepted ? "accepted" : $"refused: {ack.Reason}";
+                string answer = ack == null ? "waiting for the simulator" : ack.Accepted ? "accepted" : "refused";
                 var row = Box(unitLog, "kv");
                 Text(row, $"{op.Title} · {op.DecidedBy}", "kv-label");
                 var status = Text(row, answer, "kv-value");
                 status.EnableInClassList("text-alert", ack != null && !ack.Accepted);
+                // The simulator's reason on its own line, so a long one doesn't squeeze the command's name.
+                if (ack != null && !ack.Accepted && !string.IsNullOrEmpty(ack.Reason))
+                    Text(unitLog, ack.Reason, "faint").style.whiteSpace = WhiteSpace.Normal;
             }
         }
 

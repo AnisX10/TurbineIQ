@@ -232,7 +232,8 @@ namespace TurbineIQ
         }
 
         /// <summary>
-        /// A unit command from the control room: "base_load", or "load_setpoint" with a set point in MW. The API
+        /// A unit command: "base_load" or "load_setpoint" with a set point in MW (control room), or "offline_wash"
+        /// (compressor section of the package). The API
         /// forwards it to the plant simulator only, recorded with the person's name; the simulator's ack follows on the stream.
         /// </summary>
         public void Operate(string command, double? mw, string decidedBy, Action<bool, string> done)
@@ -249,7 +250,14 @@ namespace TurbineIQ
 
         IEnumerator PostOperation(string command, double? mw, string decidedBy, Action<bool, string> done)
         {
-            var route = command == "base_load" ? "base-load" : "load-setpoint";
+            string route;
+            switch (command)
+            {
+                case "base_load": route = "base-load"; break;
+                case "load_setpoint": route = "load-setpoint"; break;
+                case "offline_wash": route = "offline-wash"; break;
+                default: done?.Invoke(false, $"{command} is not a unit command."); yield break;
+            }
             var json = "{\"decided_by\":" + Quote(decidedBy)
                 + (mw != null ? ",\"mw\":" + mw.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : "") + "}";
             using (var request = new UnityWebRequest($"{apiBase}/api/live/unit/{route}", "POST"))
