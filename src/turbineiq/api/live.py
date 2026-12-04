@@ -10,10 +10,11 @@ Writes are a person's decisions, always with their name:
 * A decision on a recommendation. Approving publishes the recommended
   command to the plant *simulator's* command topic, exactly as
   ``python -m turbineiq.twin.recommendations approve`` does.
-* A unit command from the control room or the gas turbine package: base
-  load, a load set point in MW, or an offline compressor wash
-  (``UNIT_COMMANDS``). The simulator refuses set points below its turndown
-  and a wash while the unit is already offline.
+* A unit command from the control room, the gas turbine package or the
+  inlet filter house: base load, a load set point in MW, an offline
+  compressor wash, or an inlet filter change (``UNIT_COMMANDS``). The
+  simulator refuses set points below its turndown, and a wash or filter
+  change while the unit is already offline.
 
 There is no endpoint for an arbitrary command, and no path to a real control
 system. Recorded-data sources (``twin.replay``) never produce
@@ -51,10 +52,9 @@ _log = logging.getLogger(__name__)
 
 HISTORY = 500
 
-# The only commands a person can send to the unit directly: load from the control room, and an offline
-# compressor wash from the compressor section of the package. Filter changes stay behind the advisor's
-# recommendations.
-UNIT_COMMANDS = ("base_load", "load_setpoint", "offline_wash")
+# The only commands a person can send to the unit directly: load from the control room, an offline
+# compressor wash from the compressor section of the package, and a filter change from the inlet filter house.
+UNIT_COMMANDS = ("base_load", "load_setpoint", "offline_wash", "filter_change")
 # A sanity cap for typed set points; the simulator decides the floor (its turndown) and what it can carry.
 MAX_SETPOINT_MW = 60.0
 
@@ -370,6 +370,10 @@ def create_router(
     @router.post("/unit/offline-wash")
     def offline_wash(body: Decision) -> dict[str, Any]:
         return _operate("offline_wash", None, body.decided_by)
+
+    @router.post("/unit/filter-change")
+    def filter_change(body: Decision) -> dict[str, Any]:
+        return _operate("filter_change", None, body.decided_by)
 
     @router.websocket("/stream")
     async def stream(websocket: WebSocket) -> None:

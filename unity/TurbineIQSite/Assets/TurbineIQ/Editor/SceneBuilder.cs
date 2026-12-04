@@ -24,6 +24,7 @@ namespace TurbineIQ.EditorTools
         const string InternalsPath = Root + "/Models/gas_turbine_internals.glb";
         const string ControlRoomPath = Root + "/Models/control_room.glb";
         const string PackagePath = Root + "/Models/gas_turbine_package.glb";
+        const string FilterHousePath = Root + "/Models/filter_house.glb";
         const string ScenePath = Root + "/Scenes/Worksite.unity";
 
         [MenuItem("TurbineIQ/2. Build worksite scene", priority = 2)]
@@ -310,6 +311,10 @@ namespace TurbineIQ.EditorTools
         static Transform PlacePackage(Transform worksite) =>
             PlaceBuilding(worksite, PackagePath, "gas_turbine", "gas_turbine_building", "the package stays closed");
 
+        /// <summary>The inlet filter house you can climb up to and walk into, in place of the worksite's closed one.</summary>
+        static Transform PlaceFilterHouse(Transform worksite) =>
+            PlaceBuilding(worksite, FilterHousePath, "filter_house", "filter_house_building", "the filter house stays closed");
+
         /// <summary>
         /// Swaps a worksite asset's closed mesh for a building model in the same coordinates, parented under the asset's
         /// node so the twin still binds to it by name.
@@ -416,6 +421,7 @@ namespace TurbineIQ.EditorTools
             TerrainMaterial(worksite.transform);
             var controlRoomBuilding = PlaceControlRoom(worksite.transform);
             var packageBuilding = PlacePackage(worksite.transform);
+            var filterHouseBuilding = PlaceFilterHouse(worksite.transform);
 
             // The machine inside the gas turbine package (same coordinates as the worksite), shown when the package opens.
             GameObject internals = null;
@@ -527,6 +533,17 @@ namespace TurbineIQ.EditorTools
                 package.lightIntensity = 14f;
                 package.lightRange = 9f;
                 worksiteApp.package = package;
+            }
+
+            // The inlet filter house: stair tower, doors, roof, aisle lamps and the filter loading tint.
+            if (filterHouseBuilding != null)
+            {
+                var filterHouse = app.AddComponent<FilterHouseRoom>();
+                filterHouse.building = filterHouseBuilding;
+                // Seven lamps in a 1.7 m aisle between tall filter banks and the hooded walls.
+                filterHouse.lightIntensity = 16f;
+                filterHouse.lightRange = 8f;
+                worksiteApp.filterHouse = filterHouse;
             }
 
             // The enterable control room: doors, roof and lights (ControlRoom) and its live screens (ControlRoomScreens).

@@ -63,9 +63,10 @@ control room, facing the plant.
 * Walk up to a piece of equipment and it is highlighted, with a prompt. **E** opens its live values and health, the
   same panel as clicking it in the site view.
 * Operating is the existing approval loop, plus the unit commands. An open maintenance recommendation can be
-  approved or rejected, with your name; load is set from the control room and an offline wash from the compressor
-  inside the package. Every command goes to the plant simulator only.
-* The control room and the gas turbine package can be walked into: their doors open as you come up to them.
+  approved or rejected, with your name; load is set from the control room, an offline wash from the compressor
+  inside the package and a filter change from the inlet filter house. Every command goes to the plant simulator only.
+* The control room, the gas turbine package and the inlet filter house can be walked into: their doors open as you
+  come up to them. The filter house is up its stair tower, on the deck over the package's cold end.
 
 The operator is a placeholder built from primitives, with a procedural gait. A rigged character replaces it when a
 prefab named `TurbineIQOperator` is in a `Resources` folder. It needs an Animator with a float parameter `Speed`
@@ -139,6 +140,33 @@ While the package is open, the **Inside the machine** panel (and the keys X and 
 The rotating parts spin while the twin reports the unit running and coast down when it stops. The spin is
 illustrative: it is not the shaft speed, which isn't in the telemetry.
 
+## Inlet filter house
+
+The filter house sits on a 13.5 m deck over the package's cold end. On foot it is a building you climb up to and walk
+into (`models/export_filterhouse_unity.py`, baked to `Assets/TurbineIQ/Models/filter_house.glb`; the scene builder
+swaps it in under the same `filter_house` node, columns, deck and inlet duct included):
+
+    python models/export_filterhouse_unity.py --out unity/TurbineIQSite/Assets/TurbineIQ/Models/filter_house.glb
+
+- **Stair tower:** five flights with landings, against the deck's south edge, in place of the closed model's caged
+  ladder. Each flight has a plain slope (`fh_ramps`) that Unity keeps as a collider and doesn't draw, so the operator
+  walks up smoothly. The weather hoods start above head height so the deck round the house stays clear.
+- **Doors:** two on the east face (the one without hoods), one into each end of the aisle. They open as the operator
+  comes up to them.
+- **Inside:** a U-shaped aisle on the dirty-air side, between the hooded walls (their inlet screens) and the filter
+  banks, floor to ceiling. An inspection bay near the south door has its pre-filters out, so the final filter
+  cartridges behind show. Aisle lamps come on as the operator comes near; the roof stops drawing while they are
+  inside, or while the filter house is selected from the site view.
+- **Loading:** the pre-filters darken from clean to dusty as `FILTER_DP` rises from 5 mbar (clean) to 35 mbar (the
+  simulator's trip). That is an illustration of loading, not a measurement.
+- **Readings:** walking in selects the filter house: `FILTER_DP` with its bands (watch 12, alert 20 mbar), `CTIM`, and
+  the ΔP trend in the top bar.
+- **Filter change:** the filter house's inspector (and the inlet section's) has **Change filters**, on the operator's
+  own call, besides any open recommendation. Same confirmation step and name as the control room, and offered only
+  while the unit runs. The API (`POST /api/live/unit/filter-change`) forwards it to the plant simulator, which stops
+  the unit for 4 h and puts the pressure drop back to clean. The operator reaches for the filter ΔP local panel
+  while it goes; the ack, the outage and the falling ΔP show in the HUD and on the control room screens.
+
 ## Control room
 
 The control room is an enterable building (`models/export_control_room_unity.py`, baked in Blender like the rest of
@@ -156,7 +184,7 @@ the site, to `Assets/TurbineIQ/Models/control_room.glb`). The scene builder swap
 - **Unit control** (HUD panel when the control room is selected): **Base load**, or a **Load set point** from 22 to
   60 MW. Nothing is sent until the operator confirms the command and the name it is recorded under. The API
   (`POST /api/live/unit/base-load` and `/api/live/unit/load-setpoint`, plus `/api/live/unit/offline-wash` from the
-  package) forwards only these unit commands, and only to the plant simulator's command topic. The simulator refuses set points below 22 MW. Its ack shows in the HUD log and
+  package and `/api/live/unit/filter-change` from the filter house) forwards only these unit commands, and only to the plant simulator's command topic. The simulator refuses set points below 22 MW. Its ack shows in the HUD log and
   on the screens. In recorded replay and in the web build, unit commands are off.
 
 A second API (for example a test instance on another port) can run beside the live one: each API process connects to

@@ -106,6 +106,7 @@ namespace TurbineIQ
             app.Select(null, false);
             yield return new WaitForSecondsRealtime(1f);
             yield return PackageShots(app, folder, log);
+            yield return FilterHouseShots(app, folder, log);
 
             yield return ControlRoomShots(app, folder, log);
 
@@ -207,6 +208,97 @@ namespace TurbineIQ
             yield return new WaitForSecondsRealtime(0.6f);
             log.AppendLine($"package exit: inside = {room.OperatorInside}, at {app.Walker.transform.position}, selected = {app.Selected ?? "none"}");
             yield return Shot(folder, "24-package-exit", log);
+            app.Select(null, false);
+            app.SetWalk(false);
+            yield return new WaitForSecondsRealtime(2.2f);
+        }
+
+        /// <summary>
+        /// The inlet filter house: from the site with the roof off, up the first and last stair flights, in through the
+        /// south door, at the filter ΔP panel (selected on the way in, with the filter change), in the west aisle and at
+        /// the inspection bay. Positions come from export_filterhouse_unity.py (Blender x, y, z is Unity -x, z, -y).
+        /// </summary>
+        static IEnumerator FilterHouseShots(WorksiteApp app, string folder, System.Text.StringBuilder log)
+        {
+            var room = app.filterHouse;
+            if (room == null || !room.Bound)
+            {
+                log.AppendLine("filter house: not bound");
+                yield break;
+            }
+            Vector3 B(float x, float y, float z) => new Vector3(-x, z, -y);
+            float Yaw(float dx, float dy) => YawOf(new Vector3(-dx, 0f, -dy));
+            const float deck = 13.86f, ground = 0.36f, flight = 2.7f;
+            log.AppendLine($"filter house: panel at {room.FilterPanel} (expected near {B(2f, -4.53f, deck + 1.3f)}), doors {room.DoorCount}, loading {room.Loading:F2}");
+
+            app.Select(SiteModel.FilterHouse, true);
+            yield return new WaitForSecondsRealtime(3.2f);
+            yield return Shot(folder, "25-filterhouse-site", log);
+            app.Select(null, false);
+
+            // The first flight from the ground, and the last one up to the deck.
+            app.SetWalk(true);
+            app.Walker.End();
+            app.Walker.Begin(B(-1.5f, -8.75f, ground + 0.1f), Yaw(1f, 0f));
+            yield return new WaitForSecondsRealtime(1.0f);
+            app.Walker.ScriptedMove = new Vector2(0f, 1f);
+            yield return new WaitForSecondsRealtime(1.8f);
+            log.AppendLine($"filter house stair, first flight: at {app.Walker.transform.position} (climbing from {ground:F2})");
+            yield return Shot(folder, "26-filterhouse-stair", log);
+            yield return new WaitForSecondsRealtime(1.6f);
+            app.Walker.ScriptedMove = Vector2.zero;
+            log.AppendLine($"filter house stair, first landing: at {app.Walker.transform.position} (landing at {ground + flight:F2})");
+            app.Walker.End();
+            app.Walker.Begin(B(-1.3f, -8.75f, ground + 4 * flight + 0.1f), Yaw(1f, 0f));
+            yield return new WaitForSecondsRealtime(0.8f);
+            app.Walker.ScriptedMove = new Vector2(0f, 1f);
+            yield return new WaitForSecondsRealtime(3.6f);
+            app.Walker.ScriptedMove = Vector2.zero;
+            yield return new WaitForSecondsRealtime(0.4f);
+            log.AppendLine($"filter house stair, top: at {app.Walker.transform.position} (deck at {deck:F2})");
+            yield return Shot(folder, "27-filterhouse-deck", log);
+
+            // Along the deck to the south door, which opens, and in.
+            app.Walker.End();
+            app.Walker.Begin(B(4.6f, -4.28f, deck + 0.1f), Yaw(-1f, 0f));
+            yield return new WaitForSecondsRealtime(0.8f);
+            app.Walker.ScriptedMove = new Vector2(0f, 1f);
+            yield return new WaitForSecondsRealtime(0.9f);
+            var door = GameObject.Find("fh_door_0");
+            log.AppendLine($"filter house door: at {app.Walker.transform.position}, door turned to {(door != null ? door.transform.rotation.eulerAngles.ToString() : "missing")}");
+            yield return Shot(folder, "28-filterhouse-door", log);
+            yield return new WaitForSecondsRealtime(1.6f);
+            app.Walker.ScriptedMove = Vector2.zero;
+            yield return new WaitForSecondsRealtime(0.8f);
+            log.AppendLine($"filter house entering: inside = {room.OperatorInside}, selected = {app.Selected ?? "none"}, at {app.Walker.transform.position}");
+            yield return Shot(folder, "29-filterhouse-inside", log);
+
+            // At the filter ΔP panel, reaching for it, with the filter house's readings and the filter change at hand.
+            app.Walker.End();
+            app.Walker.Begin(B(0.7f, -4.0f, deck + 0.1f), Yaw(1.3f, -0.9f));
+            yield return new WaitForSecondsRealtime(1.4f);
+            app.Select(SiteModel.FilterHouse, false);
+            app.Walker.PlayOperate(room.FilterPanel);
+            yield return new WaitForSecondsRealtime(1.1f);
+            log.AppendLine($"filter house panel: inside = {room.OperatorInside}, selected = {app.Selected ?? "none"}, at {app.Walker.transform.position}");
+            yield return Shot(folder, "30-filterhouse-panel", log);
+
+            // The west aisle, filters on the right, hooded wall on the left.
+            app.Walker.End();
+            app.Walker.Begin(B(-6.28f, -3.6f, deck + 0.1f), Yaw(0f, 1f));
+            app.Walker.ScriptedMove = new Vector2(0f, 1f);
+            yield return new WaitForSecondsRealtime(1.6f);
+            app.Walker.ScriptedMove = Vector2.zero;
+            yield return new WaitForSecondsRealtime(0.5f);
+            log.AppendLine($"filter house aisle: inside = {room.OperatorInside}, at {app.Walker.transform.position}");
+            yield return Shot(folder, "31-filterhouse-aisle", log);
+
+            // Facing the inspection bay, the cartridges behind the pre-filters.
+            app.Walker.End();
+            app.Walker.Begin(B(0.65f, -4.75f, deck + 0.1f), Yaw(0f, 1f));
+            yield return new WaitForSecondsRealtime(1.6f);
+            log.AppendLine($"filter house bay: inside = {room.OperatorInside}, at {app.Walker.transform.position}");
+            yield return Shot(folder, "32-filterhouse-bay", log);
             app.Select(null, false);
             app.SetWalk(false);
             yield return new WaitForSecondsRealtime(2.2f);

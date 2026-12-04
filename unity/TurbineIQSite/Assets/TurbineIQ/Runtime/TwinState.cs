@@ -68,7 +68,7 @@ namespace TurbineIQ
         /// <summary>Base load or a set point: what the unit is dispatched to. A wash is not a dispatch.</summary>
         public bool IsLoad => Command == "base_load" || Command == "load_setpoint";
 
-        public string Title => Command == "load_setpoint" && Mw != null ? $"Load set point {SiteModel.Number(Mw.Value, 1)} MW" : Command == "base_load" ? "Base load" : Command == "offline_wash" ? "Offline compressor wash" : SiteModel.Pretty(Command);
+        public string Title => Command == "load_setpoint" && Mw != null ? $"Load set point {SiteModel.Number(Mw.Value, 1)} MW" : Command == "base_load" ? "Base load" : Command == "offline_wash" ? "Offline compressor wash" : Command == "filter_change" ? "Inlet filter change" : SiteModel.Pretty(Command);
     }
 
     /// <summary>What the twin currently believes, built from the snapshot plus stream events (same contract as the web page).</summary>

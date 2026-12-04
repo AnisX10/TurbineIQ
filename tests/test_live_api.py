@@ -143,6 +143,7 @@ def test_router_has_no_arbitrary_command_endpoint() -> None:
         "/api/live/recommendations/{rec_id}/approve",
         "/api/live/recommendations/{rec_id}/reject",
         "/api/live/unit/base-load",
+        "/api/live/unit/filter-change",
         "/api/live/unit/load-setpoint",
         "/api/live/unit/offline-wash",
     ]
@@ -161,17 +162,21 @@ def test_unit_commands_need_a_name_and_a_sane_set_point() -> None:
     wash = client.post("/api/live/unit/offline-wash", json={"decided_by": "Field operator"})
     wash_blank = client.post("/api/live/unit/offline-wash", json={"decided_by": " "})
     wash_extra = client.post("/api/live/unit/offline-wash", json={"decided_by": "Field operator", "mw": 30})
+    filters = client.post("/api/live/unit/filter-change", json={"decided_by": "Field operator"})
+    filters_blank = client.post("/api/live/unit/filter-change", json={"decided_by": ""})
 
     assert base.status_code == 200 and base.json()["target"] == "simulator"
     assert setpoint.status_code == 200 and setpoint.json()["mw"] == 35.5
     assert wash.status_code == 200 and wash.json()["target"] == "simulator"
-    assert [r.status_code for r in (blank, no_mw, negative, huge, wash_blank)] == [422, 422, 422, 422, 422]
+    assert filters.status_code == 200 and filters.json()["target"] == "simulator"
+    assert [r.status_code for r in (blank, no_mw, negative, huge, wash_blank, filters_blank)] == [422] * 6
     assert operator.calls == [
         ("base_load", None, "Field operator"),
         ("load_setpoint", 35.5, "Field operator"),
         ("offline_wash", None, "Field operator"),
         # A stray mw on a wash is ignored, never passed on.
         ("offline_wash", None, "Field operator"),
+        ("filter_change", None, "Field operator"),
     ]
     assert wash_extra.status_code == 200
 
@@ -204,7 +209,7 @@ def test_bridge_sends_only_unit_commands_to_the_simulator_topic() -> None:
         bridge.operate("base_load", None, "Field operator")
     state.connected = True
     with pytest.raises(ValueError, match="not a unit command"):
-        bridge.operate("filter_change", None, "Field operator")
+        bridge.operate("trip", None, "Field operator")
 
     operation = bridge.operate("load_setpoint", 30.0, "Field operator")
     ((topic, payload),) = bridge.client.published
@@ -216,6 +221,8 @@ def test_bridge_sends_only_unit_commands_to_the_simulator_topic() -> None:
 
     wash = bridge.operate("offline_wash", None, "Field operator")
     assert json.loads(bridge.client.published[-1][1]) == {"command": "offline_wash", "request_id": wash["request_id"]}
+    filters = bridge.operate("filter_change", None, "Field operator")
+    assert json.loads(bridge.client.published[-1][1]) == {"command": "filter_change", "request_id": filters["request_id"]}
 
 
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")

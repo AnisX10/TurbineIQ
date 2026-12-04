@@ -232,8 +232,8 @@ namespace TurbineIQ
         }
 
         /// <summary>
-        /// A unit command: "base_load" or "load_setpoint" with a set point in MW (control room), or "offline_wash"
-        /// (compressor section of the package). The API
+        /// A unit command: "base_load" or "load_setpoint" with a set point in MW (control room), "offline_wash"
+        /// (compressor section of the package) or "filter_change" (inlet filter house). The API
         /// forwards it to the plant simulator only, recorded with the person's name; the simulator's ack follows on the stream.
         /// </summary>
         public void Operate(string command, double? mw, string decidedBy, Action<bool, string> done)
@@ -256,6 +256,7 @@ namespace TurbineIQ
                 case "base_load": route = "base-load"; break;
                 case "load_setpoint": route = "load-setpoint"; break;
                 case "offline_wash": route = "offline-wash"; break;
+                case "filter_change": route = "filter-change"; break;
                 default: done?.Invoke(false, $"{command} is not a unit command."); yield break;
             }
             var json = "{\"decided_by\":" + Quote(decidedBy)

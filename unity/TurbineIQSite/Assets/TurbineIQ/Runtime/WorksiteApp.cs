@@ -20,6 +20,7 @@ namespace TurbineIQ
         public TurbineParts parts;
         public ControlRoom controlRoom;
         public PackageRoom package;
+        public FilterHouseRoom filterHouse;
         public ControlRoomScreens screens;
         [Tooltip("Walking within this distance of the gas turbine package draws the machine inside (seen through the doors).")]
         public float openDistance = 4.5f;
@@ -36,6 +37,7 @@ namespace TurbineIQ
         string selected;
         bool sectionsLive;        // the machine's sections can be inspected (package open in the site view, or operator inside)
         string autoSection;       // the section last selected by walking up to it
+        bool inFilterHouse;       // the operator was inside the filter house last frame
         bool dirty = true;
         float lastRender = -1f, lastHover, nextTourStop;
         int tourIndex = -1;
@@ -57,6 +59,7 @@ namespace TurbineIQ
             if (parts == null) parts = FindAnyObjectByType<TurbineParts>();
             if (controlRoom == null) controlRoom = FindAnyObjectByType<ControlRoom>();
             if (package == null) package = FindAnyObjectByType<PackageRoom>();
+            if (filterHouse == null) filterHouse = FindAnyObjectByType<FilterHouseRoom>();
             if (screens == null) screens = FindAnyObjectByType<ControlRoomScreens>();
         }
 
@@ -89,6 +92,7 @@ namespace TurbineIQ
             hud.UnitCommand += OnUnitCommand;
             if (controlRoom != null) controlRoom.Bind();
             if (package != null) package.Bind();
+            if (filterHouse != null) filterHouse.Bind();
             if (screens != null) screens.Bind();
             // Parts first: they measure the machine while it is still drawn (the cutaway hides it until opened).
             BindParts();
@@ -99,8 +103,11 @@ namespace TurbineIQ
             walker.KeysBlocked = () => hud.Typing;
             walker.Clicked += screen => OnClicked(screen, false);
             walker.Inspect += id => Select(id, false);
-            // Inside the package only the machine is in reach, not the filter house and ducting over the roof.
-            walker.NearbyFilter = id => package == null || !package.OperatorInside || id == SiteModel.Package || SiteModel.IsSection(id);
+            // Inside the package only the machine is in reach, not the filter house and ducting over the roof; inside the
+            // filter house, only the filter house, not the package under it.
+            walker.NearbyFilter = id =>
+                (package == null || !package.OperatorInside || id == SiteModel.Package || SiteModel.IsSection(id)) &&
+                (filterHouse == null || !filterHouse.OperatorInside || id == SiteModel.FilterHouse);
 
             if (sun != null)
             {
@@ -244,7 +251,11 @@ namespace TurbineIQ
         {
             link.Operate(command, mw, decidedBy, (ok, message) => hud.UnitCommandDone(ok, message));
             if (!Walking) return;
-            if (command == "offline_wash" && package != null && package.Bound && package.OperatorInside)
+            if (command == "filter_change")
+            {
+                if (filterHouse != null && filterHouse.Bound && filterHouse.OperatorInside) walker.PlayOperate(filterHouse.FilterPanel);
+            }
+            else if (command == "offline_wash" && package != null && package.Bound && package.OperatorInside)
                 walker.PlayOperate(package.WashPanel);
             else if (command == "offline_wash" && binder.Assets.TryGetValue("gt_compressor", out var compressor))
                 walker.PlayOperate(compressor.Bounds.center);
@@ -320,6 +331,21 @@ namespace TurbineIQ
             }
         }
 
+        /// <summary>
+        /// The filter house: doors and lamps follow the operator, the roof steps aside while they are inside or while it
+        /// is selected from the site view, and the pre-filters show the live pressure drop. Walking in selects it, so its
+        /// readings and the filter change are at hand.
+        /// </summary>
+        void UpdateFilterHouse()
+        {
+            if (filterHouse == null || !filterHouse.Bound) return;
+            filterHouse.Drive(Walking ? walker.transform.position : (Vector3?)null, selected == SiteModel.FilterHouse);
+            filterHouse.SetLoading(link.State.Latest?.Tag("FILTER_DP"));
+            bool inside = Walking && filterHouse.OperatorInside;
+            if (inside && !inFilterHouse && selected != SiteModel.FilterHouse) Select(SiteModel.FilterHouse, false);
+            inFilterHouse = inside;
+        }
+
         void OnClicked(Vector2 screen, bool isDouble)
         {
             var id = binder.Pick(viewCamera, screen);
@@ -376,6 +402,7 @@ namespace TurbineIQ
             if (package != null) package.Drive(Walking ? walker.transform.position : (Vector3?)null, false);
             UpdateCutaway();
             if (controlRoom != null) controlRoom.Drive(Walking ? walker.transform.position : (Vector3?)null, selected == SiteModel.ControlRoom);
+            UpdateFilterHouse();
             if (parts != null && parts.Moving) binder.RefreshSections();
 
             // Hover highlight, a few times a second (raycasts against the asset meshes).

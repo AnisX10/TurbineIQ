@@ -22,7 +22,8 @@ Ground rules for every phase:
 | Turbine internals | Cutaway package, per-section parts, exploded view, live gas path | `f1896b8` |
 | Web build | Replay-only WebGL player, published privately | `0763b81`, `94d266e` |
 | 1. Control room | Enterable building, doors, six live screens, unit control (base load, 22 to 60 MW set point) | `152ee63` |
-| 2. Gas turbine package | Walk-in enclosure, three doors, walkways and lamps, live readings by section, offline wash from the compressor | `claude/gt-package` |
+| 2. Gas turbine package | Walk-in enclosure, three doors, walkways and lamps, live readings by section, offline wash from the compressor | `bb1841a` |
+| 3. Inlet filter house | Stair tower, walk-in filter house, filters that darken with ΔP, filter change from the filter house | `claude/filter-house` |
 
 ## Phase 2: gas turbine package, full access (done)
 
@@ -40,19 +41,22 @@ wash during the outage was refused ("unit already offline").
   to the database and did not run for the test asset. Check it on the live twin after the next real wash.
 - **Open:** the review shot at the compressor sits close to the wall; the view from the walkway is fine in play.
 
-## Phase 3: inlet filter house
+## Phase 3: inlet filter house (done)
 
-**Goal:** see why the filter alarm is on, and act on it.
+Built as planned, with one change of layout: the filter house sits on a 13.5 m deck, so a five-flight stair tower
+replaces the caged ladder, and the weather hoods start above head height to keep the deck clear
+(`filter_house.glb`, `models/export_filterhouse_unity.py`). Inside, a U-shaped aisle runs between the hooded walls
+and the filter banks, with an inspection bay showing the final filter cartridges and the filter ΔP local panel by the
+door. Walking in selects the filter house; the pre-filters darken as FILTER_DP rises (illustrative). **Change filters**
+goes through `POST /api/live/unit/filter-change` on the operator's own call, with the same confirmation and name, and
+only while the unit runs.
 
-- **3D:** filter house with an access door and an inside view of the filter stages (weather hoods, pre-filters,
-  final filters), and the duct to the compressor bellmouth.
-- **Live:** filter ΔP (FILTER_DP) on the filter house itself, with its watch and alert bands (12 and 20 mbar) and
-  trend. The filters visibly load as ΔP rises (colour or a fill level, labelled as illustrative).
-- **Commands:** **Filter change**, already a simulator command (4 h). Confirmation step and name as before.
-- **New data:** none needed.
-- **Done when:** a filter change goes to the simulator and FILTER_DP falls back after it, on the filter house, in
-  the HUD and on the control room screens.
-- **Size:** about half a day to a day.
+Verified against a throwaway simulator and an API on port 8002, then put back as it was: the operator climbs the stair
+tower to the deck and walks in; the change was accepted, the unit stayed offline 4 h, and the true pressure drop went
+back to clean (5.81 to 5.00 mbar); a second change during the outage was refused ("unit already offline").
+
+- **Open:** the test filters were barely loaded (11 simulated days), so the fall in the *measured* FILTER_DP was within
+  the sensor noise. On the live twin, after weeks of loading, the drop and the filters going back to white are clear.
 
 ## Phase 4: fuel gas skid
 

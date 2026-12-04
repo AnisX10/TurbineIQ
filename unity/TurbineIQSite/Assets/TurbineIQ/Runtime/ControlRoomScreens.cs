@@ -353,7 +353,7 @@ namespace TurbineIQ
             commandLog.Clear();
             if (recent.Count == 0)
             {
-                Text(commandLog, "Nothing sent yet. Set load from the unit control panel; an offline wash goes from the compressor in the package.", 16, Dim).pickingMode = PickingMode.Ignore;
+                Text(commandLog, "Nothing sent yet. Set load from the unit control panel; a wash goes from the compressor, a filter change from the filter house.", 16, Dim).pickingMode = PickingMode.Ignore;
                 return;
             }
             foreach (var op in recent)

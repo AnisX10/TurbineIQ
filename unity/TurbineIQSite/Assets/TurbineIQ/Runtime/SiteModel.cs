@@ -49,6 +49,7 @@ namespace TurbineIQ
         public static readonly string[] Sections = { "gt_inlet", "gt_compressor", "gt_combustor", "gt_turbine" };
 
         public const string Package = "gas_turbine";
+        public const string FilterHouse = "filter_house";
         public const string ControlRoom = "control_room";
 
         public static bool IsSection(string id) => id != null && id.StartsWith("gt_");
@@ -130,8 +131,9 @@ namespace TurbineIQ
                 return view;
             }
 
-            var filter = Make("filter_house", "Inlet filter house", "Filters desert air before the compressor. Dust raises the pressure drop.", inletTone, ToneLabel(inletTone));
+            var filter = Make("filter_house", "Inlet filter house", "Filters desert air before the compressor. Dust raises the pressure drop; the filters inside darken with it (illustrative). Climb the stair tower to walk in.", inletTone, ToneLabel(inletTone));
             AddTag(filter, latest, "FILTER_DP", 1, "mbar");
+            filter.Values.Add(new SiteValue("Bands", $"watch {Number(FilterWatchMbar, 0)} · alert {Number(FilterAlertMbar, 0)} mbar"));
             AddTag(filter, latest, "CTIM", 1, "°C");
 
             var machineTone = Worst(compressorTone, turbineTone);
