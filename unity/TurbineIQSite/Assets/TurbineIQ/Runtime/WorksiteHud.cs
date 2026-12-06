@@ -60,6 +60,12 @@ namespace TurbineIQ
         string ownCallConfirm;   // the offline wash or filter change waiting for Confirm or Cancel, if any
         string renderedUnitLog = "";
         TwinState lastState;
+        // Training mode (a training API): banner, notices, cost of waiting and the debrief. Hidden on the live twin.
+        VisualElement trainingPanel, trainingNotices, trainingDebrief, trainingAdvice;
+        Label trainingTitle, trainingMeta, trainingClock, trainingBriefing, trainingMarket, trainingPending;
+        string renderedTraining = "";
+        int toastedNotices = -1;
+        string toastedSession;
         string renderedOps = "";
         VisualElement detail, detailBody, healthPanel, alarmPanel, recsPanel, recsList;
         Label detailTitle, detailRole, detailStatus, alarmText;
@@ -198,6 +204,8 @@ namespace TurbineIQ
             scroll.contentViewport.pickingMode = PickingMode.Ignore;
             scroll.contentContainer.pickingMode = PickingMode.Ignore;
             var column = scroll.contentContainer;
+
+            BuildTrainingPanel(column);
 
             alarmPanel = Box(column, "panel", "alarm");
             Text(alarmPanel, "Sensor check failed", "alarm-title");
@@ -568,6 +576,7 @@ namespace TurbineIQ
             RenderAlarm(state.LatestHealth);
             RenderRecommendations(state);
             RenderUnit(state);
+            RenderTraining(state.Training);
             lastState = state;
             RenderDetail();
             RenderOps();
@@ -587,7 +596,9 @@ namespace TurbineIQ
             if (kind != null && recs != null)
                 foreach (var r in recs) if (r.Kind == kind && r.Status == "open") { rec = r; break; }
             if (kind != ownCallConfirm) ownCallConfirm = null;
-            string signature = $"{selected}|{kind}|{rec?.Id}|{(rec != null && pending.Contains(rec.Id))}|{replay}|{ownCallConfirm}|{unitPending}|{lastState?.Latest?.Status}";
+            var cost = kind == null ? null : kind == "offline_wash" ? lastState?.Training?.Wash : lastState?.Training?.Filter;
+            string costKey = cost == null ? "" : $"{cost.RateUsdH:0}|{cost.SinceLastUsd:0}|{cost.ActionUsd:0}";
+            string signature = $"{selected}|{kind}|{rec?.Id}|{(rec != null && pending.Contains(rec.Id))}|{replay}|{ownCallConfirm}|{unitPending}|{lastState?.Latest?.Status}|{costKey}";
             if (signature == renderedOps) return;
             renderedOps = signature;
             detailOps.Clear();
@@ -595,12 +606,119 @@ namespace TurbineIQ
             if (kind == null) return;
             string title = kind == "offline_wash" ? "Offline compressor wash" : "Inlet filter change";
             Text(detailOps, "OPERATE", "panel-title");
+            if (cost != null) RenderWaitingCost(kind, cost);
             if (rec == null)
                 Text(detailOps, $"No {title.ToLowerInvariant()} proposed right now. The advisor proposes one when it pays.", "faint").style.whiteSpace = WhiteSpace.Normal;
             else
                 RenderRecommendationOps(rec);
             RenderOwnCall(kind);
             Text(detailOps, "Goes to the plant simulator only, recorded with your name.", "faint").style.whiteSpace = WhiteSpace.Normal;
+        }
+
+        /// <summary>Training only: what waiting costs on this track now and since the last action, against the cost of acting.</summary>
+        void RenderWaitingCost(string kind, WaitingCost cost)
+        {
+            var box = Box(detailOps, "rec", "first", "waiting");
+            Text(box, "Cost of waiting", "rec-title");
+            string track = kind == "offline_wash" ? "compressor fouling" : "inlet filter pressure drop";
+            Text(box, $"Lost margin from {track}: {Usd(cost.RateUsdH)}/h now, {Usd(cost.SinceLastUsd)} since the last " +
+                (kind == "offline_wash" ? "wash" : "filter change") + $". Acting costs about {Usd(cost.ActionUsd)} including the outage.", "rec-why");
+            Text(box, "The twin's own figures with placeholder prices. The decision is yours.", "faint").style.whiteSpace = WhiteSpace.Normal;
+        }
+
+        static string Usd(double value) => value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " USD";
+
+        static string Hours(double value)
+        {
+            int whole = (int)Math.Floor(value);
+            int minutes = (int)Math.Round((value - whole) * 60);
+            if (minutes == 60) { whole++; minutes = 0; }
+            return minutes == 0 ? $"{whole} h" : $"{whole} h {minutes:00}";
+        }
+
+        // ------------------------------------------------------------------ training
+
+        void BuildTrainingPanel(VisualElement column)
+        {
+            trainingPanel = Box(column, "panel", "training");
+            Text(trainingPanel, "TRAINING · SIMULATOR ONLY", "panel-title");
+            trainingTitle = Text(trainingPanel, "", "training-title");
+            trainingMeta = Text(trainingPanel, "", "training-meta");
+            trainingClock = Text(trainingPanel, "", "training-clock");
+            trainingBriefing = Text(trainingPanel, "", "rec-why");
+            trainingMarket = Text(trainingPanel, "", "training-market");
+            trainingNotices = Box(trainingPanel, "training-notices");
+            trainingAdvice = Box(trainingPanel, "training-notices");
+            trainingPending = Text(trainingPanel, "Session ended. Computing the debrief…", "faint");
+            trainingDebrief = Box(trainingPanel, "training-debrief");
+            trainingPanel.style.display = DisplayStyle.None;
+        }
+
+        void RenderTraining(TrainingView t)
+        {
+            if (trainingPanel == null) return;
+            trainingPanel.style.display = t == null ? DisplayStyle.None : DisplayStyle.Flex;
+            if (t == null) return;
+
+            // New notices also pop up as toasts (not the ones already there when the player joined).
+            if (toastedSession != t.SessionId) { toastedSession = t.SessionId; toastedNotices = t.Notices.Count; }
+            for (int i = Math.Max(0, toastedNotices); i < t.Notices.Count; i++) Toast(t.Notices[i].Text, t.Notices[i].Kind != "trip");
+            toastedNotices = t.Notices.Count;
+
+            trainingTitle.text = t.Title;
+            string state = t.Ended ? "ended" : t.Paused ? "paused by the instructor" : "running";
+            trainingMeta.text = $"Trainee {t.Trainee} · {state} · {SiteModel.Number(t.Speed, 0)}× speed";
+            trainingClock.text = $"{t.SimTime:dd MMM HH:mm} sim · {Hours(t.ElapsedH)} in · {Hours(t.RemainingH)} left";
+            trainingPanel.EnableInClassList("paused", t.Paused);
+            trainingBriefing.text = t.Briefing;
+            trainingBriefing.style.display = t.HasDebrief ? DisplayStyle.None : DisplayStyle.Flex;
+            var market = new List<string>();
+            if (t.DispatchMw != null) market.Add($"Dispatcher asks for {SiteModel.Number(t.DispatchMw.Value, 0)} MW");
+            if (Math.Abs(t.PriceMultiplier - 1.0) > 1e-6) market.Add($"Power price {SiteModel.Number(t.PriceMultiplier, 1)}× normal");
+            trainingMarket.text = string.Join(" · ", market);
+            trainingMarket.style.display = market.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            trainingPending.style.display = t.DebriefPending ? DisplayStyle.Flex : DisplayStyle.None;
+
+            string signature = $"{t.SessionId}|{t.Notices.Count}|{t.Advice.Count}|{t.HasDebrief}";
+            if (signature == renderedTraining) return;
+            renderedTraining = signature;
+
+            trainingNotices.Clear();
+            if (t.Notices.Count > 0 && !t.HasDebrief)
+            {
+                Text(trainingNotices, "NOTICES", "panel-title");
+                for (int i = t.Notices.Count - 1, shown = 0; i >= 0 && shown < 4; i--, shown++)
+                {
+                    var n = t.Notices[i];
+                    var row = Box(trainingNotices, "notice-row", n.Kind == "trip" ? "trip" : n.Source);
+                    Text(row, Hours(n.AtH), "notice-hour");
+                    Text(row, n.Text, "notice-text");
+                }
+            }
+            trainingAdvice.Clear();
+            if (t.AdvisorShown && t.Advice.Count > 0 && !t.HasDebrief)
+            {
+                Text(trainingAdvice, "TWIN'S ADVICE", "panel-title");
+                var a = t.Advice[t.Advice.Count - 1];
+                var row = Box(trainingAdvice, "notice-row", "advisor");
+                Text(row, Hours(a.AtH), "notice-hour");
+                Text(row, a.Text, "notice-text");
+            }
+
+            trainingDebrief.Clear();
+            if (!t.HasDebrief) return;
+            Text(trainingDebrief, "DEBRIEF", "panel-title");
+            Text(trainingDebrief, t.Verdict, "training-verdict");
+            Text(trainingDebrief, t.TeachingPoint, "rec-why");
+            foreach (var r in t.Debrief)
+            {
+                var row = Box(trainingDebrief, "debrief-row", r.Key == "trainee" ? "mine" : "ref");
+                var head = Box(row, "kv");
+                Text(head, r.Key == "trainee" ? "You" : r.Label, "kv-label");
+                Text(head, Usd(r.TotalUsd) + (r.DeltaUsd != null ? $"  ({(r.DeltaUsd.Value >= 0 ? "+" : "-")}{Usd(Math.Abs(r.DeltaUsd.Value))} you)" : ""), "kv-value");
+                Text(row, $"{r.Actions} · {r.Trips} trip(s)", "faint").style.whiteSpace = WhiteSpace.Normal;
+            }
+            Text(trainingDebrief, $"Net margin over the session plus a common {SiteModel.Number(t.TailDays, 0)}-day tail on the simulator. {t.Limits}", "faint").style.whiteSpace = WhiteSpace.Normal;
         }
 
         void RenderRecommendationOps(Recommendation rec)
