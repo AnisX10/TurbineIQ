@@ -226,7 +226,9 @@ def parse_scenario(data: dict) -> Scenario:
         raise ScenarioError("id must be lower-case letters, digits and hyphens")
     start = data.get("start")
     if not isinstance(start, datetime) or start.tzinfo is None:
-        raise ScenarioError("start must be a date and time with a time zone, e.g. 2026-04-14T06:00Z")
+        raise ScenarioError(
+            "start must be a date and time with a time zone, e.g. 2026-04-14T06:00Z"
+        )
     step = _number(data, "step_minutes", 5, 240)
     duration = _number(data, "duration_h", step / 60, 24 * 31)
     advisor = data.get("advisor", "hidden")

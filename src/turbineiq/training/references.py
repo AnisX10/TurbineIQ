@@ -206,3 +206,32 @@ def references(
         json.dumps({name: r.to_dict() for name, r in results.items()}, indent=1), encoding="utf-8"
     )
     return results
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Compute (and cache) the reference runs, so a debrief does not wait for them."""
+
+    import argparse
+    import time
+
+    from .scenario import SCENARIO_DIR, load_all
+
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("scenario", nargs="*", help="scenario ids (default: all)")
+    parser.add_argument("--scenarios", type=Path, default=SCENARIO_DIR)
+    parser.add_argument("--cache", type=Path, default=CACHE_DIR)
+    parser.add_argument("--workers", type=int, default=None)
+    parser.add_argument("--refresh", action="store_true")
+    args = parser.parse_args(argv)
+    scenarios = load_all(args.scenarios)
+    for scenario_id in args.scenario or sorted(scenarios):
+        started = time.monotonic()
+        results = references(
+            scenarios[scenario_id], cache_dir=args.cache, workers=args.workers, refresh=args.refresh
+        )
+        totals = ", ".join(f"{name} {r.total_usd:,.0f}" for name, r in results.items())
+        print(f"{scenario_id}: {totals} USD ({time.monotonic() - started:.0f} s)", flush=True)
+
+
+if __name__ == "__main__":
+    main()
