@@ -377,6 +377,15 @@ namespace TurbineIQ
                     float off = Mathf.DeltaAngle(180f, yaw);
                     if (Mathf.Abs(off) > 55f) yaw = yaw - off + Mathf.Sign(off) * 35f;
                 }
+                // The skid's bounds run along its gas line to the package, so aim at the skid itself, from the
+                // side away from the package (Blender's skid centre 6, 14 is Unity -6, -14).
+                if (id == "fuel_gas_skid")
+                {
+                    target = new Vector3(-6f, asset.GroundY + 1.6f, -14f);
+                    radius = 6.5f;
+                    float off = Mathf.DeltaAngle(20f, yaw);
+                    if (Mathf.Abs(off) > 50f) yaw = 20f + Mathf.Sign(off) * 40f;
+                }
                 orbit.FlyTo(target, yaw, Mathf.Clamp(orbit.pitch, 14f, 32f), orbit.FitDistance(radius, 1.5f));
             }
         }
