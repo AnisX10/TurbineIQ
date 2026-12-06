@@ -33,6 +33,7 @@ namespace TurbineIQ
         StackPlume plume;
         GasPathFlow gasPath;
         FuelGasFlow fuelFlow;
+        GeneratorRotor generatorRotor;
         WalkController walker;
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         string selected;
@@ -143,6 +144,7 @@ namespace TurbineIQ
             plume = StackPlume.Create(new Vector3(outlet.x, top + 0.2f, outlet.z), radius, plumeMaterial);
             plume.transform.SetParent(transform, true);
             fuelFlow = FuelGasFlow.Create(transform, plumeMaterial);
+            generatorRotor = GeneratorRotor.Create(transform);
         }
 
         void BindParts()
@@ -432,6 +434,7 @@ namespace TurbineIQ
                 if (parts != null) parts.Drive(SiteModel.IsRunning(latest));
                 if (gasPath != null) gasPath.Drive(latest);
                 if (fuelFlow != null) fuelFlow.Drive(latest);
+                if (generatorRotor != null) generatorRotor.Drive(SiteModel.IsRunning(latest));
                 if (screens != null) screens.Render(link.State, open, link.ActiveMode == LinkMode.Replay);
             }
 
