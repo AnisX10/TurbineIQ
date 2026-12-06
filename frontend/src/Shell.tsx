@@ -11,6 +11,7 @@ import {
   CircleX,
   Ellipsis,
   Gauge,
+  GraduationCap,
   Monitor,
   Moon,
   Radio,
@@ -25,6 +26,7 @@ import { Sheet } from './components/ui/Sheet'
 
 const NAV_ITEMS: Array<{ page: RoutePage; label: string; mobileLabel: string; icon: LucideIcon }> = [
   { page: 'live', label: 'Live twin', mobileLabel: 'Live', icon: Radio },
+  { page: 'instructor', label: 'Instructor', mobileLabel: 'Train', icon: GraduationCap },
   { page: 'overview', label: 'Synthetic demo', mobileLabel: 'Demo', icon: Gauge },
   { page: 'components', label: 'Components', mobileLabel: 'Parts', icon: Box },
   { page: 'evidence', label: 'Evidence', mobileLabel: 'Evidence', icon: BookOpenText },
@@ -281,6 +283,7 @@ export function PageHeader({
   useDismissOnOutside(overflowOpen, close, root)
   const titles: Record<RoutePage, string> = {
     live: 'Live twin',
+    instructor: 'Instructor station',
     overview: 'Synthetic demo',
     components: 'Turbine components',
     evidence: 'Evidence',
@@ -290,7 +293,7 @@ export function PageHeader({
   return (
     <header className="page-header">
       <div className="page-heading-copy">
-        <div className="page-context">{page === 'live' ? 'GE 6B.03 twin · plant simulator' : 'GE 6B.03 reference · Synthetic'}</div>
+        <div className="page-context">{page === 'live' ? 'GE 6B.03 twin · plant simulator' : page === 'instructor' ? 'Training · plant simulator' : 'GE 6B.03 reference · Synthetic'}</div>
         <h1>{titles[page]}</h1>
       </div>
       <div className="page-header-actions">
@@ -298,13 +301,13 @@ export function PageHeader({
         <button
           className="boundary-chip"
           type="button"
-          aria-label={`${page === 'live' ? 'Plant simulator' : `Synthetic · seed ${seed}`}; open model boundary`}
+          aria-label={`${page === 'live' || page === 'instructor' ? 'Plant simulator' : `Synthetic · seed ${seed}`}; open model boundary`}
           aria-haspopup="dialog"
           aria-expanded={boundaryOpen}
           aria-controls="boundary-sheet"
           onClick={onBoundary}
         >
-          {page === 'live' ? 'Plant simulator' : `Synthetic · seed ${seed}`}
+          {page === 'live' || page === 'instructor' ? 'Plant simulator' : `Synthetic · seed ${seed}`}
         </button>
         <div className="header-overflow-anchor" ref={root}>
           <button

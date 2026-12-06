@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from turbineiq.agent import TurbineAssistant
 from turbineiq.api.live import build_live, create_router
+from turbineiq.api.training import build_training, create_training_router
 from turbineiq.rag import DocumentChunk, load_document_path, search_documents
 from turbineiq.synthetic import SCENARIOS
 from turbineiq.twin import create_synthetic_twin
@@ -49,6 +50,10 @@ app.include_router(
         LIVE_BRIDGE.operate if LIVE_BRIDGE else None,
     )
 )
+TRAINING_STATE, TRAINING_BRIDGE = build_training(LIVE_STATE)
+app.include_router(
+    create_training_router(TRAINING_STATE, TRAINING_BRIDGE.control if TRAINING_BRIDGE else None)
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -82,6 +87,7 @@ def health() -> dict[str, str | bool]:
         "synthetic_only": True,
         "industrial_connection": False,
         "live_twin": LIVE_BRIDGE is not None,
+        "training": TRAINING_BRIDGE is not None,
     }
 
 
