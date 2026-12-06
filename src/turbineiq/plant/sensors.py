@@ -31,6 +31,9 @@ TAGS: dict[str, TagSpec] = {
 }
 
 
+FAULT_MODES = ("drift", "stuck")
+
+
 @dataclass
 class SensorModel:
     """Adds seeded Gaussian noise and optional slow drift to true values."""
@@ -46,9 +49,30 @@ class SensorModel:
             raise ValueError(f"unknown tags in drift: {sorted(unknown)}")
         self._rng = np.random.default_rng(self.seed)
         self._elapsed_h = 0.0
+        # Instrument faults started during a run (training scenarios): tag ->
+        # [mode, start hour, drift per hour, value held by a stuck sensor].
+        self._faults: dict[str, list] = {}
 
     def tick(self, hours: float) -> None:
         self._elapsed_h += hours
+
+    def set_fault(self, tag: str, mode: str, rate_per_h: float = 0.0) -> None:
+        """From now on, ``tag`` drifts by ``rate_per_h`` or sticks at its next reading."""
+
+        if tag not in TAGS:
+            raise ValueError(f"unknown tag {tag!r}")
+        if mode not in FAULT_MODES:
+            raise ValueError(f"fault mode must be one of {FAULT_MODES}")
+        self._faults[tag] = [mode, self._elapsed_h, float(rate_per_h), None]
+
+    def clear_fault(self, tag: str) -> None:
+        """The instrument is repaired: readings are true values plus noise again."""
+
+        self._faults.pop(tag, None)
+
+    @property
+    def faults(self) -> tuple[str, ...]:
+        return tuple(sorted(self._faults))
 
     def measure(self, true_values: dict[str, float]) -> dict[str, float]:
         """Measure every tag; all true values must be present."""
@@ -72,5 +96,17 @@ class SensorModel:
             sigma = spec.noise_std * abs(value) if spec.relative else spec.noise_std
             drifting_h = max(self._elapsed_h - self.drift_start_h, 0.0)
             drift = self.drift_per_hour.get(tag, 0.0) * drifting_h
-            readings[tag] = value + drift + float(self._rng.normal(0.0, sigma))
+            # Noise is drawn for every tag measured, faulty or not, so a fault does not
+            # shift the noise of the other tags.
+            reading = value + drift + float(self._rng.normal(0.0, sigma))
+            fault = self._faults.get(tag)
+            if fault is not None:
+                mode, started_h, rate, held = fault
+                if mode == "drift":
+                    reading += rate * (self._elapsed_h - started_h)
+                else:
+                    if held is None:
+                        fault[3] = held = reading
+                    reading = held
+            readings[tag] = reading
         return readings

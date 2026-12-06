@@ -167,10 +167,16 @@ class _Track:
     integral: float = 0.0  # USD lost since `since`
     last_time: datetime | None = None
     recent: deque = field(default_factory=lambda: deque())
+    # When the advisor starts on a unit already in service: the last action's
+    # time, with the loss taken to have grown linearly from zero since then.
+    assumed_since: datetime | None = None
 
     def add(self, time: datetime, loss_rate: float, smoothing_h: float) -> float:
         if self.since is None:
             self.since = time
+            if self.assumed_since is not None and self.assumed_since < time:
+                self.since = self.assumed_since
+                self.integral = loss_rate * (time - self.since).total_seconds() / 3600 / 2
         if self.last_time is not None:
             self.integral += loss_rate * (time - self.last_time).total_seconds() / 3600
         self.last_time = time
@@ -245,6 +251,18 @@ class MaintenanceAdvisor:
             self._filter_done_at = time
             self._filter.reset(time)
 
+    def assume_history(self, kind: str, since: datetime) -> None:
+        """The unit was last washed (or its filter changed) at ``since``, before the advisor started.
+
+        Without this, an advisor started on a fouled unit counts the losses from its first
+        estimate only, and the average-cost rule waits as if the unit had just been washed.
+        """
+
+        if kind not in (WASH, FILTER):
+            raise ValueError(f"unknown maintenance kind {kind!r}")
+        track = self._wash if kind == WASH else self._filter
+        track.assumed_since = since
+
     def on_decision(self, kind: str, approved: bool) -> None:
         if not approved:
             self._pending.discard(kind)
@@ -289,6 +307,7 @@ class MaintenanceAdvisor:
             "wash_score_usd": round(wash_score, 0),
             "wash_cost_usd": round(wash_cost, 0),
             "filter_loss_rate_usd_h": round(filter_smooth, 2),
+            "filter_loss_since_last_usd": round(self._filter.integral, 0),
             "filter_score_usd": round(filter_score, 0),
             "filter_cost_usd": round(filter_cost, 0),
             "filter_dp_mbar": round(tags["FILTER_DP"], 1),

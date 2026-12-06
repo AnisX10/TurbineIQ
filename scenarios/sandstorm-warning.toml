@@ -1,0 +1,37 @@
+# Training scenario: see docs/TRAINING.md for the format. All values are assumptions.
+id = "sandstorm-warning"
+title = "Sandstorm warning"
+teaching_point = "With loaded filters and a storm coming, change the filters before the storm rather than ride it out and trip on high pressure drop."
+briefing = "Spring on an inland desert site. The inlet filters have run about 2,700 h since their last change and the pressure drop is well above the 20 mbar alarm. Read the forecast, watch the filter house and decide if and when to change the filters."
+start = 2026-04-14T06:00:00Z
+seed = 11
+step_minutes = 30
+duration_h = 72
+speed = 240
+advisor = "hidden"
+
+[initial]
+filter_dp_mbar = 26.0
+fouling_flow = -0.008
+fouling_efficiency = -0.006
+fired_hours = 12000
+hours_since_wash = 300
+hours_since_filter_change = 2700
+
+[debrief]
+search = "filter_change"
+grid_h = 3
+
+[[events]]
+id = "forecast"
+kind = "notice"
+at_h = 1
+text = "Weather service: a sandstorm is forecast to reach the site tomorrow around noon (in about 30 h) and to last about a day and a half."
+
+[[events]]
+id = "storm"
+kind = "dust_storm"
+at_h = 30
+duration_h = 36
+multiplier = 15
+text = "The sandstorm has reached the site. Visibility is poor and dust is heavy at the air inlet."

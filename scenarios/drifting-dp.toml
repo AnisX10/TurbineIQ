@@ -1,0 +1,37 @@
+# Training scenario: see docs/TRAINING.md for the format. All values are assumptions.
+id = "drifting-dp"
+title = "Drifting ΔP transmitter"
+teaching_point = "Before spending 40,000 USD on filters, check that the high reading is real: a filter that loads ten times faster than usual, with no dust and no fall in output, points at the instrument."
+briefing = "Late spring, calm weather. The inlet filters were changed about 1,500 fired hours ago. Watch the filter pressure drop over the next three days and decide whether the filters need changing."
+start = 2026-05-20T06:00:00Z
+seed = 53
+step_minutes = 30
+duration_h = 72
+speed = 240
+advisor = "hidden"
+
+[initial]
+fouling_flow = -0.01
+fouling_efficiency = -0.007
+filter_dp_mbar = 14.0
+fired_hours = 18000
+hours_since_wash = 500
+hours_since_filter_change = 1500
+
+[debrief]
+search = "filter_change"
+grid_h = 6
+
+[[events]]
+id = "transmitter-drift"
+kind = "sensor_fault"
+at_h = 6
+tag = "FILTER_DP"
+mode = "drift"
+rate_per_h = 0.25
+
+[[events]]
+id = "technician"
+kind = "notice"
+at_h = 30
+text = "Instrument workshop: the filter ΔP transmitter on this unit was replaced last month and its calibration has not been signed off yet."

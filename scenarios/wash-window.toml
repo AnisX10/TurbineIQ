@@ -1,0 +1,45 @@
+# Training scenario: see docs/TRAINING.md for the format. All values are assumptions.
+id = "wash-window"
+title = "Choosing the wash window"
+teaching_point = "A fouled compressor is worth washing, and an 8 h wash costs least when power is cheapest: overnight, not before the evening peak."
+briefing = "High summer. The compressor has not been washed for about 1,400 fired hours and output is down. The market desk has sent tomorrow's price outlook. Decide whether to take an offline wash in the next two days, and when."
+start = 2026-07-14T06:00:00Z
+seed = 23
+step_minutes = 30
+duration_h = 48
+speed = 240
+advisor = "hidden"
+
+[initial]
+fouling_flow = -0.03
+fouling_efficiency = -0.021
+filter_dp_mbar = 12.0
+fired_hours = 15000
+hours_since_wash = 1400
+hours_since_filter_change = 1100
+
+[debrief]
+search = "offline_wash"
+grid_h = 1
+
+[[events]]
+id = "price-outlook"
+kind = "notice"
+at_h = 0
+text = "Market desk: over the next two days power sells at about twice the usual price in the evening peak (17:00 to 23:00) and at half price overnight (23:00 to 07:00)."
+
+[[events]]
+id = "evening-peak"
+kind = "price_window"
+at_h = 11
+duration_h = 6
+every_h = 24
+multiplier = 2.0
+
+[[events]]
+id = "night"
+kind = "price_window"
+at_h = 17
+duration_h = 8
+every_h = 24
+multiplier = 0.5

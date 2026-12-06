@@ -143,6 +143,11 @@ class PlantSimulator:
     offdesign: Ge6b03OffDesign | None = None
     sensors: SensorModel | None = None
     degradation: DegradationState | None = None
+    # Set by training scenarios while an event lasts (1.0 and 0.0 = no event): a
+    # multiplier on fouling and filter loading (a dust storm) and an offset on
+    # ambient temperature (a heat wave).
+    environment_multiplier: float = 1.0
+    ambient_offset_k: float = 0.0
 
     def __post_init__(self) -> None:
         if self.step_minutes <= 0:
@@ -211,12 +216,15 @@ class PlantSimulator:
             self.status = RUNNING
             self.offline_until = None
 
-        ambient_c = self.ambient.temperature_c(self.time)
+        ambient_c = self.ambient.temperature_c(self.time) + self.ambient_offset_k
         ambient_bar = self.ambient.pressure_bar
         point: OffDesignPoint | None = None
         status = self.status
         if status == RUNNING:
-            multiplier = self.rates.season_multiplier(self.time.timetuple().tm_yday)
+            multiplier = (
+                self.rates.season_multiplier(self.time.timetuple().tm_yday)
+                * self.environment_multiplier
+            )
             self.degradation = advance(self.degradation, hours, self.rates, multiplier)
             if self.degradation.filter_dp_mbar >= self.rates.filter_dp_trip_mbar:
                 self._trip()
