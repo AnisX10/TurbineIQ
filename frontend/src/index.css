@@ -15,8 +15,7 @@
   --red: #e57a6c;
   --green: #80c59d;
   --sans: "Fira Sans", "Segoe UI", system-ui, sans-serif;
-  /* taste-skill-ignore: data-terminal uses tabular monospace for engineering values and source references. */
-  --mono: "Fira Code", Consolas, monospace; /* taste-skill-ignore: monospace is the chosen face for data-terminal readouts. */
+  --mono: "Fira Code", Consolas, monospace;
   font-family: var(--sans);
   color: var(--text);
   background: var(--bg);
