@@ -14,7 +14,6 @@ data/external/
 data/documents/uploads/
 *.log
 *.blend1
-.taste-skill/inspect/
 frontend/node_modules/
 frontend/dist/
 frontend/public/models/*.glb
