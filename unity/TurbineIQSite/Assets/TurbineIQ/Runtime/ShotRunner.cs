@@ -30,7 +30,7 @@ namespace TurbineIQ
             yield return new WaitForSecondsRealtime(9f); // stream or replay loads, opening flight lands
             yield return Shot(folder, "01-overview", log);
 
-            foreach (var id in new[] { "gas_turbine", "filter_house", "exhaust_stack", "transformer", "control_room" })
+            foreach (var id in new[] { "gas_turbine", "filter_house", "exhaust_stack", "transformer", "control_room", "fuel_gas_skid", "generator", "met_mast" })
             {
                 app.Select(id, true);
                 yield return new WaitForSecondsRealtime(2.6f);
@@ -152,6 +152,15 @@ namespace TurbineIQ
             yield return new WaitForSecondsRealtime(3f);
             log.AppendLine($"filter cost: {(app.link.State.Training?.Filter == null ? "none" : app.link.State.Training.Filter.RateUsdH.ToString("0") + " USD/h")}");
             yield return Shot(folder, "t3-filter-house-cost", log);
+            // Phases 5 and 6: the fuel gas skid (flow pulses along the pipe) and the generator, with synthetic readings.
+            app.Select("fuel_gas_skid", true);
+            yield return new WaitForSecondsRealtime(3f);
+            log.AppendLine($"fuel: FUEL_P {app.link.State.Latest?.Tag("FUEL_P")?.ToString("0.00") ?? "none"}, valve {app.link.State.Latest?.Tag("FUEL_VALVE")?.ToString("0.0") ?? "none"}");
+            yield return Shot(folder, "t5-fuel-gas-skid", log);
+            app.Select("generator", true);
+            yield return new WaitForSecondsRealtime(3f);
+            log.AppendLine($"generator: GEN_AMPS {app.link.State.Latest?.Tag("GEN_AMPS")?.ToString("0") ?? "none"}, winding {app.link.State.Latest?.Tag("GEN_WINDING_T")?.ToString("0.0") ?? "none"}");
+            yield return Shot(folder, "t6-generator", log);
             app.Select(null, false);
             waited = 0f;
             while (!(app.link.State.Training?.HasDebrief ?? false) && waited < 900f) { yield return new WaitForSecondsRealtime(2f); waited += 2f; }

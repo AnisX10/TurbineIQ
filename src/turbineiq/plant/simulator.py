@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 from turbineiq.engineering.offdesign import Ge6b03OffDesign, OffDesignPoint
 
+from .auxiliary import AuxiliaryModel
 from .degradation import (
     DegradationRates,
     DegradationState,
@@ -27,7 +28,6 @@ from .degradation import (
     filter_change,
     offline_wash,
 )
-from .auxiliary import AuxiliaryModel
 from .sensors import TAGS, SensorModel
 
 ASSET_ID = "TIQ-SIM-6B03-001"

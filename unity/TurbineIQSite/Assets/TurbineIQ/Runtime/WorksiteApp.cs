@@ -32,6 +32,7 @@ namespace TurbineIQ
         Camera viewCamera;
         StackPlume plume;
         GasPathFlow gasPath;
+        FuelGasFlow fuelFlow;
         WalkController walker;
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         string selected;
@@ -141,6 +142,7 @@ namespace TurbineIQ
             foreach (var point in rim) radius = Mathf.Max(radius, new Vector2(point.x - outlet.x, point.z - outlet.z).magnitude);
             plume = StackPlume.Create(new Vector3(outlet.x, top + 0.2f, outlet.z), radius, plumeMaterial);
             plume.transform.SetParent(transform, true);
+            fuelFlow = FuelGasFlow.Create(transform, plumeMaterial);
         }
 
         void BindParts()
@@ -429,6 +431,7 @@ namespace TurbineIQ
                 if (plume != null) plume.Drive(SiteModel.IsRunning(latest), latest?.Tag("TTXM"));
                 if (parts != null) parts.Drive(SiteModel.IsRunning(latest));
                 if (gasPath != null) gasPath.Drive(latest);
+                if (fuelFlow != null) fuelFlow.Drive(latest);
                 if (screens != null) screens.Render(link.State, open, link.ActiveMode == LinkMode.Replay);
             }
 
