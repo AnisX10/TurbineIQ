@@ -27,6 +27,7 @@ from .degradation import (
     filter_change,
     offline_wash,
 )
+from .auxiliary import AuxiliaryModel
 from .sensors import TAGS, SensorModel
 
 ASSET_ID = "TIQ-SIM-6B03-001"
@@ -164,6 +165,7 @@ class PlantSimulator:
         self.status = RUNNING
         self.offline_until: datetime | None = None
         self.load_setpoint_mw: float | None = None  # None = base load
+        self.auxiliary = AuxiliaryModel()  # synthetic fuel gas and generator readings
 
     # -- commands -------------------------------------------------------------
 
@@ -240,6 +242,11 @@ class PlantSimulator:
                 status = SOLVER_FAULT
 
         truth_tags = self._true_tags(ambient_c, ambient_bar, point)
+        truth_tags.update(
+            self.auxiliary.step(
+                hours, ambient_c, truth_tags.get("FUEL_FLOW"), truth_tags.get("DWATT")
+            )
+        )
         readings = self.sensors.measure_subset(truth_tags)
         telemetry = Telemetry(self.time, self.asset_id, self.seq, status, readings)
         truth = TruthRecord(
