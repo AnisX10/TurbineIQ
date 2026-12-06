@@ -39,7 +39,7 @@ namespace TurbineIQ
         public static readonly string[] Order =
         {
             "filter_house", "gas_turbine", "generator", "exhaust_stack",
-            "transformer", "fuel_gas_skid", "control_room", "met_mast",
+            "transformer", "fuel_gas_skid", "lube_oil_coolers", "pipe_rack", "control_room", "met_mast",
         };
 
         /// <summary>
@@ -186,18 +186,35 @@ namespace TurbineIQ
             AddSynthetic(generator, latest, "GEN_WINDING_T", "Stator winding", 1, "°C");
             AddSynthetic(generator, latest, "GEN_BRG_T", "Bearing metal", 1, "°C");
 
-            var stack = Make("exhaust_stack", "Exhaust stack", "Simple-cycle exhaust. Exhaust temperature rises as the hot section and compressor degrade.", turbineTone, running ? "Exhausting" : "No flow");
+            var stack = Make("exhaust_stack", "Exhaust stack", "Simple-cycle exhaust with a silencer. Exhaust temperature rises as the hot section and compressor degrade; the heat haze over the outlet follows it.", turbineTone, running ? "Exhausting" : "No flow");
             AddTag(stack, latest, "TTXM", 1, "°C");
+            AddTag(stack, latest, "AMB_T", 1, "°C");
+            var ttxm = latest?.Tag("TTXM");
+            var ambient = latest?.Tag("AMB_T");
+            if (running && ttxm != null && ambient != null)
+                stack.Values.Add(new SiteValue("Rise over ambient", $"{Number(ttxm.Value - ambient.Value, 0)} K"));
 
             var transformer = Make("transformer", "Step-up transformer", "Exports the generator output to the grid.", Tone.Nominal, running ? "Exporting" : "Not exporting");
             AddTag(transformer, latest, "DWATT", 2, "MW");
             AddSynthetic(transformer, latest, "GEN_KV", "Low-voltage side", 2, "kV");
+            AddSynthetic(transformer, latest, "GEN_AMPS", "Low-voltage current", 0, "A");
 
             var fuel = Make("fuel_gas_skid", "Fuel gas skid", "Filters, heats and meters the pipeline gas, then the control valve sets the flow to the combustors. Readings other than flow are synthetic, derived from the operating point.", Tone.Nominal, running ? "Supplying" : "Isolated");
             AddTag(fuel, latest, "FUEL_FLOW", 3, "kg/s");
             AddSynthetic(fuel, latest, "FUEL_P", "Supply pressure", 2, "bar g");
             AddSynthetic(fuel, latest, "FUEL_T", "Gas after heater", 1, "°C");
             AddSynthetic(fuel, latest, "FUEL_VALVE", "Control valve", 1, "% open");
+
+            var coolers = Make("lube_oil_coolers", "Lube oil coolers", "Air-cooled coolers for the oil that feeds the turbine, load gear and generator bearings. The fans hold the oil at its set point until the afternoon heat leaves them no margin. Readings are synthetic, derived from the operating point and the ambient.",
+                Tone.Nominal, running ? "Fans running" : "Fans stopped");
+            AddSynthetic(coolers, latest, "LUBE_OIL_T", "Oil header", 1, "°C");
+            AddTag(coolers, latest, "AMB_T", 1, "°C");
+            AddSynthetic(coolers, latest, "GEN_BRG_T", "Generator bearing metal", 1, "°C");
+
+            var rack = Make("pipe_rack", "Pipe rack", "Carries the fuel gas line from the skid to the package, with the lube oil and instrument air lines (illustrative routing).",
+                Tone.Nominal, running ? "Gas flowing" : "No gas flow");
+            AddTag(rack, latest, "FUEL_FLOW", 3, "kg/s");
+            AddSynthetic(rack, latest, "FUEL_P", "Gas line pressure", 2, "bar g");
 
             var control = Make("control_room", "Control room and twin", "Unit control plus the twin services. Twin commands reach the plant simulator only.",
                 alarm ? Tone.Alert : Tone.Nominal, alarm ? "Sensor check failed" : streamOpen ? "Twin connected" : "Twin stream closed");

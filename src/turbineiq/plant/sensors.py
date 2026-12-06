@@ -39,12 +39,23 @@ TAGS: dict[str, TagSpec] = {
     "GEN_PF": TagSpec("-", "Generator power factor (synthetic)", 0.002),
     "GEN_WINDING_T": TagSpec("degC", "Generator stator winding temperature (synthetic)", 0.5),
     "GEN_BRG_T": TagSpec("degC", "Generator bearing metal temperature (synthetic)", 0.4),
+    "LUBE_OIL_T": TagSpec("degC", "Lube oil header temperature after the coolers (synthetic)", 0.3),
 }
 
 # Measured with a random stream of their own, so adding them leaves every other tag's
 # readings (and every seeded result built on them) exactly as before.
 AUX_TAGS = frozenset(
-    ("FUEL_P", "FUEL_T", "FUEL_VALVE", "GEN_KV", "GEN_AMPS", "GEN_PF", "GEN_WINDING_T", "GEN_BRG_T")
+    (
+        "FUEL_P",
+        "FUEL_T",
+        "FUEL_VALVE",
+        "GEN_KV",
+        "GEN_AMPS",
+        "GEN_PF",
+        "GEN_WINDING_T",
+        "GEN_BRG_T",
+        "LUBE_OIL_T",
+    )
 )
 
 

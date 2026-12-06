@@ -8,6 +8,8 @@ import pytest
 
 from turbineiq.plant.auxiliary import (
     HEATER_SETPOINT_C,
+    LUBE_COOLER_APPROACH_K,
+    LUBE_OIL_SETPOINT_C,
     PIPELINE_BARG,
     POWER_FACTOR,
     AuxiliaryModel,
@@ -55,3 +57,14 @@ def test_adding_auxiliary_tags_leaves_the_other_readings_unchanged():
 def test_auxiliary_tags_are_labelled_synthetic():
     for tag in AUX_TAGS:
         assert "(synthetic)" in TAGS[tag].description
+
+
+def test_lube_oil_holds_its_set_point_until_the_ambient_is_too_hot():
+    mild = AuxiliaryModel().step(1.0, 25.0, 2.4, 38.0)
+    hot = AuxiliaryModel().step(1.0, 50.0, 2.4, 38.0)
+    assert mild["LUBE_OIL_T"] == pytest.approx(LUBE_OIL_SETPOINT_C)
+    assert hot["LUBE_OIL_T"] == pytest.approx(50.0 + LUBE_COOLER_APPROACH_K)
+    model = AuxiliaryModel()
+    model.step(1.0, 25.0, 2.4, 38.0)
+    cooling = model.step(1.0, 25.0, None, None)["LUBE_OIL_T"]
+    assert 25.0 < cooling < LUBE_OIL_SETPOINT_C

@@ -1,4 +1,4 @@
-"""Synthetic readings for the fuel gas skid and the generator.
+"""Synthetic readings for the fuel gas skid, the generator and the lube oil coolers.
 
 The simulator's physics stops at the gas turbine: fuel mass flow in, net output
 out. The fuel gas skid and the generator still need something to show, so
@@ -25,6 +25,13 @@ Generator (air-cooled, two-pole, behind the load gear):
 * ``GEN_WINDING_T`` and ``GEN_BRG_T``: ambient plus a rise with the square of
   the load (windings) or with speed and load (bearings), reached through a
   first-order lag, so they climb after a start and cool during an outage.
+
+Lube oil system (shared by the turbine, load gear and generator bearings):
+
+* ``LUBE_OIL_T``  oil header temperature after the air-cooled coolers: their
+  fans hold it at the set point while the ambient leaves room, and it runs
+  above the set point on the hottest afternoons (the coolers' approach to
+  ambient). Offline, the oil drifts toward ambient.
 """
 
 from __future__ import annotations
@@ -45,6 +52,9 @@ WINDING_RISE_K = 62.0  # at rated current, above cooling air
 BEARING_RISE_K = 38.0  # at full speed and rated load, above ambient
 THERMAL_TAU_H = 1.2
 FUEL_HEATER_TAU_H = 0.5
+LUBE_OIL_SETPOINT_C = 54.0
+LUBE_COOLER_APPROACH_K = 9.0  # the coolers can't take the oil closer than this to ambient
+LUBE_OIL_TAU_H = 0.6
 
 
 @dataclass
@@ -54,6 +64,7 @@ class AuxiliaryModel:
     winding_c: float | None = None
     bearing_c: float | None = None
     fuel_c: float | None = None
+    lube_c: float | None = None
 
     def step(
         self, hours: float, ambient_c: float, fuel_kg_s: float | None, output_mw: float | None
@@ -78,6 +89,11 @@ class AuxiliaryModel:
         values["FUEL_T"] = self.fuel_c
         values["GEN_WINDING_T"] = self.winding_c
         values["GEN_BRG_T"] = self.bearing_c
+        lube_target = (
+            max(LUBE_OIL_SETPOINT_C, ambient_c + LUBE_COOLER_APPROACH_K) if running else ambient_c
+        )
+        self.lube_c = _lag(self.lube_c, lube_target, hours, LUBE_OIL_TAU_H)
+        values["LUBE_OIL_T"] = self.lube_c
         if not running:
             return values  # valve shut, generator off the bus: nothing to read
 
