@@ -402,7 +402,10 @@ def export(out_dir: Path, samples: int, scale: float) -> None:
     body = ex.join(list(ws.collection(SKID).objects), "fgs_body")
     shell = ex.join(list(ws.collection(SHELL).objects), "gen_shell")
     rotor = ex.join(list(ws.collection(ROTOR).objects), "gen_rotor")
-    # The rotor's origin on the shaft axis at its axial centre, so Unity spins it in place.
+    # The rotor's origin on the shaft axis at its axial centre, so Unity spins it in place. The join keeps the
+    # first part's rotation (a cylinder turned onto x), so bake the transform into the mesh first.
+    ex._select_only([rotor])
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
     xs = [(rotor.matrix_world @ Vector(c)).x for c in rotor.bound_box]
     pivot = Vector(((min(xs) + max(xs)) / 2, 0.0, AXIS_Z))
     rotor.data.transform(Matrix.Translation(-pivot))
