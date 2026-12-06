@@ -24,6 +24,10 @@ Ground rules for every phase:
 | 1. Control room | Enterable building, doors, six live screens, unit control (base load, 22 to 60 MW set point) | `152ee63` |
 | 2. Gas turbine package | Walk-in enclosure, three doors, walkways and lamps, live readings by section, offline wash from the compressor | `bb1841a` |
 | 3. Inlet filter house | Stair tower, walk-in filter house, filters that darken with ΔP, filter change from the filter house | `c08f39e` |
+| 4a. Scenario engine and debrief | Five scenarios, session runner on its own asset, shadow advisor, cached references, debrief (JSON and Markdown) | `aa3e7f7` |
+| 4b. Training API and instructor page | `/api/training/*`, Instructor page in the React app, checked end to end | `8c42147` |
+| 4c. Unity training mode | Training panel, notices, cost of waiting, debrief panel (code; PC build and review shots pending) | `c3d55d6` |
+| 5 and 6 (data and viewer) | Synthetic fuel gas and generator tags, fuel flow along the skid, inspector readings (3D models not rebuilt yet) | `93fa951`, `e90f6b1` |
 
 ## Phase 2: gas turbine package, full access (done)
 
@@ -59,6 +63,14 @@ back to clean (5.81 to 5.00 mbar); a second change during the outage was refused
   the sensor noise. On the live twin, after weeks of loading, the drop and the filters going back to white are clear.
 
 ## Phase 4: training scenarios and instructor station
+
+**Status (6 Dec):** 4a and 4b done: 41 tests, plus a slow check (`TURBINEIQ_SLOW=1`) that a good set of decisions
+beats a poor one in all five scenarios (it passes). The session ran end to end against a local broker, runner and API.
+4c is written; its PC build and review shots are pending. `docs/TRAINING.md` covers running, scoring and writing
+scenarios. Changes from the plan below: the scenarios as written differ in detail from the first-set table (see
+`docs/TRAINING.md` for the shipped values); the Unity panel shows the briefing, and the teaching point only in the
+debrief, so it does not give the answer away. Finding: on the drifting ΔP transmitter, the twin's advisor changes
+good filters and finishes about 26,000 USD behind doing nothing, which is the scenario's lesson.
 
 **Goal:** turn the worksite into a decision trainer. An instructor picks a scenario and runs it; a trainee walks the
 site, reads the plant and decides when to wash, change filters or change load; at the end a debrief prices every
@@ -149,6 +161,12 @@ judgement against the economics.
 
 ## Phase 5: fuel gas skid
 
+**Status (6 Dec):** decision taken: synthetic tags (Anis, 6 Dec). `FUEL_P`, `FUEL_T` and `FUEL_VALVE` are derived from
+the operating point in `plant/auxiliary.py`, labelled synthetic, measured on their own random stream so existing
+results are unchanged. In Unity the skid inspector shows them and fuel gas pulses run along the header, riser and pipe
+to the package at a speed set by fuel flow. Still to do: a detailed skid model (meter run, control and stop valves)
+in Blender; the existing worksite skid is used meanwhile.
+
 **Goal:** follow the fuel from the skid into the combustors.
 
 - **3D:** skid with filter separators, the gas heater, the flow meter run and the control and stop valves, with
@@ -164,6 +182,10 @@ judgement against the economics.
 - **Size:** about one day, plus about half a day if new simulator tags are added.
 
 ## Phase 6: generator
+
+**Status (6 Dec):** synthetic `GEN_KV`, `GEN_AMPS`, `GEN_PF`, `GEN_WINDING_T`, `GEN_BRG_T` in the simulator and the
+generator inspector (the transformer shows the low-voltage side). Still to do: the enclosure with door, rotor and stator
+model, and the rotor turning with the shaft.
 
 **Goal:** see the power leave the site.
 
