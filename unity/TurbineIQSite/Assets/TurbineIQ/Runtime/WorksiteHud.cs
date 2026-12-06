@@ -67,6 +67,8 @@ namespace TurbineIQ
         int toastedNotices = -1;
         string toastedSession;
         string renderedOps = "";
+        ScrollView sideScroll;
+        string revealedCostFor;  // the selection whose cost of waiting was last scrolled into view
         VisualElement detail, detailBody, healthPanel, alarmPanel, recsPanel, recsList;
         Label detailTitle, detailRole, detailStatus, alarmText;
         VisualElement detailDot;
@@ -196,6 +198,7 @@ namespace TurbineIQ
             side = Box(root, "side");
             side.pickingMode = PickingMode.Ignore;
             var scroll = Add(side, new ScrollView(ScrollViewMode.Vertical), "side-scroll");
+            sideScroll = scroll;
             // A slim scrollbar appears only when the column is taller than the screen, so it's clear there is more below.
             scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
             scroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
@@ -603,7 +606,7 @@ namespace TurbineIQ
             renderedOps = signature;
             detailOps.Clear();
             detailOps.style.display = kind == null ? DisplayStyle.None : DisplayStyle.Flex;
-            if (kind == null) return;
+            if (kind == null) { revealedCostFor = null; return; }
             string title = kind == "offline_wash" ? "Offline compressor wash" : "Inlet filter change";
             Text(detailOps, "OPERATE", "panel-title");
             if (cost != null) RenderWaitingCost(kind, cost);
@@ -624,6 +627,13 @@ namespace TurbineIQ
             Text(box, $"Lost margin from {track}: {Usd(cost.RateUsdH)}/h now, {Usd(cost.SinceLastUsd)} since the last " +
                 (kind == "offline_wash" ? "wash" : "filter change") + $". Acting costs about {Usd(cost.ActionUsd)} including the outage.", "rec-why");
             Text(box, "The twin's own figures with placeholder prices. The decision is yours.", "faint").style.whiteSpace = WhiteSpace.Normal;
+            // On a new selection, bring the cost into view once (the inspector above it can fill the screen);
+            // later updates leave the trainee's scroll position alone.
+            if (revealedCostFor != selected)
+            {
+                revealedCostFor = selected;
+                box.schedule.Execute(() => sideScroll?.ScrollTo(box)).ExecuteLater(50);
+            }
         }
 
         static string Usd(double value) => value.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + " USD";

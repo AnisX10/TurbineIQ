@@ -142,6 +142,10 @@ namespace TurbineIQ
             while (app.link.State.Training == null && waited < 120f) { yield return new WaitForSecondsRealtime(1f); waited += 1f; }
             var t = app.link.State.Training;
             log.AppendLine(t == null ? "training: no session seen in 120 s" : $"training: {t.Title}, {t.Trainee}, {t.State}, {t.Notices.Count} notice(s)");
+            // Wait for the first readings and costs, so the panels are not shot empty.
+            waited = 0f;
+            while (waited < 120f && (app.link.State.Latest?.Tag("FUEL_P") == null || app.link.State.Training?.Wash == null))
+            { yield return new WaitForSecondsRealtime(1f); waited += 1f; }
             yield return new WaitForSecondsRealtime(4f);
             yield return Shot(folder, "t1-banner", log);
             app.Select("gt_compressor", true);

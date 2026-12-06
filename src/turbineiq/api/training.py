@@ -45,7 +45,10 @@ from turbineiq.training.session import (
 )
 
 _log = logging.getLogger(__name__)
-REPLY_TIMEOUT_S = 10.0
+REPLY_TIMEOUT_S = 30.0
+# Starting builds the plant model, and a control that lands mid-step waits for the step
+# (the advisor makes one take about a second on a laptop, longer at full CPU).
+START_TIMEOUT_S = 120.0
 
 
 class TrainingState:
@@ -213,7 +216,8 @@ class TrainingBridge:
             qos=1,
         )
         _log.info("instructor %s by %s", control.get("action"), control.get("by"))
-        if not done.wait(REPLY_TIMEOUT_S):
+        timeout = START_TIMEOUT_S if control.get("action") == "start" else REPLY_TIMEOUT_S
+        if not done.wait(timeout):
             self.state.reply(request_id)
             raise TimeoutError("no answer from the training runner; is it running?")
         reply = self.state.reply(request_id) or {}
