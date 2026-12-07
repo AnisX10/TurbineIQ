@@ -4,7 +4,7 @@ TurbineIQ is a local-first prototype for exploring a **simplified, single-shaft,
 
 This is an educational and analytical prototype. It is not an OEM performance model, maintenance authorization system, or control system.
 
-**Roadmap: from shadow to real twin.** Since 29 November 2026 the project is moving from a synthetic shadow to a real digital twin of a GE 6B.03-class unit. The twin is recalibrated to sensor data, estimates component health, predicts, and closes the loop on a separate plant simulator. On real data it will be advisory only. Phase 1 adds a real-gas TESPy gas-path model calibrated to the public 6B.03 catalog rating, plus a local Docker environment. See the [real-twin roadmap](docs/REAL_TWIN_ROADMAP.md) and [6B.03 calibration](docs/GE_6B03_CALIBRATION.md). The live twin page and the recorded-data replay are described in [LIVE_TWIN.md](docs/LIVE_TWIN.md).
+**Roadmap: from shadow to real twin.** Since 29 November 2026 the project is moving from a synthetic shadow to a real digital twin of a GE 6B.03-class unit. The twin is recalibrated to sensor data, estimates component health, predicts, and closes the loop on a separate plant simulator. On real data it will be advisory only. Phase 1 adds a real-gas TESPy gas-path model calibrated to the public 6B.03 catalog rating, plus a local Docker environment. See the [real-twin roadmap](docs/REAL_TWIN_ROADMAP.md) and [6B.03 calibration](docs/GE_6B03_CALIBRATION.md). The live twin page and the recorded-data replay are described in [LIVE_TWIN.md](docs/LIVE_TWIN.md). How the twin does on five years of real public turbine data is in [REAL_DATA_CHECK.md](docs/REAL_DATA_CHECK.md).
 
 ## Scope boundaries
 
