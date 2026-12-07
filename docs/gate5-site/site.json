@@ -1,0 +1,7 @@
+{
+  "filter_clean_dp_mbar": 4.02,
+  "filter_change_dp_mbar": 5.57,
+  "filter_loading_mbar_per_1000h": 0.207,
+  "name": "UCI 551 filter on the simulated 6B.03",
+  "notes": "Filter values from the UCI 551 history only. No inlet cooler or isotherm: the simulated plant has neither."
+}
