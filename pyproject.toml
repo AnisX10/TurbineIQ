@@ -4,8 +4,18 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "turbineiq"
-version = "0.6.0"
-description = "A local-first, synthetic-data gas-turbine engineering assistant prototype."
+version = "0.7.0"
+description = "Physics-based digital twin and predictive maintenance for industrial gas turbines."
+license = { file = "LICENSE" }
+authors = [{ name = "AnisX10" }]
+keywords = ["digital twin", "gas turbine", "predictive maintenance", "asset performance management", "kalman filter"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering",
+]
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -20,6 +30,10 @@ dependencies = [
   "filterpy>=1.4.5,<3",
 ]
 
+[project.urls]
+Repository = "https://github.com/AnisX10/TurbineIQ"
+Documentation = "https://github.com/AnisX10/TurbineIQ/tree/main/docs"
+
 [project.optional-dependencies]
 cloud = ["openai>=1.70,<3", "python-dotenv>=1.0,<2"]
 twin = ["paho-mqtt>=2,<3", "psycopg[binary]>=3.2,<4"]
@@ -33,9 +47,12 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 
 [tool.ruff]
-line-length = 100
+line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B"]
 
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]

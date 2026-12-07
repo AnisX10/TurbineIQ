@@ -14,6 +14,12 @@ namespace TurbineIQ
         IEnumerator Start()
         {
             var args = Environment.GetCommandLineArgs();
+            int training = Array.IndexOf(args, "-tiq-training-shots");
+            if (training >= 0 && training + 1 < args.Length)
+            {
+                yield return TrainingShots(GetComponent<WorksiteApp>(), args[training + 1]);
+                yield break;
+            }
             int index = Array.IndexOf(args, "-tiq-shots");
             if (index < 0 || index + 1 >= args.Length) yield break;
             var folder = args[index + 1];
@@ -24,7 +30,7 @@ namespace TurbineIQ
             yield return new WaitForSecondsRealtime(9f); // stream or replay loads, opening flight lands
             yield return Shot(folder, "01-overview", log);
 
-            foreach (var id in new[] { "gas_turbine", "filter_house", "exhaust_stack", "transformer", "control_room" })
+            foreach (var id in new[] { "gas_turbine", "filter_house", "exhaust_stack", "transformer", "control_room", "fuel_gas_skid", "generator", "met_mast" })
             {
                 app.Select(id, true);
                 yield return new WaitForSecondsRealtime(2.6f);
@@ -118,6 +124,56 @@ namespace TurbineIQ
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;
             UnityEditor.EditorApplication.delayCall += () => UnityEditor.EditorApplication.Exit(0);
+#else
+            Application.Quit();
+#endif
+        }
+
+        /// <summary>
+        /// Training mode review shots: "TurbineIQ Worksite.exe" -tiq-api http://127.0.0.1:8003 -tiq-training-shots C:\path
+        /// with a training session started from the instructor station. The banner and notices, the cost of waiting at
+        /// the compressor and the filter house, then the debrief once the session ends (waits up to 15 min), then quits.
+        /// </summary>
+        IEnumerator TrainingShots(WorksiteApp app, string folder)
+        {
+            Directory.CreateDirectory(folder);
+            var log = new System.Text.StringBuilder();
+            float waited = 0f;
+            while (app.link.State.Training == null && waited < 120f) { yield return new WaitForSecondsRealtime(1f); waited += 1f; }
+            var t = app.link.State.Training;
+            log.AppendLine(t == null ? "training: no session seen in 120 s" : $"training: {t.Title}, {t.Trainee}, {t.State}, {t.Notices.Count} notice(s)");
+            // Wait for the first readings and costs, so the panels are not shot empty.
+            waited = 0f;
+            while (waited < 120f && (app.link.State.Latest?.Tag("FUEL_P") == null || app.link.State.Training?.Wash == null))
+            { yield return new WaitForSecondsRealtime(1f); waited += 1f; }
+            yield return new WaitForSecondsRealtime(4f);
+            yield return Shot(folder, "t1-banner", log);
+            app.Select("gt_compressor", true);
+            yield return new WaitForSecondsRealtime(3f);
+            log.AppendLine($"wash cost: {(app.link.State.Training?.Wash == null ? "none" : app.link.State.Training.Wash.RateUsdH.ToString("0") + " USD/h")}");
+            yield return Shot(folder, "t2-compressor-cost", log);
+            app.Select("filter_house", true);
+            yield return new WaitForSecondsRealtime(3f);
+            log.AppendLine($"filter cost: {(app.link.State.Training?.Filter == null ? "none" : app.link.State.Training.Filter.RateUsdH.ToString("0") + " USD/h")}");
+            yield return Shot(folder, "t3-filter-house-cost", log);
+            // Phases 5 and 6: the fuel gas skid (flow pulses along the pipe) and the generator, with synthetic readings.
+            app.Select("fuel_gas_skid", true);
+            yield return new WaitForSecondsRealtime(3f);
+            log.AppendLine($"fuel: FUEL_P {app.link.State.Latest?.Tag("FUEL_P")?.ToString("0.00") ?? "none"}, valve {app.link.State.Latest?.Tag("FUEL_VALVE")?.ToString("0.0") ?? "none"}");
+            yield return Shot(folder, "t5-fuel-gas-skid", log);
+            app.Select("generator", true);
+            yield return new WaitForSecondsRealtime(3f);
+            log.AppendLine($"generator: GEN_AMPS {app.link.State.Latest?.Tag("GEN_AMPS")?.ToString("0") ?? "none"}, winding {app.link.State.Latest?.Tag("GEN_WINDING_T")?.ToString("0.0") ?? "none"}");
+            yield return Shot(folder, "t6-generator", log);
+            app.Select(null, false);
+            waited = 0f;
+            while (!(app.link.State.Training?.HasDebrief ?? false) && waited < 900f) { yield return new WaitForSecondsRealtime(2f); waited += 2f; }
+            log.AppendLine($"debrief: {app.link.State.Training?.Verdict ?? "none after 15 min"}");
+            yield return new WaitForSecondsRealtime(2f);
+            yield return Shot(folder, "t4-debrief", log);
+            File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
 #else
             Application.Quit();
 #endif

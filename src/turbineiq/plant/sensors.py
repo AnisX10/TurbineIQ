@@ -28,7 +28,38 @@ TAGS: dict[str, TagSpec] = {
     "FUEL_FLOW": TagSpec("kg/s", "Fuel gas mass flow [from FQG]", 0.003, relative=True),
     "TTXM": TagSpec("degC", "Mean exhaust temperature [TTXM]", 1.5),
     "DWATT": TagSpec("MW", "Generator output [DWATT]", 0.002, relative=True),
+    # Synthetic auxiliary tags (plant.auxiliary): derived from the operating point so the fuel gas
+    # skid and the generator have readings to show. Illustrative, not modelled physics; no part of
+    # the twin's estimate or advice uses them.
+    "FUEL_P": TagSpec("barg", "Fuel gas supply pressure at the skid (synthetic)", 0.05),
+    "FUEL_T": TagSpec("degC", "Fuel gas temperature after the heater (synthetic)", 0.4),
+    "FUEL_VALVE": TagSpec("%", "Gas control valve position (synthetic)", 0.3),
+    "GEN_KV": TagSpec("kV", "Generator terminal voltage (synthetic)", 0.02),
+    "GEN_AMPS": TagSpec("A", "Generator stator current (synthetic)", 0.003, relative=True),
+    "GEN_PF": TagSpec("-", "Generator power factor (synthetic)", 0.002),
+    "GEN_WINDING_T": TagSpec("degC", "Generator stator winding temperature (synthetic)", 0.5),
+    "GEN_BRG_T": TagSpec("degC", "Generator bearing metal temperature (synthetic)", 0.4),
+    "LUBE_OIL_T": TagSpec("degC", "Lube oil header temperature after the coolers (synthetic)", 0.3),
 }
+
+# Measured with a random stream of their own, so adding them leaves every other tag's
+# readings (and every seeded result built on them) exactly as before.
+AUX_TAGS = frozenset(
+    (
+        "FUEL_P",
+        "FUEL_T",
+        "FUEL_VALVE",
+        "GEN_KV",
+        "GEN_AMPS",
+        "GEN_PF",
+        "GEN_WINDING_T",
+        "GEN_BRG_T",
+        "LUBE_OIL_T",
+    )
+)
+
+
+FAULT_MODES = ("drift", "stuck")
 
 
 @dataclass
@@ -45,15 +76,37 @@ class SensorModel:
         if unknown:
             raise ValueError(f"unknown tags in drift: {sorted(unknown)}")
         self._rng = np.random.default_rng(self.seed)
+        self._aux_rng = np.random.default_rng([self.seed, 1])
         self._elapsed_h = 0.0
+        # Instrument faults started during a run (training scenarios): tag ->
+        # [mode, start hour, drift per hour, value held by a stuck sensor].
+        self._faults: dict[str, list] = {}
 
     def tick(self, hours: float) -> None:
         self._elapsed_h += hours
 
+    def set_fault(self, tag: str, mode: str, rate_per_h: float = 0.0) -> None:
+        """From now on, ``tag`` drifts by ``rate_per_h`` or sticks at its next reading."""
+
+        if tag not in TAGS:
+            raise ValueError(f"unknown tag {tag!r}")
+        if mode not in FAULT_MODES:
+            raise ValueError(f"fault mode must be one of {FAULT_MODES}")
+        self._faults[tag] = [mode, self._elapsed_h, float(rate_per_h), None]
+
+    def clear_fault(self, tag: str) -> None:
+        """The instrument is repaired: readings are true values plus noise again."""
+
+        self._faults.pop(tag, None)
+
+    @property
+    def faults(self) -> tuple[str, ...]:
+        return tuple(sorted(self._faults))
+
     def measure(self, true_values: dict[str, float]) -> dict[str, float]:
         """Measure every tag; all true values must be present."""
 
-        missing = set(TAGS) - set(true_values)
+        missing = set(TAGS) - AUX_TAGS - set(true_values)
         if missing:
             raise ValueError(f"missing true values for tags: {sorted(missing)}")
         return self.measure_subset(true_values)
@@ -72,5 +125,18 @@ class SensorModel:
             sigma = spec.noise_std * abs(value) if spec.relative else spec.noise_std
             drifting_h = max(self._elapsed_h - self.drift_start_h, 0.0)
             drift = self.drift_per_hour.get(tag, 0.0) * drifting_h
-            readings[tag] = value + drift + float(self._rng.normal(0.0, sigma))
+            # Noise is drawn for every tag measured, faulty or not, so a fault does not
+            # shift the noise of the other tags.
+            rng = self._aux_rng if tag in AUX_TAGS else self._rng
+            reading = value + drift + float(rng.normal(0.0, sigma))
+            fault = self._faults.get(tag)
+            if fault is not None:
+                mode, started_h, rate, held = fault
+                if mode == "drift":
+                    reading += rate * (self._elapsed_h - started_h)
+                else:
+                    if held is None:
+                        fault[3] = held = reading
+                    reading = held
+            readings[tag] = reading
         return readings

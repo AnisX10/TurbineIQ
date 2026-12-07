@@ -69,6 +69,7 @@ class LiveState:
         self.recommendations: dict[int, dict] = {}
         self.acks: deque[dict] = deque(maxlen=50)
         self.operations: deque[dict] = deque(maxlen=50)
+        self.training: dict | None = None  # a training session's trainee view (training API only)
         self.connected = False
         self._lock = threading.Lock()
         self._listeners: list[asyncio.Queue] = []
@@ -146,6 +147,14 @@ class LiveState:
             self.operations.append(operation)
         self._publish("operation", operation)
 
+    def on_training(self, view: dict) -> None:
+        """A training session's state or debrief, as the trainee may see it."""
+
+        if view.get("type") == "state":
+            with self._lock:
+                self.training = view
+        self._publish("training", view)
+
     # -- outputs ------------------------------------------------------------------
 
     def snapshot(self) -> dict[str, Any]:
@@ -160,6 +169,7 @@ class LiveState:
                 ),
                 "acks": list(self.acks),
                 "operations": list(self.operations),
+                "training": self.training,
                 "simulator_only": True,
             }
 

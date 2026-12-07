@@ -1,6 +1,7 @@
 """Gate 5: does the twin's maintenance advice beat a fixed calendar?
 
     python -m turbineiq.validation.gate5 [--days 365] [--seeds 4] [--out data/generated/gate5]
+                                         [--site site.json]
 
 Finished runs are appended to ``<out>/runs.jsonl``; a rerun skips them, so
 an interrupted run can simply be started again.
@@ -57,6 +58,7 @@ from turbineiq.plant.sensors import SensorModel
 from turbineiq.plant.simulator import FILTER_TRIP, RUNNING, PlantSimulator
 from turbineiq.twin.advisor import FILTER, WASH, Economics, LossModel, MaintenanceAdvisor
 from turbineiq.twin.estimator import HealthEstimator
+from turbineiq.twin.site import SiteProfile
 
 STEP_H = 4
 BASELINE_SAMPLES = 12  # 48 h at 4 h steps
@@ -68,11 +70,15 @@ PART_LOAD_MW = 30.0
 PART_LOAD_END_HOURS = (0, 4, 8)
 
 
-def plant_rates(environment: str, seed: int) -> DegradationRates:
-    """This seed's plant: nominal rates scaled by seeded draws (assumptions)."""
+def plant_rates(environment: str, seed: int, site: SiteProfile | None = None) -> DegradationRates:
+    """This seed's plant: nominal rates scaled by seeded draws (assumptions).
+
+    With a site profile, the filter starts from the site's clean pressure drop
+    and loads at the site's measured rate (still scaled by the seed's draw).
+    """
 
     rng = np.random.default_rng(seed)
-    nominal = DegradationRates()
+    nominal = DegradationRates() if site is None else site.degradation_rates()
     depth = float(np.exp(rng.normal(0.0, 0.2)))
     rates = replace(
         nominal,
@@ -107,8 +113,19 @@ class PolicyResult:
     learned_wash_effectiveness: float | None = None
 
 
-def run_policy(policy: str, environment: str, days: int = 365, seed: int = 51) -> PolicyResult:
-    """One year of one policy on this seed's plant."""
+def run_policy(
+    policy: str,
+    environment: str,
+    days: int = 365,
+    seed: int = 51,
+    site: SiteProfile | None = None,
+) -> PolicyResult:
+    """One year of one policy on this seed's plant.
+
+    With a site profile, the calendar policies change the filter at the
+    site's own change limit instead of the generic 20 mbar alarm, and the
+    advisor uses the site's settings.
+    """
 
     logging.disable(logging.WARNING)
     economics = Economics()
@@ -116,7 +133,7 @@ def run_policy(policy: str, environment: str, days: int = 365, seed: int = 51) -
         start=datetime(2026, 1, 1, tzinfo=timezone.utc),
         step_minutes=STEP_H * 60,
         seed=seed,
-        rates=plant_rates(environment, seed),
+        rates=plant_rates(environment, seed, site),
         sensors=SensorModel(seed=seed),
     )
     estimator = advisor = None
@@ -124,7 +141,9 @@ def run_policy(policy: str, environment: str, days: int = 365, seed: int = 51) -
         twin_model = Ge6b03OffDesign()
         estimator = HealthEstimator(offdesign=twin_model)
         estimator.begin_baseline(BASELINE_SAMPLES)
-        advisor = MaintenanceAdvisor(LossModel(twin_model, economics))
+        config = None if site is None else site.advisor_config()
+        advisor = MaintenanceAdvisor(LossModel(twin_model, economics), config)
+    filter_alarm = FILTER_ALARM_MBAR if site is None else site.filter_change_dp_mbar
     interval_h = int(policy.split("_")[1].rstrip("d")) * 24 if policy != "twin" else None
 
     margin = energy = fuel = direct = offline = 0.0
@@ -143,7 +162,7 @@ def run_policy(policy: str, environment: str, days: int = 365, seed: int = 51) -
         if advisor is None:
             if hour - last_wash_h >= interval_h:
                 commands.append(WASH)
-            if sim.degradation.filter_dp_mbar >= FILTER_ALARM_MBAR:
+            if sim.degradation.filter_dp_mbar >= filter_alarm:
                 # The calendar policy reacts to the measured alarm, not truth;
                 # the filter ΔP tag is a direct measurement, so this is fair.
                 commands.append(FILTER)
@@ -214,8 +233,9 @@ def run_policy(policy: str, environment: str, days: int = 365, seed: int = 51) -
     )
 
 
-def _run(args: tuple[str, str, int, int]) -> PolicyResult:
-    return run_policy(*args)
+def _run(args: tuple) -> PolicyResult:
+    *job, site = args
+    return run_policy(*job, site=site)
 
 
 def summarise(results: list[PolicyResult]) -> dict:
@@ -236,8 +256,20 @@ def summarise(results: list[PolicyResult]) -> dict:
                 if ("twin", environment, s) in by_key and (reference, environment, s) in by_key
             ]
             if gains:
+                half = (
+                    _t90(len(gains)) * statistics.stdev(gains) / len(gains) ** 0.5
+                    if len(gains) > 1
+                    else None
+                )
                 rows[reference] = {
                     "mean_gain_usd": round(statistics.fmean(gains), 0),
+                    # 90 % interval of the mean gain (Student t over seeds).
+                    "mean_gain_ci90_usd": None
+                    if half is None
+                    else [
+                        round(statistics.fmean(gains) - half, 0),
+                        round(statistics.fmean(gains) + half, 0),
+                    ],
                     "min_gain_usd": round(min(gains), 0),
                     "max_gain_usd": round(max(gains), 0),
                     "seeds_won": sum(g > 0 for g in gains),
@@ -248,6 +280,12 @@ def summarise(results: list[PolicyResult]) -> dict:
         rows["verdict"] = "pass" if gate and gate["mean_gain_usd"] > 0 else "FAIL"
         summary[environment] = rows
     return summary
+
+
+def _t90(n: int) -> float:
+    from scipy.stats import t
+
+    return float(t.ppf(0.95, n - 1))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -263,7 +301,14 @@ def main(argv: list[str] | None = None) -> None:
         default=Path("data/generated/gate5"),
         help="folder for runs.jsonl (one line per finished run) and summary.json",
     )
+    parser.add_argument(
+        "--site",
+        type=Path,
+        default=None,
+        help="site profile JSON: the plant's filter and the advisor's limits follow the site",
+    )
     args = parser.parse_args(argv)
+    site = SiteProfile.load(args.site) if args.site else None
     args.out.mkdir(parents=True, exist_ok=True)
     log = args.out / "runs.jsonl"
 
@@ -273,10 +318,12 @@ def main(argv: list[str] | None = None) -> None:
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     # Twin runs take about four times longer; start them first.
     every = [(p, e, args.days, s) for p in POLICIES for s in seeds for e in args.environments]
+    if site is not None:
+        print(f"site profile: {site.name}", flush=True)
     jobs = [job for job in every if job not in done]
     print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        futures = [pool.submit(_run, job) for job in jobs]
+        futures = [pool.submit(_run, (*job, site)) for job in jobs]
         for future in as_completed(futures):
             result = future.result()
             results.append(result)

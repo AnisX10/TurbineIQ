@@ -1,0 +1,44 @@
+# Training scenario: see docs/worksite/TRAINING.md for the format. All values are assumptions.
+id = "peak-prices"
+title = "Peak prices next week"
+teaching_point = "Wash a fouled compressor before a high-price period, not during it: the outage costs most and the lost output is worth most when prices are high."
+briefing = "Early August. The compressor is noticeably fouled. The market desk expects a heat wave from day 4 that will push power prices up for four days. Plan the wash."
+start = 2026-08-03T06:00:00Z
+seed = 37
+step_minutes = 60
+duration_h = 192
+speed = 480
+advisor = "hidden"
+
+[initial]
+fouling_flow = -0.025
+fouling_efficiency = -0.018
+filter_dp_mbar = 10.0
+fired_hours = 20000
+hours_since_wash = 1100
+hours_since_filter_change = 700
+
+[debrief]
+search = "offline_wash"
+grid_h = 6
+
+[[events]]
+id = "outlook"
+kind = "notice"
+at_h = 1
+text = "Market desk: a heat wave from day 4 (in about 72 h) is expected to push power prices to about three times normal for four days."
+
+[[events]]
+id = "peak"
+kind = "price_window"
+at_h = 72
+duration_h = 96
+multiplier = 3.0
+text = "Prices have risen with the heat wave: about three times normal until day 8."
+
+[[events]]
+id = "heat"
+kind = "heat_wave"
+at_h = 72
+duration_h = 96
+offset_k = 6.0

@@ -71,6 +71,58 @@ namespace TurbineIQ
         public string Title => Command == "load_setpoint" && Mw != null ? $"Load set point {SiteModel.Number(Mw.Value, 1)} MW" : Command == "base_load" ? "Base load" : Command == "offline_wash" ? "Offline compressor wash" : Command == "filter_change" ? "Inlet filter change" : SiteModel.Pretty(Command);
     }
 
+    /// <summary>A notice shown to the trainee: scenario news, an instructor's message or a trip.</summary>
+    public sealed class TrainingNotice
+    {
+        public double AtH;
+        public string Text;
+        public string Source;
+        public string Kind;
+    }
+
+    /// <summary>What waiting costs on one maintenance track, by the shadow advisor's figures (placeholder economics).</summary>
+    public sealed class WaitingCost
+    {
+        public double RateUsdH;
+        public double SinceLastUsd;
+        public double ActionUsd;
+    }
+
+    public sealed class DebriefRow
+    {
+        public string Key;
+        public string Label;
+        public double TotalUsd;
+        public double? DeltaUsd;   // the trainee minus this run (null for the trainee's own row)
+        public int Trips, Washes, FilterChanges;
+        public string Actions;
+    }
+
+    /// <summary>A training session's view for the trainee (training API only). Null on the live twin.</summary>
+    public sealed class TrainingView
+    {
+        public string SessionId;
+        public string Title, Briefing, TeachingPoint, Trainee, State;
+        public bool AdvisorShown;
+        public double Speed, ElapsedH, RemainingH, DurationH;
+        public DateTime SimTime;
+        public double? DispatchMw;
+        public double PriceMultiplier = 1.0;
+        public WaitingCost Wash, Filter;
+        public readonly List<TrainingNotice> Notices = new List<TrainingNotice>();
+        public readonly List<TrainingNotice> Advice = new List<TrainingNotice>();
+        public bool DebriefPending;
+        // The debrief, once the session has ended.
+        public string Verdict;
+        public readonly List<DebriefRow> Debrief = new List<DebriefRow>();
+        public double TailDays;
+        public string Limits;
+
+        public bool Paused => State == "paused";
+        public bool Ended => State == "ended";
+        public bool HasDebrief => Verdict != null;
+    }
+
     /// <summary>What the twin currently believes, built from the snapshot plus stream events (same contract as the web page).</summary>
     public sealed class TwinState
     {
@@ -85,6 +137,10 @@ namespace TurbineIQ
         public readonly List<Ack> Acks = new List<Ack>();
         public Ack LastAck;
         public bool HasSnapshot;
+        /// <summary>The training session on this asset (training API only), or null on the live twin.</summary>
+        public TrainingView Training;
+        /// <summary>Counts notices as they arrive, so the HUD can toast new ones.</summary>
+        public int NoticeCount => Training?.Notices.Count ?? 0;
 
         public Telemetry Latest => Telemetry.Count > 0 ? Telemetry[Telemetry.Count - 1] : null;
         public Health LatestHealth => Health.Count > 0 ? Health[Health.Count - 1] : null;
@@ -123,6 +179,9 @@ namespace TurbineIQ
                     LastAck = ParseAck(data);
                     Keep(Acks, LastAck, 50);
                     break;
+                case "training" when HasSnapshot:
+                    ApplyTraining(data as Dictionary<string, object>);
+                    break;
                 case "operation" when HasSnapshot:
                     var operation = ParseOperation(data);
                     Operations.RemoveAll(o => o.RequestId == operation.RequestId);
@@ -151,6 +210,8 @@ namespace TurbineIQ
             LastAck = Acks.Count > 0 ? Acks[Acks.Count - 1] : null;
             Operations.Clear();
             foreach (var o in Json.Arr(data, "operations") ?? new List<object>()) Keep(Operations, ParseOperation(o), 50);
+            Training = null;
+            ApplyTraining(Json.Obj(data, "training"));
             HasSnapshot = true;
         }
 
@@ -183,6 +244,97 @@ namespace TurbineIQ
         {
             var text = Json.Str(o, key);
             return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : DateTime.UtcNow;
+        }
+
+        void ApplyTraining(Dictionary<string, object> data)
+        {
+            if (data == null) return;
+            string type = Json.Str(data, "type");
+            if (type == "debrief")
+            {
+                var debrief = Json.Obj(data, "debrief");
+                if (Training == null || debrief == null || Json.Str(data, "session_id") != Training.SessionId) return;
+                ParseDebrief(Training, debrief);
+                Training.DebriefPending = false;
+                return;
+            }
+            if (type != "state") return;
+            string id = Json.Str(data, "session_id");
+            var view = Training != null && Training.SessionId == id ? Training : new TrainingView { SessionId = id };
+            var scenario = Json.Obj(data, "scenario");
+            view.Title = Json.Str(scenario, "title", "Training");
+            view.Briefing = Json.Str(scenario, "briefing", "");
+            view.TeachingPoint = Json.Str(scenario, "teaching_point", "");
+            view.DurationH = Json.Num(scenario, "duration_h") ?? 0;
+            view.AdvisorShown = Json.Str(scenario, "advisor") == "shown";
+            view.Trainee = Json.Str(data, "trainee", "");
+            view.State = Json.Str(data, "state", "running");
+            view.Speed = Json.Num(data, "speed") ?? 0;
+            var clock = Json.Obj(data, "clock");
+            view.SimTime = Time(clock, "time");
+            view.ElapsedH = Json.Num(clock, "elapsed_h") ?? 0;
+            view.RemainingH = Json.Num(clock, "remaining_h") ?? 0;
+            view.DispatchMw = Json.Num(data, "dispatch_mw");
+            view.PriceMultiplier = Json.Num(data, "price_multiplier") ?? 1.0;
+            var cost = Json.Obj(data, "cost_of_waiting");
+            view.Wash = ParseCost(Json.Obj(cost, "wash"));
+            view.Filter = ParseCost(Json.Obj(cost, "filter"));
+            view.Notices.Clear();
+            foreach (var n in Json.Arr(data, "notices") ?? new List<object>()) view.Notices.Add(ParseNotice(n));
+            view.Advice.Clear();
+            foreach (var a in Json.Arr(data, "advice") ?? new List<object>())
+                view.Advice.Add(new TrainingNotice { AtH = Json.Num(a, "at_h") ?? 0, Text = Json.Str(a, "text", ""), Source = "advisor", Kind = Json.Str(a, "kind", "") });
+            view.DebriefPending = Json.Str(data, "debrief") == "pending" && !view.HasDebrief;
+            Training = view;
+        }
+
+        static TrainingNotice ParseNotice(object o) => new TrainingNotice
+        {
+            AtH = Json.Num(o, "at_h") ?? 0,
+            Text = Json.Str(o, "text", ""),
+            Source = Json.Str(o, "source", "scenario"),
+            Kind = Json.Str(o, "kind", "notice"),
+        };
+
+        static WaitingCost ParseCost(Dictionary<string, object> o) => o == null ? null : new WaitingCost
+        {
+            RateUsdH = Json.Num(o, "loss_rate_usd_h") ?? 0,
+            SinceLastUsd = Json.Num(o, "loss_since_last_usd") ?? 0,
+            ActionUsd = Json.Num(o, "action_cost_usd") ?? 0,
+        };
+
+        static void ParseDebrief(TrainingView view, Dictionary<string, object> d)
+        {
+            view.Verdict = Json.Str(d, "verdict", "");
+            view.TeachingPoint = Json.Str(d, "teaching_point", view.TeachingPoint);
+            view.TailDays = Json.Num(d, "tail_days") ?? 0;
+            view.Limits = Json.Str(d, "limits", "");
+            view.Debrief.Clear();
+            var runs = Json.Obj(d, "runs");
+            var labels = Json.Obj(d, "labels");
+            var deltas = Json.Obj(d, "delta_usd");
+            if (runs == null) return;
+            foreach (var key in new[] { "trainee", "advisor", "hindsight", "do_nothing" })
+            {
+                var run = Json.Obj(runs, key);
+                if (run == null) continue;
+                var session = Json.Obj(run, "session");
+                var acts = new List<string>();
+                foreach (var a in Json.Arr(run, "actions") ?? new List<object>())
+                    if (Json.Bool(a, "accepted"))
+                        acts.Add($"{SiteModel.Pretty(Json.Str(a, "command", ""))} at {SiteModel.Number(Json.Num(a, "at_h") ?? 0, 1)} h");
+                view.Debrief.Add(new DebriefRow
+                {
+                    Key = key,
+                    Label = Json.Str(labels, key, key),
+                    TotalUsd = Json.Num(run, "total_usd") ?? 0,
+                    DeltaUsd = key == "trainee" ? (double?)null : Json.Num(deltas, key),
+                    Trips = (int)(Json.Num(session, "trips") ?? 0),
+                    Washes = (int)(Json.Num(session, "washes") ?? 0),
+                    FilterChanges = (int)(Json.Num(session, "filter_changes") ?? 0),
+                    Actions = acts.Count > 0 ? string.Join(", ", acts) : "no maintenance",
+                });
+            }
         }
 
         static Telemetry ParseTelemetry(object o)

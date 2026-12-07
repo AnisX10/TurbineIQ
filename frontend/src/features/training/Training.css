@@ -1,0 +1,36 @@
+.training-page { display: grid; gap: 12px; min-width: 0; }
+.training-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.training-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; padding: 12px 15px; }
+.training-form label, .training-inline { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.training-inline { display: inline-flex; align-items: center; gap: 6px; }
+.training-name { justify-self: start; }
+.training-form input, .training-form select, .training-inline input, .training-notice {
+  min-height: 32px; padding: 0 8px; color: var(--text); border: 1px solid var(--control-strong); border-radius: 6px; background: var(--surface); font: inherit; font-size: 13px;
+}
+.training-inline input { width: 90px; }
+.training-notice { flex: 1 1 260px; min-width: 0; }
+.training-form input[aria-invalid='true'] { border-color: var(--negative); }
+.training-card { padding: 4px 15px 8px; font-size: 13px; line-height: 1.5; }
+.training-card p { margin: 6px 0; }
+.training-clock { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 16px; padding: 12px 15px; }
+.training-clock div { display: grid; gap: 2px; }
+.training-clock span { color: var(--muted); font-size: 11px; }
+.training-clock strong { font: 500 14px/1.3 var(--mono); font-variant-numeric: tabular-nums; }
+.training-clock .training-progress { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--rule); overflow: hidden; }
+.training-progress i { display: block; height: 100%; background: var(--series-1); }
+.training-controls { padding: 0 15px 12px; }
+.training-sub { padding: 10px 15px; border-top: 1px solid var(--rule); }
+.training-sub h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: 13px; font-weight: 600; }
+.training-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.training-table th, .training-table td { padding: 7px 15px; text-align: right; border-bottom: 1px solid var(--rule); font-variant-numeric: tabular-nums; }
+.training-table th:first-child, .training-table td:first-child { text-align: left; }
+.training-table th { color: var(--muted); font-weight: 500; }
+.training-table tr.is-trainee td { font-weight: 600; }
+.training-list { margin: 0; padding: 8px 15px 12px; list-style: none; font-size: 12px; line-height: 1.5; }
+.training-list li { padding: 4px 0; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
+.training-list strong { display: inline-block; min-width: 52px; font-family: var(--mono); font-weight: 500; }
+.pill-running { color: var(--pill-positive-ink); background: var(--pill-positive-bg); }
+.pill-paused { color: var(--pill-warning-ink); background: var(--pill-warning-bg); }
+.live-button-danger { color: var(--pill-negative-ink); }
+.training-page .live-panel > .live-note, .training-page .live-panel > .live-alarm { margin: 8px 15px; }
+.training-page .live-panel > .live-rec-actions { padding: 0 15px 12px; }

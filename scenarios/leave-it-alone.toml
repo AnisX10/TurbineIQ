@@ -1,0 +1,23 @@
+# Training scenario: see docs/worksite/TRAINING.md for the format. All values are assumptions.
+id = "leave-it-alone"
+title = "Leave it alone"
+teaching_point = "A unit that was washed recently and has clean filters needs nothing: a wash or a filter change now costs more than it saves."
+briefing = "A quiet spell in early spring. The compressor was washed about a week ago and the filters are fairly new. Walk the site, read the plant and decide whether anything needs doing in the next two days."
+start = 2026-03-02T06:00:00Z
+seed = 41
+step_minutes = 30
+duration_h = 48
+speed = 240
+advisor = "hidden"
+
+[initial]
+fouling_flow = -0.004
+fouling_efficiency = -0.003
+filter_dp_mbar = 9.0
+fired_hours = 9000
+hours_since_wash = 150
+hours_since_filter_change = 900
+
+[debrief]
+search = "offline_wash"
+grid_h = 6

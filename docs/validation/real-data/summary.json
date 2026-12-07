@@ -1,0 +1,267 @@
+{
+  "data": {
+    "rows": 36733,
+    "base_load_rows": 9029,
+    "part_load_rows": 27704,
+    "train": "gt_2011.csv",
+    "test_base_load_rows": 6867
+  },
+  "calibration": {
+    "plain": {
+      "power_scale": 3.518258476914181,
+      "cdp_scale": 1.0638715485624708,
+      "exhaust_offset_k": -29.204276339079108,
+      "cooler_effectiveness": 0.0,
+      "cooler_on_above_c": 99.0
+    },
+    "with_inlet_cooling": {
+      "power_scale": 3.4687604057798413,
+      "cdp_scale": 1.0569119391269755,
+      "exhaust_offset_k": -28.128939531702276,
+      "cooler_effectiveness": 1.0,
+      "cooler_on_above_c": 17.0
+    }
+  },
+  "base_load_test": {
+    "TEY": {
+      "twin": 2.4322410961542955,
+      "twin_with_inlet_cooling": 1.3016634115231014,
+      "regression_on_2011": 1.2827437798630124,
+      "first_year_mean": 4.030332868744225,
+      "twin_p95": 5.9477963903881,
+      "twin_with_inlet_cooling_p95": 3.811446568409335,
+      "twin_bias_pct": 0.002503349166206669
+    },
+    "CDP": {
+      "twin": 1.247271121679998,
+      "twin_with_inlet_cooling": 1.1841692481693078,
+      "regression_on_2011": 1.0982322442806265,
+      "first_year_mean": 2.7817777769747485
+    },
+    "TAT": {
+      "twin": 4.653185369547468,
+      "twin_with_inlet_cooling": 5.264617460437947,
+      "regression_on_2011": 4.330208231793349,
+      "first_year_mean": 6.983783002998561
+    },
+    "rows": 6867
+  },
+  "base_load_test_by_year": {
+    "2012": {
+      "TEY": {
+        "twin": 2.4418821476847525,
+        "twin_with_inlet_cooling": 1.576657605858401,
+        "regression_on_2011": 1.4757039773324532,
+        "first_year_mean": 4.192038325439289,
+        "twin_p95": 6.797986444327611,
+        "twin_with_inlet_cooling_p95": 6.228367818948769,
+        "twin_bias_pct": -0.6918611075398906
+      },
+      "CDP": {
+        "twin": 1.4803914995939067,
+        "twin_with_inlet_cooling": 1.4838595878092355,
+        "regression_on_2011": 1.3693918838596204,
+        "first_year_mean": 2.9298891506821207
+      },
+      "TAT": {
+        "twin": 3.1912056546272862,
+        "twin_with_inlet_cooling": 3.759488030234835,
+        "regression_on_2011": 2.5878504054170546,
+        "first_year_mean": 5.758393092285928
+      },
+      "rows": 1398
+    },
+    "2013": {
+      "TEY": {
+        "twin": 2.1159846351768556,
+        "twin_with_inlet_cooling": 1.2525541235139643,
+        "regression_on_2011": 1.1974020091773685,
+        "first_year_mean": 3.081115071361074,
+        "twin_p95": 5.3628985714219555,
+        "twin_with_inlet_cooling_p95": 3.4825569469812514,
+        "twin_bias_pct": -0.6323832320609338
+      },
+      "CDP": {
+        "twin": 1.1213144096554633,
+        "twin_with_inlet_cooling": 1.0368994329828074,
+        "regression_on_2011": 0.9582818736180335,
+        "first_year_mean": 2.0159882777506044
+      },
+      "TAT": {
+        "twin": 2.3251446763217753,
+        "twin_with_inlet_cooling": 2.5354599894974195,
+        "regression_on_2011": 2.0036462104349844,
+        "first_year_mean": 4.038773099006405
+      },
+      "rows": 1543
+    },
+    "2014": {
+      "TEY": {
+        "twin": 2.049487694149914,
+        "twin_with_inlet_cooling": 1.1086901260368267,
+        "regression_on_2011": 1.2443753525125696,
+        "first_year_mean": 4.178664184495442,
+        "twin_p95": 4.859885174723555,
+        "twin_with_inlet_cooling_p95": 3.0530887710666983,
+        "twin_bias_pct": 0.1625379328355603
+      },
+      "CDP": {
+        "twin": 1.2076431490812036,
+        "twin_with_inlet_cooling": 1.0534838093370982,
+        "regression_on_2011": 1.0280145190034191,
+        "first_year_mean": 2.931768905011858
+      },
+      "TAT": {
+        "twin": 6.705577262454036,
+        "twin_with_inlet_cooling": 6.961514543746747,
+        "regression_on_2011": 5.836711427349873,
+        "first_year_mean": 8.634008687947915
+      },
+      "rows": 1657
+    },
+    "2015": {
+      "TEY": {
+        "twin": 2.9208827516720883,
+        "twin_with_inlet_cooling": 1.3065512395390146,
+        "regression_on_2011": 1.2499101439993527,
+        "first_year_mean": 4.467879736396378,
+        "twin_p95": 6.40848964140781,
+        "twin_with_inlet_cooling_p95": 3.5374925716301857,
+        "twin_bias_pct": 0.7451980164947578
+      },
+      "CDP": {
+        "twin": 1.2182329854642273,
+        "twin_with_inlet_cooling": 1.1951062257634562,
+        "regression_on_2011": 1.0776121546311241,
+        "first_year_mean": 3.1017505392940343
+      },
+      "TAT": {
+        "twin": 5.638289408577644,
+        "twin_with_inlet_cooling": 6.808690820527196,
+        "regression_on_2011": 5.885706532892005,
+        "first_year_mean": 8.536370670285947
+      },
+      "rows": 2269
+    }
+  },
+  "output_bias_by_ambient_pct": {
+    "(-10, 5]": {
+      "twin": -3.25,
+      "twin_with_inlet_cooling": -1.87
+    },
+    "(5, 10]": {
+      "twin": -2.14,
+      "twin_with_inlet_cooling": -0.74
+    },
+    "(10, 15]": {
+      "twin": -1.73,
+      "twin_with_inlet_cooling": -0.32
+    },
+    "(15, 20]": {
+      "twin": -1.08,
+      "twin_with_inlet_cooling": -0.65
+    },
+    "(20, 25]": {
+      "twin": 0.65,
+      "twin_with_inlet_cooling": -0.38
+    },
+    "(25, 30]": {
+      "twin": 2.78,
+      "twin_with_inlet_cooling": 0.09
+    },
+    "(30, 40]": {
+      "twin": 5.19,
+      "twin_with_inlet_cooling": 0.54
+    }
+  },
+  "humidity_effect_on_output_mw_per_pct_rh": {
+    "cold_at_or_below_15c": 0.0057,
+    "warm_above_15c": -0.1016
+  },
+  "part_load_test": {
+    "rows": 22455,
+    "CDP_twin_mape": 3.0809627257664394,
+    "CDP_twin_bias_pct": -2.973991961121102,
+    "CDP_regression_mape": 0.5602412662598824,
+    "exhaust_c_median_data": 549.97,
+    "exhaust_c_median_data_base_load": 536.66,
+    "site_isotherm_c": 549.97,
+    "site_isotherm_model_c": 579.1742763390791,
+    "CDP_twin_isotherm_mape": 1.3397607614852376,
+    "CDP_twin_isotherm_bias_pct": -1.2387074089748469
+  },
+  "summer_test": {
+    "train_rows": 680,
+    "test_rows": 1902,
+    "TEY": {
+      "twin": 4.859261254950101,
+      "twin_told_inlet_cooler": 1.5186622153251432,
+      "regression_on_cold_2011": 2.5181901250855154
+    },
+    "CDP": {
+      "twin": 1.212530066786872,
+      "twin_told_inlet_cooler": 1.317775808107495,
+      "regression_on_cold_2011": 0.8925017552059723
+    },
+    "TAT": {
+      "twin": 5.93195926530472,
+      "twin_told_inlet_cooler": 8.802490537564333,
+      "regression_on_cold_2011": 4.350643683738948
+    }
+  },
+  "filter": {
+    "changes": [
+      {
+        "hour": 2125,
+        "before_mbar": 5.57,
+        "after_mbar": 4.52
+      },
+      {
+        "hour": 10125,
+        "before_mbar": 5.98,
+        "after_mbar": 4.84
+      },
+      {
+        "hour": 14125,
+        "before_mbar": 5.44,
+        "after_mbar": 3.67
+      },
+      {
+        "hour": 20875,
+        "before_mbar": 6.26,
+        "after_mbar": 4.02
+      },
+      {
+        "hour": 28625,
+        "before_mbar": 5.45,
+        "after_mbar": 3.83
+      }
+    ],
+    "loading_mbar_per_1000h": [
+      0.482,
+      0.241,
+      0.148,
+      0.358,
+      0.173,
+      0.072
+    ],
+    "max_block_median_mbar": 6.2572
+  },
+  "exhaust_temperature_shifts_k": [
+    {
+      "hour": 23500,
+      "before": 1.1,
+      "after": 6.13
+    }
+  ],
+  "site_profile": {
+    "name": "UCI 551 unit",
+    "filter_clean_dp_mbar": 4.02,
+    "filter_change_dp_mbar": 5.57,
+    "filter_loading_mbar_per_1000h": 0.207,
+    "inlet_cooler_effectiveness": 1.0,
+    "inlet_cooler_on_above_c": 17.0,
+    "part_load_exhaust_c": 579.2,
+    "notes": "Filter values fitted from 5 changes and 6 service periods."
+  }
+}

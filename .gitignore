@@ -1,3 +1,10 @@
+# Agent and editor working folders
+.claude/
+.taste-skill/
+.idea/
+.vscode/
+.DS_Store
+
 .venv/
 __pycache__/
 *.py[cod]
@@ -14,7 +21,6 @@ data/external/
 data/documents/uploads/
 *.log
 *.blend1
-.taste-skill/inspect/
 frontend/node_modules/
 frontend/dist/
 frontend/public/models/*.glb
@@ -41,3 +47,7 @@ unity/TurbineIQSite/.vs/
 /unity/TurbineIQSite/Assets/TurbineIQ/Models/Operator/
 /unity/TurbineIQSite/Assets/TurbineIQ/Models/Operator.meta
 /unity/TurbineIQSite/Assets/TurbineIQ/Resources/TurbineIQOperator.prefab*
+
+# WebGL builds are published separately, never committed
+.web-dist/
+unity/TurbineIQSite/Build*/

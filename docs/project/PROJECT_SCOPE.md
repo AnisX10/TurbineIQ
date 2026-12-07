@@ -39,7 +39,7 @@ The user changed the project goal from a synthetic *shadow* to a **real digital 
 
 **Now in scope:**
 
-- A real-gas TESPy model of the 6B.03 gas path, calibrated to the public GE Vernova catalog rating ([GE_6B03_CALIBRATION.md](GE_6B03_CALIBRATION.md)).
+- A real-gas TESPy model of the 6B.03 gas path, calibrated to the public GE Vernova catalog rating ([GE_6B03_CALIBRATION.md](../physics/GE_6B03_CALIBRATION.md)).
 - A separate plant-simulator process that holds hidden degradation and plays the role of the physical machine. The twin sees only its noisy sensor stream.
 - Estimation of component health parameters from sensor data (state estimation), with uncertainty.
 - Prognostics and recommendations such as offline-wash timing, inlet-filter change and load setpoints.

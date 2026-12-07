@@ -32,6 +32,8 @@ namespace TurbineIQ
         Camera viewCamera;
         StackPlume plume;
         GasPathFlow gasPath;
+        FuelGasFlow fuelFlow;
+        GeneratorRotor generatorRotor;
         WalkController walker;
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         string selected;
@@ -141,6 +143,8 @@ namespace TurbineIQ
             foreach (var point in rim) radius = Mathf.Max(radius, new Vector2(point.x - outlet.x, point.z - outlet.z).magnitude);
             plume = StackPlume.Create(new Vector3(outlet.x, top + 0.2f, outlet.z), radius, plumeMaterial);
             plume.transform.SetParent(transform, true);
+            fuelFlow = FuelGasFlow.Create(transform, plumeMaterial);
+            generatorRotor = GeneratorRotor.Create(transform);
         }
 
         void BindParts()
@@ -373,6 +377,15 @@ namespace TurbineIQ
                     float off = Mathf.DeltaAngle(180f, yaw);
                     if (Mathf.Abs(off) > 55f) yaw = yaw - off + Mathf.Sign(off) * 35f;
                 }
+                // The skid's bounds run along its gas line to the package, so aim at the skid itself, from the
+                // side away from the package (Blender's skid centre 6, 14 is Unity -6, -14).
+                if (id == "fuel_gas_skid")
+                {
+                    target = new Vector3(-6f, asset.GroundY + 1.6f, -14f);
+                    radius = 6.5f;
+                    float off = Mathf.DeltaAngle(20f, yaw);
+                    if (Mathf.Abs(off) > 50f) yaw = 20f + Mathf.Sign(off) * 40f;
+                }
                 orbit.FlyTo(target, yaw, Mathf.Clamp(orbit.pitch, 14f, 32f), orbit.FitDistance(radius, 1.5f));
             }
         }
@@ -429,6 +442,8 @@ namespace TurbineIQ
                 if (plume != null) plume.Drive(SiteModel.IsRunning(latest), latest?.Tag("TTXM"));
                 if (parts != null) parts.Drive(SiteModel.IsRunning(latest));
                 if (gasPath != null) gasPath.Drive(latest);
+                if (fuelFlow != null) fuelFlow.Drive(latest);
+                if (generatorRotor != null) generatorRotor.Drive(SiteModel.IsRunning(latest));
                 if (screens != null) screens.Render(link.State, open, link.ActiveMode == LinkMode.Replay);
             }
 

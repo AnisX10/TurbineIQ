@@ -272,3 +272,22 @@ Slider { margin: 4px 0 0 0; }
 .unit .unit-log .kv-value { flex-shrink: 0; }
 .detail-ops .wash { margin-top: 8px; padding: 10px 12px; border-width: 1px; border-radius: 8px; border-color: var(--line-strong); background-color: rgba(255, 255, 255, 0.04); }
 .detail-ops .wash .rec-why { color: var(--text); white-space: normal; }
+
+/* ---------- training mode (training API only) ---------- */
+.training { border-color: rgba(80, 160, 255, 0.55); }
+.training.paused { border-color: rgba(255, 193, 7, 0.65); }
+.training-title { -unity-font-style: bold; font-size: 15px; white-space: normal; }
+.training-meta { color: var(--muted); margin-top: 2px; white-space: normal; }
+.training-clock { margin-top: 4px; -unity-font-style: bold; }
+.training-market { margin-top: 6px; color: rgb(255, 193, 7); white-space: normal; }
+.training-notices { margin-top: 10px; }
+.notice-row { flex-direction: row; padding: 5px 0; border-top-width: 1px; border-color: var(--line); }
+.notice-hour { width: 52px; flex-shrink: 0; color: var(--muted); }
+.notice-text { flex-shrink: 1; flex-grow: 1; white-space: normal; }
+.notice-row.instructor .notice-text { color: rgb(160, 205, 255); }
+.notice-row.trip .notice-text { color: rgb(255, 150, 146); }
+.notice-row.advisor .notice-text { color: var(--muted); }
+.training-debrief { margin-top: 10px; }
+.training-verdict { -unity-font-style: bold; font-size: 14px; white-space: normal; margin-bottom: 4px; }
+.debrief-row { margin-top: 4px; }
+.debrief-row.mine .kv-label { color: rgb(160, 205, 255); }

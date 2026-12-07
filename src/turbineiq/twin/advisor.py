@@ -86,6 +86,10 @@ class AdvisorConfig:
     # Recommend a filter change at this measured pressure drop whatever the
     # cost rule says (site setting, below the high-dP protection trip).
     filter_dp_limit_mbar: float = 30.0
+    # Price losses at the measured compressor inlet temperature (CTIM) rather
+    # than ambient. Set it for a unit with inlet cooling, where the two differ
+    # by up to the cooler's temperature drop (see twin/site.py).
+    price_at_compressor_inlet: bool = False
 
 
 @dataclass(frozen=True)
@@ -167,10 +171,16 @@ class _Track:
     integral: float = 0.0  # USD lost since `since`
     last_time: datetime | None = None
     recent: deque = field(default_factory=lambda: deque())
+    # When the advisor starts on a unit already in service: the last action's
+    # time, with the loss taken to have grown linearly from zero since then.
+    assumed_since: datetime | None = None
 
     def add(self, time: datetime, loss_rate: float, smoothing_h: float) -> float:
         if self.since is None:
             self.since = time
+            if self.assumed_since is not None and self.assumed_since < time:
+                self.since = self.assumed_since
+                self.integral = loss_rate * (time - self.since).total_seconds() / 3600 / 2
         if self.last_time is not None:
             self.integral += loss_rate * (time - self.last_time).total_seconds() / 3600
         self.last_time = time
@@ -245,6 +255,18 @@ class MaintenanceAdvisor:
             self._filter_done_at = time
             self._filter.reset(time)
 
+    def assume_history(self, kind: str, since: datetime) -> None:
+        """The unit was last washed (or its filter changed) at ``since``, before the advisor started.
+
+        Without this, an advisor started on a fouled unit counts the losses from its first
+        estimate only, and the average-cost rule waits as if the unit had just been washed.
+        """
+
+        if kind not in (WASH, FILTER):
+            raise ValueError(f"unknown maintenance kind {kind!r}")
+        track = self._wash if kind == WASH else self._filter
+        track.assumed_since = since
+
     def on_decision(self, kind: str, approved: bool) -> None:
         if not approved:
             self._pending.discard(kind)
@@ -256,7 +278,8 @@ class MaintenanceAdvisor:
             return []
         time = estimate.time
         load = self._part_load_mw(tags)
-        sens = self.loss_model.sensitivity(tags["AMB_T"], tags["AMB_P"], load)
+        inlet_c = tags["CTIM"] if self.config.price_at_compressor_inlet else tags["AMB_T"]
+        sens = self.loss_model.sensitivity(inlet_c, tags["AMB_P"], load)
         health = np.array(
             [
                 estimate.mean["compressor_flow_delta"],
@@ -276,10 +299,10 @@ class MaintenanceAdvisor:
 
         e = self.economics
         wash_cost = e.wash_direct_cost + self.loss_model.downtime_cost(
-            e.wash_downtime_h, tags["AMB_T"], tags["AMB_P"], load
+            e.wash_downtime_h, inlet_c, tags["AMB_P"], load
         )
         filter_cost = e.filter_direct_cost + self.loss_model.downtime_cost(
-            e.filter_downtime_h, tags["AMB_T"], tags["AMB_P"], load
+            e.filter_downtime_h, inlet_c, tags["AMB_P"], load
         )
         wash_score = wash_smooth * self._wash.hours(time) - self._wash.integral
         filter_score = filter_smooth * self._filter.hours(time) - self._filter.integral
@@ -289,6 +312,7 @@ class MaintenanceAdvisor:
             "wash_score_usd": round(wash_score, 0),
             "wash_cost_usd": round(wash_cost, 0),
             "filter_loss_rate_usd_h": round(filter_smooth, 2),
+            "filter_loss_since_last_usd": round(self._filter.integral, 0),
             "filter_score_usd": round(filter_score, 0),
             "filter_cost_usd": round(filter_cost, 0),
             "filter_dp_mbar": round(tags["FILTER_DP"], 1),

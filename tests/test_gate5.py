@@ -35,3 +35,19 @@ def test_summary_pairs_seeds_and_passes_on_the_mean() -> None:
     assert summary["calendar_30d"]["mean_gain_usd"] == 2.0
     assert summary["calendar_60d"]["min_gain_usd"] == -20.0
     assert summary["verdict"] == "pass"
+
+
+def test_site_profile_sets_the_plant_filter_and_the_calendar_limit() -> None:
+    from turbineiq.twin.site import SiteProfile
+    from turbineiq.validation.gate5 import run_policy
+
+    site = SiteProfile(
+        filter_clean_dp_mbar=4.0, filter_change_dp_mbar=4.2, filter_loading_mbar_per_1000h=2.0
+    )
+    rates = plant_rates("constant", 101, site)
+    assert rates.filter_clean_dp_mbar == 4.0
+    assert rates.filter_dp(1000) < rates.filter_clean_dp_mbar + 5  # linear, no cake
+    # The filter reaches the site's 4.2 mbar limit within ~100-200 h, so the
+    # calendar policy changes it at least once in 20 days.
+    result = run_policy("calendar_30d", "constant", days=20, seed=101, site=site)
+    assert result.filter_changes >= 1 and result.filter_trips == 0

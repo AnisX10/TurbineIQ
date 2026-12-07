@@ -25,6 +25,8 @@ namespace TurbineIQ.EditorTools
         const string ControlRoomPath = Root + "/Models/control_room.glb";
         const string PackagePath = Root + "/Models/gas_turbine_package.glb";
         const string FilterHousePath = Root + "/Models/filter_house.glb";
+        const string SkidPath = Root + "/Models/fuel_gas_skid.glb";
+        const string GeneratorPath = Root + "/Models/generator.glb";
         const string ScenePath = Root + "/Scenes/Worksite.unity";
 
         [MenuItem("TurbineIQ/2. Build worksite scene", priority = 2)]
@@ -422,6 +424,9 @@ namespace TurbineIQ.EditorTools
             var controlRoomBuilding = PlaceControlRoom(worksite.transform);
             var packageBuilding = PlacePackage(worksite.transform);
             var filterHouseBuilding = PlaceFilterHouse(worksite.transform);
+            // Phases 5 and 6: the detailed fuel gas skid and generator (with the load gear and its turning coupling).
+            PlaceBuilding(worksite.transform, SkidPath, "fuel_gas_skid", "fuel_gas_skid_detail", "the skid stays simple");
+            PlaceBuilding(worksite.transform, GeneratorPath, "generator", "generator_detail", "the generator stays simple");
 
             // The machine inside the gas turbine package (same coordinates as the worksite), shown when the package opens.
             GameObject internals = null;

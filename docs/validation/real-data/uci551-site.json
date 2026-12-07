@@ -1,0 +1,10 @@
+{
+  "name": "UCI 551 unit",
+  "filter_clean_dp_mbar": 4.02,
+  "filter_change_dp_mbar": 5.57,
+  "filter_loading_mbar_per_1000h": 0.207,
+  "inlet_cooler_effectiveness": 1.0,
+  "inlet_cooler_on_above_c": 17.0,
+  "part_load_exhaust_c": 579.2,
+  "notes": "Filter values fitted from 5 changes and 6 service periods."
+}

@@ -10,6 +10,7 @@ const ComponentDetail = lazy(() => import('./features/component-detail/Component
 const Evidence = lazy(() => import('./features/evidence/Evidence'))
 const Assistant = lazy(() => import('./features/assistant/Assistant'))
 const LiveTwin = lazy(() => import('./features/live/LiveTwin'))
+const Instructor = lazy(() => import('./features/training/Instructor'))
 
 function RouteLoadingState({ label }: { label: string }) {
   return <section className="route-loading" aria-label={`Loading ${label}`} aria-busy="true">
@@ -24,6 +25,7 @@ function RouteOutlet() {
   if (state.page === 'components') return <Suspense fallback={<RouteLoadingState label="component detail" />}><ComponentDetail /></Suspense>
   if (state.page === 'evidence') return <Suspense fallback={<RouteLoadingState label="Evidence" />}><Evidence /></Suspense>
   if (state.page === 'live') return <Suspense fallback={<RouteLoadingState label="Live twin" />}><LiveTwin /></Suspense>
+  if (state.page === 'instructor') return <Suspense fallback={<RouteLoadingState label="Instructor station" />}><Instructor /></Suspense>
   if (state.page === 'assistant') return <Suspense fallback={<RouteLoadingState label="Assistant" />}><Assistant /></Suspense>
   return <Overview />
 }
@@ -45,7 +47,7 @@ function AppShell() {
         <RouteOutlet />
       </main>
       <MobileBottomBar page={state.page} selectedComponentId={selectedComponentId} />
-      <BoundarySheet open={boundaryOpen} onClose={() => setBoundaryOpen(false)} seed={String(state.seed)} scenario={boundary.scenario} modelName={boundary.modelName} provenance={boundary.provenance} live={state.page === 'live'} />
+      <BoundarySheet open={boundaryOpen} onClose={() => setBoundaryOpen(false)} seed={String(state.seed)} scenario={boundary.scenario} modelName={boundary.modelName} provenance={boundary.provenance} live={state.page === 'live' || state.page === 'instructor'} />
     </div>
   )
 }
