@@ -184,7 +184,30 @@
     "CDP_twin_bias_pct": -2.973991961121102,
     "CDP_regression_mape": 0.5602412662598824,
     "exhaust_c_median_data": 549.97,
-    "exhaust_c_median_data_base_load": 536.66
+    "exhaust_c_median_data_base_load": 536.66,
+    "site_isotherm_c": 549.97,
+    "site_isotherm_model_c": 579.1742763390791,
+    "CDP_twin_isotherm_mape": 1.3397607614852376,
+    "CDP_twin_isotherm_bias_pct": -1.2387074089748469
+  },
+  "summer_test": {
+    "train_rows": 680,
+    "test_rows": 1902,
+    "TEY": {
+      "twin": 4.859261254950101,
+      "twin_told_inlet_cooler": 1.5186622153251432,
+      "regression_on_cold_2011": 2.5181901250855154
+    },
+    "CDP": {
+      "twin": 1.212530066786872,
+      "twin_told_inlet_cooler": 1.317775808107495,
+      "regression_on_cold_2011": 0.8925017552059723
+    },
+    "TAT": {
+      "twin": 5.93195926530472,
+      "twin_told_inlet_cooler": 8.802490537564333,
+      "regression_on_cold_2011": 4.350643683738948
+    }
   },
   "filter": {
     "changes": [
@@ -230,5 +253,15 @@
       "before": 1.1,
       "after": 6.13
     }
-  ]
+  ],
+  "site_profile": {
+    "name": "UCI 551 unit",
+    "filter_clean_dp_mbar": 4.02,
+    "filter_change_dp_mbar": 5.57,
+    "filter_loading_mbar_per_1000h": 0.207,
+    "inlet_cooler_effectiveness": 1.0,
+    "inlet_cooler_on_above_c": 17.0,
+    "part_load_exhaust_c": 579.2,
+    "notes": "Filter values fitted from 5 changes and 6 service periods."
+  }
 }

@@ -48,6 +48,11 @@ class ControlLimits:
     firing_temperature_limit_c: float
     max_igv_closure_deg: float = 28.0
     minimum_firing_temperature_c: float = 850.0
+    # Exhaust temperature held while the IGVs close at part load. None holds
+    # the base-load exhaust temperature for that ambient (the generic logic).
+    # Many units hold a fixed, higher "isotherm" instead; set it from the
+    # site's control settings (see twin/site.py).
+    part_load_exhaust_c: float | None = None
 
 
 @dataclass(frozen=True)
@@ -288,7 +293,11 @@ class Ge6b03OffDesign:
                 ambient_pressure_bar,
                 igv_closure_deg=None,
                 net_output_mw=demand_mw,
-                exhaust_temperature_c=base.point.exhaust_temperature_c,
+                exhaust_temperature_c=(
+                    base.point.exhaust_temperature_c
+                    if self.limits.part_load_exhaust_c is None
+                    else self.limits.part_load_exhaust_c
+                ),
                 mode=IGV_CONTROL,
             )
         except RuntimeError:

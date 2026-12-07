@@ -52,6 +52,7 @@ from turbineiq.plant.sensors import TAGS
 
 from .advisor import Economics, LossModel, MaintenanceAdvisor
 from .estimator import HEALTH_PARAMETERS, INPUT_TAGS, MEASURED_TAGS, HealthEstimator
+from .site import SiteProfile
 
 REQUIRED_TAGS = frozenset(INPUT_TAGS) | frozenset(MEASURED_TAGS) | {"AMB_T"}
 
@@ -187,6 +188,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--baseline-samples", type=int, default=48)
     parser.add_argument("--no-advice", action="store_true")
+    parser.add_argument(
+        "--site", type=Path, default=None, help="site profile JSON (filter, cooler, isotherm)"
+    )
     args = parser.parse_args(argv)
 
     mapping = Mapping.load(args.mapping)
@@ -195,9 +199,13 @@ def main(argv: list[str] | None = None) -> None:
     first = next(stream, None)  # checks the mapping before the model is built
     if first is None:
         raise ValueError(f"{args.csv} has no rows")
+    profile = SiteProfile.load(args.site) if args.site else SiteProfile()
     estimator = HealthEstimator()
+    estimator.model.limits = profile.control_limits(estimator.model.limits)
     advisor = (
-        None if args.no_advice else MaintenanceAdvisor(LossModel(estimator.model, Economics()))
+        None
+        if args.no_advice
+        else MaintenanceAdvisor(LossModel(estimator.model, Economics()), profile.advisor_config())
     )
     rows = list(replay(chain([first], stream), estimator, advisor, args.baseline_samples))
     args.out.parent.mkdir(parents=True, exist_ok=True)

@@ -47,7 +47,11 @@ The variant feeds the model an estimated compressor inlet temperature, using two
 
 ### Part load (unseen years, 22,455 rows)
 
-At part load the twin predicts CDP 3.0 % too low on average, against 0.56 % for a regression that also uses the measured output. The error is a steady bias, not noise. The reason is the control logic: the real unit holds its exhaust at about 550 °C at part load (median 549.97 °C, against 536.7 °C at base load). The twin's generic schedule instead closes the IGVs while holding the base-load exhaust temperature. The fix is to load the site's actual exhaust-temperature control curve. Until then, the twin's part-load predictions should not be trusted on a new site.
+With its generic control logic, the twin predicts part-load CDP 3.0 % too high on average (mean error 3.1 %). A regression that also uses the measured output gets 0.56 %. The error is a steady bias, not noise.
+
+The reason is the control logic. The real unit holds its exhaust at about 550 °C while the IGVs close at part load (median 549.97 °C, against 536.7 °C at base load). The generic logic holds the base-load exhaust temperature instead. A hotter exhaust at the same output needs less air, so the real unit's CDP falls further.
+
+The twin now accepts that setting (`ControlLimits.part_load_exhaust_c`, set from a site profile). With the isotherm read from 2011 part-load data (550 °C, or 579.2 °C in model terms after the exhaust offset), the part-load CDP error falls from **3.1 % to 1.3 %**, with a remaining bias of −1.2 %. The rest is likely the IGV flow characteristic of this larger machine, which cannot be fitted without IGV angle data.
 
 ### Filter changes found without a maintenance log
 
@@ -55,9 +59,42 @@ The base-load filter pressure drop rises slowly and then falls in clear steps. T
 
 This is the first real reference for the simulator's filter assumptions. Those assumptions are far more aggressive: a 5 mbar clean filter, 3 mbar per 1,000 h at first and rising, a 35 mbar trip, and an advisor limit of 30 mbar. The simulator was set up for desert dust, so it is not contradicted by one temperate site, but the gap is a factor of about 10. The advisor's 30 mbar limit would never act on a unit like this one. A per-site limit should be set from the site's own filter history.
 
+### Summer test: one winter of history, predict summer
+
+This is the realistic case for a new unit. Every model sees only 2011 base-load hours at or below 12 °C (680 rows, 3 to 12 °C). All of them then predict the hot hours (≥ 25 °C) of 2012 to 2015 (1,902 rows).
+
+| Predicted at ≥ 25 °C | Twin | Twin, told the inlet cooler | Regression on cold 2011 |
+|---|---:|---:|---:|
+| Output, mean error | 4.9 % | **1.5 %** | 2.5 % |
+| Compressor discharge pressure | 1.2 % | 1.3 % | 0.9 % |
+| Exhaust temperature | 5.9 K | 8.8 K | 4.4 K |
+
+"Told the inlet cooler" means the cooler is taken from site documentation, not fitted: a typical media cooler with 0.85 effectiveness, running above 15 °C. A cooler cannot be fitted from cold data, because it is off then.
+
+The result is mixed. Given what the site would know about its inlet system, the physics extrapolates output better than the data model (1.5 % against 2.5 %). Without that knowledge it does worse (4.9 %). For exhaust temperature and CDP, the plain linear trend extrapolates better than the twin. The twin's exhaust temperature against compressor inlet temperature is the weak spot to improve.
+
 ### Exhaust temperature shift in 2014
 
 At about 23,500 running hours (during 2014), measured exhaust temperature rises by about 5 K relative to the twin and stays up to the end of 2015. Output and CDP do not change in the same way. Possible causes are turbine-section wear, a thermocouple or control change, or an exhaust-temperature retune. Without a log the cause cannot be named. This is the kind of event the twin is meant to raise for an engineer to explain.
+
+## Site profile
+
+The three findings above are now settings of a **site profile** (`src/turbineiq/twin/site.py`), one small JSON file per unit. The fitted profile for this unit is in `docs/real-data/uci551-site.json`:
+
+| Setting | UCI 551 unit | Generic default |
+|---|---:|---:|
+| Clean filter pressure drop | 4.02 mbar | 5 mbar |
+| Filter change limit (advisor) | 5.57 mbar | 30 mbar |
+| Filter loading | 0.21 mbar per 1,000 h | 3 mbar per 1,000 h, then faster |
+| Inlet cooler | effectiveness 1.0 above 17 °C (fitted) | none |
+| Part-load exhaust isotherm (model terms) | 579.2 °C | base-load value |
+
+- `SiteProfile.from_filter_history` fits the filter settings from any site's pressure-drop history. The clean value is the median level after a change, the limit is the median level at which the site has changed filters, and the loading rate is the median rise between changes.
+- `advisor_config()` gives the advisor the site's filter limit, and prices losses at the measured compressor inlet temperature when there is a cooler.
+- `degradation_rates()` gives the plant simulator the site's filter loading, linear as in the real history.
+- `control_limits()` sets the part-load isotherm.
+- `python -m turbineiq.twin.replay … --site site.json` uses the profile when replaying recorded data.
+- The default profile changes nothing.
 
 ## What this does and does not show
 
@@ -67,7 +104,7 @@ At about 23,500 running hours (during 2014), measured exhaust temperature rises 
 
 - **That the health estimator works on real data.** The UKF needs compressor discharge temperature and fuel flow, and UCI 551 has neither. The estimator has still only been tested against the simulator.
 - **That the maintenance advice is right.** There are no costs, washes or work orders in the data.
-- **That the twin beats a data-only model at prediction.** Here it ties. Physics matters most outside the conditions a regression was trained on, and after degradation, which this test does not isolate.
+- **That the twin beats a data-only model at prediction.** Within the conditions it was calibrated in, it ties. When extrapolating from winter to summer, it wins on output only if the inlet system is known, and loses on exhaust temperature and CDP.
 - **Anything about a 6B.03 specifically.** The unit is about 3.5 times larger, and its exact model is not published.
 
 ## Data sets considered and not used

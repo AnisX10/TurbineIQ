@@ -45,6 +45,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from turbineiq.twin import site
+from turbineiq.twin.site import block_medians, compressor_inlet_c, wet_bulb_c  # noqa: F401
+
 from .uci551 import load_uci551
 
 BASE_LOAD_TIT_C = 1098.0
@@ -77,10 +80,13 @@ class ModelTables:
         p = np.clip(np.asarray(pressure_bar, float), self.pressure_bar[0], self.pressure_bar[-1])
         return f(np.c_[p, t])
 
-    def cdp_ratio(self, ambient_c, fraction) -> np.ndarray:
+    def cdp_ratio(self, ambient_c, fraction, grid: np.ndarray | None = None) -> np.ndarray:
+        """CDP over base-load CDP; ``grid`` swaps in another part-load table."""
+
         from scipy.interpolate import RegularGridInterpolator
 
-        f = RegularGridInterpolator((self.part_ambient_c, self.load_fraction), self.part_cdp_ratio)
+        values = self.part_cdp_ratio if grid is None else grid
+        f = RegularGridInterpolator((self.part_ambient_c, self.load_fraction), values)
         t = np.clip(np.asarray(ambient_c, float), self.part_ambient_c[0], self.part_ambient_c[-1])
         x = np.clip(np.asarray(fraction, float), self.load_fraction[0], self.load_fraction[-1])
         return f(np.c_[t, x])
@@ -109,49 +115,56 @@ def solve_tables(model=None) -> ModelTables:
                 point.exhaust_temperature_c,
                 point.compressor_discharge_pressure_bar,
             )
-    ratio = np.empty((len(PART_LOAD_AMBIENT_C), len(LOAD_FRACTIONS)))
-    for i, t in enumerate(PART_LOAD_AMBIENT_C):
-        full = model.base_load(t).point
-        for j, fraction in enumerate(LOAD_FRACTIONS):
-            point = (
-                full if fraction >= 1.0 else model.dispatch(full.net_output_mw * fraction, t).point
-            )
-            ratio[i, j] = (
-                point.compressor_discharge_pressure_bar / full.compressor_discharge_pressure_bar
-            )
     return ModelTables(
         np.array(AMBIENT_GRID_C),
         np.array(PRESSURE_GRID_BAR),
         base,
         np.array(PART_LOAD_AMBIENT_C),
         np.array(LOAD_FRACTIONS),
-        ratio,
+        solve_part_load(model),
     )
+
+
+def solve_part_load(model=None, part_load_exhaust_c: float | None = None) -> np.ndarray:
+    """CDP / base-load CDP on the part-load grid (about a minute).
+
+    ``part_load_exhaust_c`` (model terms) holds a fixed exhaust isotherm while
+    the IGVs close, instead of the base-load exhaust temperature.
+    """
+
+    import dataclasses
+
+    from turbineiq.engineering.offdesign import Ge6b03OffDesign
+
+    model = model or Ge6b03OffDesign()
+    saved = model.limits
+    model.limits = dataclasses.replace(saved, part_load_exhaust_c=part_load_exhaust_c)
+    try:
+        ratio = np.empty((len(PART_LOAD_AMBIENT_C), len(LOAD_FRACTIONS)))
+        for i, t in enumerate(PART_LOAD_AMBIENT_C):
+            full = model.base_load(t).point
+            for j, fraction in enumerate(LOAD_FRACTIONS):
+                point = (
+                    full
+                    if fraction >= 1.0
+                    else model.dispatch(full.net_output_mw * fraction, t).point
+                )
+                ratio[i, j] = (
+                    point.compressor_discharge_pressure_bar / full.compressor_discharge_pressure_bar
+                )
+    finally:
+        model.limits = saved
+    return ratio
+
+
+def site_isotherm(part_load: pd.DataFrame, cal: Calibration) -> tuple[float, float]:
+    """The part-load exhaust temperature the unit holds, in site and in model terms."""
+
+    measured = float(part_load["TAT"].median())
+    return measured, measured - cal.exhaust_offset_k
 
 
 # -- inlet cooling ----------------------------------------------------------------
-
-
-def wet_bulb_c(dry_bulb_c, relative_humidity_pct):
-    """Stull (2011) wet-bulb approximation, good to about 0.3 K at sea level."""
-
-    t = np.asarray(dry_bulb_c, float)
-    rh = np.clip(np.asarray(relative_humidity_pct, float), 5.0, 100.0)
-    return (
-        t * np.arctan(0.151977 * np.sqrt(rh + 8.313659))
-        + np.arctan(t + rh)
-        - np.arctan(rh - 1.676331)
-        + 0.00391838 * rh**1.5 * np.arctan(0.023101 * rh)
-        - 4.686035
-    )
-
-
-def compressor_inlet_c(ambient_c, humidity_pct, effectiveness: float, on_above_c: float):
-    """Inlet temperature after an evaporative cooler that runs above a set ambient."""
-
-    t = np.asarray(ambient_c, float)
-    cooled = t - effectiveness * (t - wet_bulb_c(t, humidity_pct))
-    return np.where(t > on_above_c, cooled, t)
 
 
 # -- calibration and prediction ---------------------------------------------------
@@ -217,10 +230,12 @@ def predict_base(frame: pd.DataFrame, tables: ModelTables, cal: Calibration) -> 
     )
 
 
-def predict_part_load_cdp(frame: pd.DataFrame, tables: ModelTables, cal: Calibration) -> pd.Series:
+def predict_part_load_cdp(
+    frame: pd.DataFrame, tables: ModelTables, cal: Calibration, grid: np.ndarray | None = None
+) -> pd.Series:
     full = predict_base(frame, tables, cal)
     fraction = (frame["TEY"] / full["TEY"]).clip(upper=1.0)
-    return full["CDP"] * tables.cdp_ratio(frame["AT"], fraction)
+    return full["CDP"] * tables.cdp_ratio(frame["AT"], fraction, grid)
 
 
 def regression(train: pd.DataFrame, target: str, columns: list[str]):
@@ -250,52 +265,12 @@ def p95_abs_pct(actual, predicted) -> float:
 # -- events -------------------------------------------------------------------------
 
 
-def block_medians(series: pd.Series, hours: pd.Series, block_h: int, min_rows: int) -> pd.Series:
-    block = (hours // block_h).astype(int)
-    grouped = series.groupby(block)
-    medians = grouped.median()[grouped.size() >= min_rows]
-    medians.index = medians.index * block_h + block_h // 2
-    return medians
-
-
-def filter_changes(
-    base: pd.DataFrame, block_h: int = 250, min_rows: int = 10, min_drop_mbar: float = 0.4
-) -> list[dict]:
-    """Steps down in the base-load filter pressure drop between consecutive blocks.
-
-    A filter only loads up while it is in service, so a lasting drop between
-    neighbouring blocks marks a change (or a cleaning). A drop must hold: the
-    next block must stay low too.
-    """
-
-    dp = block_medians(base["AFDP"], base["hour"], block_h, min_rows)
-    values, hours = dp.to_numpy(), dp.index.to_numpy()
-    events = []
-    for i in range(1, len(values) - 1):
-        drop = values[i - 1] - values[i]
-        if drop >= min_drop_mbar and values[i - 1] - values[i + 1] >= min_drop_mbar:
-            events.append(
-                {
-                    "hour": int(hours[i]),
-                    "before_mbar": round(float(values[i - 1]), 2),
-                    "after_mbar": round(float(values[i]), 2),
-                }
-            )
-    return events
+def filter_changes(base: pd.DataFrame, **kwargs) -> list[dict]:
+    return site.filter_changes(base["hour"], base["AFDP"], **kwargs)
 
 
 def loading_rates(base: pd.DataFrame, events: list[dict], block_h: int = 250) -> list[float]:
-    """Rise in pressure drop per 1000 running hours between detected changes."""
-
-    dp = block_medians(base["AFDP"], base["hour"], block_h, 10)
-    edges = [int(dp.index[0]) - 1] + [e["hour"] for e in events] + [int(dp.index[-1]) + 1]
-    rates = []
-    for start, stop in zip(edges[:-1], edges[1:], strict=True):
-        segment = dp[(dp.index >= start) & (dp.index < stop)]
-        if len(segment) >= 4 and segment.index[-1] - segment.index[0] >= 1500:
-            slope = np.polyfit(segment.index.to_numpy(float), segment.to_numpy(), 1)[0]
-            rates.append(round(float(slope * 1000), 3))
-    return rates
+    return site.loading_rates(base["hour"], base["AFDP"], events, block_h)
 
 
 def level_shifts(
@@ -340,7 +315,36 @@ def prepare(data: pd.DataFrame) -> pd.DataFrame:
     return frame
 
 
-def run(data: pd.DataFrame, tables: ModelTables) -> dict:
+def summer_test(base: pd.DataFrame, tables: ModelTables, cold_max_c: float = 12.0) -> dict:
+    """Fit on cold 2011 hours only, predict hot hours (>= 25 C) of the later years.
+
+    The realistic case of a new unit with one winter of history. The twin may
+    be told the inlet system from site documentation (a cooler that runs above
+    15 C with a typical media effectiveness of 0.85), but not fit it: a cooler
+    is invisible in cold data.
+    """
+
+    train = base[(base["source_file"] == TRAIN_FILE) & (base["AT"] <= cold_max_c)]
+    test = base[(base["source_file"] != TRAIN_FILE) & (base["AT"] >= 25.0)]
+    variants = {
+        "twin": calibrate(train, tables),
+        "twin_told_inlet_cooler": calibrate(train, tables, 0.85, 15.0),
+    }
+    out: dict = {"train_rows": int(len(train)), "test_rows": int(len(test))}
+    for tag, metric in (("TEY", mape), ("CDP", mape), ("TAT", mae)):
+        out[tag] = {
+            name: metric(test[tag], predict_base(test, tables, cal)[tag])
+            for name, cal in variants.items()
+        }
+        out[tag]["regression_on_cold_2011"] = metric(
+            test[tag], regression(train, tag, ["AT", "AP", "AH"])(test)
+        )
+    return out
+
+
+def run(data: pd.DataFrame, tables: ModelTables, isotherm_grid: np.ndarray | None = None) -> dict:
+    """``isotherm_grid``: part-load table solved with the site's exhaust isotherm."""
+
     frame = prepare(data)
     base = frame[frame["base_load"]]
     part = frame[~frame["base_load"]]
@@ -388,6 +392,22 @@ def run(data: pd.DataFrame, tables: ModelTables) -> dict:
 
     part_cdp = predict_part_load_cdp(part_test, tables, plain)
     part_reg = regression(part_train, "CDP", [*ambient, "TEY"])(part_test)
+    isotherm_site_c, isotherm_model_c = site_isotherm(part_train, plain)
+    part_load = {
+        "rows": int(len(part_test)),
+        "CDP_twin_mape": mape(part_test["CDP"], part_cdp),
+        # measured / predicted - 1: negative = the twin predicts too high
+        "CDP_twin_bias_pct": float(((part_test["CDP"] / part_cdp) - 1).mean() * 100),
+        "CDP_regression_mape": mape(part_test["CDP"], part_reg),
+        "exhaust_c_median_data": float(part["TAT"].median()),
+        "exhaust_c_median_data_base_load": float(base["TAT"].median()),
+        "site_isotherm_c": isotherm_site_c,
+        "site_isotherm_model_c": isotherm_model_c,
+    }
+    if isotherm_grid is not None:
+        iso = predict_part_load_cdp(part_test, tables, plain, isotherm_grid)
+        part_load["CDP_twin_isotherm_mape"] = mape(part_test["CDP"], iso)
+        part_load["CDP_twin_isotherm_bias_pct"] = float(((part_test["CDP"] / iso) - 1).mean() * 100)
 
     exhaust_residual = base["TAT"] - twin_plain["TAT"]
     filters = filter_changes(base)
@@ -411,14 +431,8 @@ def run(data: pd.DataFrame, tables: ModelTables) -> dict:
             "cold_at_or_below_15c": _humidity_slope(base[base["AT"] <= 15]),
             "warm_above_15c": _humidity_slope(base[base["AT"] > 15]),
         },
-        "part_load_test": {
-            "rows": int(len(part_test)),
-            "CDP_twin_mape": mape(part_test["CDP"], part_cdp),
-            "CDP_twin_bias_pct": float(((part_test["CDP"] / part_cdp) - 1).mean() * 100),
-            "CDP_regression_mape": mape(part_test["CDP"], part_reg),
-            "exhaust_c_median_data": float(part["TAT"].median()),
-            "exhaust_c_median_data_base_load": float(base["TAT"].median()),
-        },
+        "part_load_test": part_load,
+        "summer_test": summer_test(base, tables),
         "filter": {
             "changes": filters,
             "loading_mbar_per_1000h": loading_rates(base, filters),
@@ -427,6 +441,14 @@ def run(data: pd.DataFrame, tables: ModelTables) -> dict:
             ),
         },
         "exhaust_temperature_shifts_k": level_shifts(exhaust_residual, base["hour"]),
+        "site_profile": site.SiteProfile.from_filter_history(
+            base["hour"],
+            base["AFDP"],
+            name="UCI 551 unit",
+            inlet_cooler_effectiveness=cooled.cooler_effectiveness,
+            inlet_cooler_on_above_c=cooled.cooler_on_above_c,
+            part_load_exhaust_c=round(isotherm_model_c, 1),
+        ).to_dict(),
     }
 
 
@@ -511,12 +533,25 @@ def main(argv: list[str] | None = None) -> int:
         tables = solve_tables()
         if args.tables:
             tables.save(args.tables)
-    result = run(data, tables)
+    isotherm_grid = None
+    if args.tables:
+        frame = prepare(data)
+        train = frame[frame["source_file"] == TRAIN_FILE]
+        cal = calibrate(train[train["base_load"]], tables)
+        _, model_c = site_isotherm(train[~train["base_load"]], cal)
+        cache = args.tables.with_name(f"{args.tables.stem}_isotherm_{model_c:.1f}.npy")
+        if cache.exists():
+            isotherm_grid = np.load(cache)
+        else:
+            isotherm_grid = solve_part_load(part_load_exhaust_c=model_c)
+            np.save(cache, isotherm_grid)
+    result = run(data, tables, isotherm_grid)
     text = json.dumps(result, indent=2, default=float)
     print(text)
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / "summary.json").write_text(text + "\n", encoding="utf-8")
+        site.SiteProfile.from_dict(result["site_profile"]).save(args.out / "uci551-site.json")
         plots(data, tables, result, args.out)
     return 0
 

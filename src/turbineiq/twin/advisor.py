@@ -86,6 +86,10 @@ class AdvisorConfig:
     # Recommend a filter change at this measured pressure drop whatever the
     # cost rule says (site setting, below the high-dP protection trip).
     filter_dp_limit_mbar: float = 30.0
+    # Price losses at the measured compressor inlet temperature (CTIM) rather
+    # than ambient. Set it for a unit with inlet cooling, where the two differ
+    # by up to the cooler's temperature drop (see twin/site.py).
+    price_at_compressor_inlet: bool = False
 
 
 @dataclass(frozen=True)
@@ -274,7 +278,8 @@ class MaintenanceAdvisor:
             return []
         time = estimate.time
         load = self._part_load_mw(tags)
-        sens = self.loss_model.sensitivity(tags["AMB_T"], tags["AMB_P"], load)
+        inlet_c = tags["CTIM"] if self.config.price_at_compressor_inlet else tags["AMB_T"]
+        sens = self.loss_model.sensitivity(inlet_c, tags["AMB_P"], load)
         health = np.array(
             [
                 estimate.mean["compressor_flow_delta"],
@@ -294,10 +299,10 @@ class MaintenanceAdvisor:
 
         e = self.economics
         wash_cost = e.wash_direct_cost + self.loss_model.downtime_cost(
-            e.wash_downtime_h, tags["AMB_T"], tags["AMB_P"], load
+            e.wash_downtime_h, inlet_c, tags["AMB_P"], load
         )
         filter_cost = e.filter_direct_cost + self.loss_model.downtime_cost(
-            e.filter_downtime_h, tags["AMB_T"], tags["AMB_P"], load
+            e.filter_downtime_h, inlet_c, tags["AMB_P"], load
         )
         wash_score = wash_smooth * self._wash.hours(time) - self._wash.integral
         filter_score = filter_smooth * self._filter.hours(time) - self._filter.integral
