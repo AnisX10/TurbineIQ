@@ -107,6 +107,12 @@ Net margin comes from the simulator's *true* output and fuel, minus the direct c
 lost while the unit is offline counts. **The gate passes if the twin beats `calendar_30d` on average over
 the seeds in every environment.**
 
+> **Update, 7 Dec 2026.** The results below use the simulator's generic desert filter loading. Rerun with the
+> filter-loading rates and change limit measured on a real unit (site profile from the
+> [real-data check](../validation/REAL_DATA_CHECK.md)), the advisor did **not** beat the fixed 30- or 60-day wash
+> calendars. The gains below should therefore not be read as expected savings on a real plant. The advisor is
+> experimental until it is retuned and tested on a site's own history.
+
 **Twin gain in net margin, USD per simulated year (4 seeds; 95 % interval from a t-distribution with 3
 degrees of freedom)**
 
