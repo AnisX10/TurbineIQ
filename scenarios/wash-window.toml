@@ -1,4 +1,4 @@
-# Training scenario: see docs/TRAINING.md for the format. All values are assumptions.
+# Training scenario: see docs/worksite/TRAINING.md for the format. All values are assumptions.
 id = "wash-window"
 title = "Choosing the wash window"
 teaching_point = "A fouled compressor is worth washing, and an 8 h wash costs least when power is cheapest: overnight, not before the evening peak."

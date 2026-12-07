@@ -1,4 +1,4 @@
-# Training scenario: see docs/TRAINING.md for the format. All values are assumptions.
+# Training scenario: see docs/worksite/TRAINING.md for the format. All values are assumptions.
 id = "drifting-dp"
 title = "Drifting ΔP transmitter"
 teaching_point = "Before spending 40,000 USD on filters, check that the high reading is real: a filter that loads ten times faster than usual, with no dust and no fall in output, points at the instrument."

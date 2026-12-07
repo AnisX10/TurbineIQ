@@ -6,7 +6,7 @@ gas turbine in Turkey, 2011 to 2015, in time order within each yearly file
 (the files carry no timestamps; the row number is used as running hours).
 Get the files as described in ``uci551.py``, then run::
 
-    python -m turbineiq.validation.real_data data/external/uci551 --out docs/real-data
+    python -m turbineiq.validation.real_data data/external/uci551 --out docs/validation/real-data
 
 What is tested, and against what:
 

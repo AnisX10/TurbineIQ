@@ -1,0 +1,50 @@
+# TurbineIQ documentation
+
+Start with the [architecture overview](architecture/OVERVIEW.md), then the [real-data check](validation/REAL_DATA_CHECK.md).
+
+## Architecture
+
+| Document | What it covers |
+|---|---|
+| [Overview](architecture/OVERVIEW.md) | Components, data flow, package layers, safety boundaries |
+| [Live twin](architecture/LIVE_TWIN.md) | Closed loop on the simulator, recorded-data replay, how to start the stack |
+| [Assistant and privacy](architecture/AGENT_AND_PRIVACY.md) | Bounded assistant, tool allow-list, cloud opt-in |
+| [Earlier workbench](architecture/LEGACY_WORKBENCH.md) | The first synthetic prototype |
+
+## Physics and models
+
+| Document | What it covers |
+|---|---|
+| [6B.03 calibration](physics/GE_6B03_CALIBRATION.md) | TESPy gas-path model and calibration to the public rating |
+| [Off-design and load control](physics/GE_6B03_OFFDESIGN.md) | Part load, ambient effects, gate 2 |
+| [Public data review](physics/GE_6B03_PUBLIC_DATA_REVIEW.md) | Which public sources were used and their limits |
+| [Plant simulator](physics/PLANT_SIMULATOR.md) | Hidden degradation, sensors, control, MQTT contract |
+| [Health estimator](physics/HEALTH_ESTIMATOR.md) | Unscented Kalman filter, sensor-fault checks, gate 4 |
+| [Maintenance advisor](physics/MAINTENANCE_ADVISOR.md) | Wash and filter timing, economics, gate 5 |
+
+## Validation
+
+| Document | What it covers |
+|---|---|
+| [Real-data check](validation/REAL_DATA_CHECK.md) | Twin against five years of a real gas turbine (UCI 551): accuracy, filter changes, limits |
+| [Synthetic scenarios](validation/SYNTHETIC_SCENARIOS.md) | Seeded scenario bank used by the earlier workbench |
+| Raw results | [real-data/](validation/real-data/), [gate5/](validation/gate5/), [gate5-site/](validation/gate5-site/) |
+
+## 3D worksite and training
+
+| Document | What it covers |
+|---|---|
+| [Unity worksite](worksite/UNITY_WORKSITE.md) | Unity URP project, live connection, build steps |
+| [Blender pipeline](worksite/BLENDER_INTEGRATION.md) | Reproducible equipment geometry and export contract |
+| [Training and instructor station](worksite/TRAINING.md) | Scenarios, sessions, debrief |
+
+## Project
+
+| Document | What it covers |
+|---|---|
+| [Roadmap](project/ROADMAP.md) | Worksite twin phases and status |
+| [Real-twin roadmap](project/REAL_TWIN_ROADMAP.md) | From synthetic shadow to a twin of a real unit |
+| [Scope](project/PROJECT_SCOPE.md) | What is in and out of scope |
+| [Backlog](project/DEVELOPMENT_BACKLOG.md) | Open work |
+| [Demo guide](project/DEMO_GUIDE.md) | A short walkthrough for meetings |
+| [Open-source review](project/OPEN_SOURCE_REVIEW.md) | Libraries considered and reused |

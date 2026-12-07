@@ -66,9 +66,9 @@ back to clean (5.81 to 5.00 mbar); a second change during the outage was refused
 
 **Status (6 Dec):** 4a and 4b done: 41 tests, plus a slow check (`TURBINEIQ_SLOW=1`) that a good set of decisions
 beats a poor one in all five scenarios (it passes). The session ran end to end against a local broker, runner and API.
-4c is written; its PC build and review shots are pending. `docs/TRAINING.md` covers running, scoring and writing
+4c is written; its PC build and review shots are pending. `docs/worksite/TRAINING.md` covers running, scoring and writing
 scenarios. Changes from the plan below: the scenarios as written differ in detail from the first-set table (see
-`docs/TRAINING.md` for the shipped values); the Unity panel shows the briefing, and the teaching point only in the
+`docs/worksite/TRAINING.md` for the shipped values); the Unity panel shows the briefing, and the teaching point only in the
 debrief, so it does not give the answer away. Finding: on the drifting ΔP transmitter, the twin's advisor changes
 good filters and finishes about 26,000 USD behind doing nothing, which is the scenario's lesson.
 
@@ -148,7 +148,7 @@ judgement against the economics.
    **Done when:** review shots show each element, and one scenario is played end to end in the built player. About
    1.5 days.
 4. **4d. Verification and docs.** Each scenario played once through the player and the instructor page, the
-   debriefs checked against the headless runs, `docs/TRAINING.md` written (running a session, writing a scenario,
+   debriefs checked against the headless runs, `docs/worksite/TRAINING.md` written (running a session, writing a scenario,
    what the score means and its limits), and the stack put back as it was.
 
 ### Limits to keep in view

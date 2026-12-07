@@ -152,7 +152,7 @@ degrees of freedom)**
 * **Same economics.** The calendar policies use the same placeholder economics. Real prices could change
   which policy wins.
 
-The raw results are in [`docs/gate5/`](gate5/): `summary.json`, `runs.jsonl` (one line per run, 36 in
+The raw results are in [`docs/validation/gate5/`](../validation/gate5): `summary.json`, `runs.jsonl` (one line per run, 36 in
 all) and `ENV.txt` (machine, commit `05fa8e7`, command, timing). To reproduce:
 
     python -m turbineiq.validation.gate5 --seeds 4 --workers 11 --out data/generated/gate5

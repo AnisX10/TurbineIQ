@@ -1,4 +1,4 @@
-# Training scenario: see docs/TRAINING.md for the format. All values are assumptions.
+# Training scenario: see docs/worksite/TRAINING.md for the format. All values are assumptions.
 id = "sandstorm-warning"
 title = "Sandstorm warning"
 teaching_point = "With loaded filters and a storm coming, change the filters before the storm rather than ride it out and trip on high pressure drop."

@@ -1,4 +1,4 @@
-# Training scenario: see docs/TRAINING.md for the format. All values are assumptions.
+# Training scenario: see docs/worksite/TRAINING.md for the format. All values are assumptions.
 id = "peak-prices"
 title = "Peak prices next week"
 teaching_point = "Wash a fouled compressor before a high-price period, not during it: the outage costs most and the lost output is worth most when prices are high."

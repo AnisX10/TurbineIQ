@@ -1,9 +1,9 @@
 # Real-data check on public turbine data
 
-Module: `src/turbineiq/validation/real_data.py`. Tests: `tests/test_real_data.py`. Results: `docs/real-data/summary.json` and the two charts in `docs/real-data/`.
+Module: `src/turbineiq/validation/real_data.py`. Tests: `tests/test_real_data.py`. Results: `docs/validation/real-data/summary.json` and the two charts in `docs/validation/real-data/`.
 
 ```
-python -m turbineiq.validation.real_data data/external/uci551 --out docs/real-data --tables data/external/twin_tables.npz
+python -m turbineiq.validation.real_data data/external/uci551 --out docs/validation/real-data --tables data/external/twin_tables.npz
 ```
 
 The first run solves the off-design model on grids (about a minute) and caches them in the `--tables` file.
@@ -39,7 +39,7 @@ Per year, the twin's output error is 2.4 %, 2.1 %, 2.1 % and 2.9 % for 2012 to 2
 
 ### Why output is off on hot days, and the inlet-cooling variant
 
-Without any change, the twin underpredicts output on hot days (by 5.2 % above 30 °C) and overpredicts it on cold days (by 3.3 % below 5 °C). The real unit loses only about half as much output per degree of warm weather as the model does. This is the same divergence that gate 2 found ([GE_6B03_OFFDESIGN.md](GE_6B03_OFFDESIGN.md)).
+Without any change, the twin underpredicts output on hot days (by 5.2 % above 30 °C) and overpredicts it on cold days (by 3.3 % below 5 °C). The real unit loses only about half as much output per degree of warm weather as the model does. This is the same divergence that gate 2 found ([GE_6B03_OFFDESIGN.md](../physics/GE_6B03_OFFDESIGN.md)).
 
 The data points to inlet cooling. Above 15 °C, output falls by 0.10 MW for each point of relative humidity; below 15 °C, humidity has no effect (+0.006 MW per point). An evaporative cooler or fogger produces exactly that pattern, because it cools the inlet air more when the air is dry. **This is an inference.** The data set does not describe the inlet system.
 
@@ -79,7 +79,7 @@ At about 23,500 running hours (during 2014), measured exhaust temperature rises 
 
 ## Site profile
 
-The three findings above are now settings of a **site profile** (`src/turbineiq/twin/site.py`), one small JSON file per unit. The fitted profile for this unit is in `docs/real-data/uci551-site.json`:
+The three findings above are now settings of a **site profile** (`src/turbineiq/twin/site.py`), one small JSON file per unit. The fitted profile for this unit is in `docs/validation/real-data/uci551-site.json`:
 
 | Setting | UCI 551 unit | Generic default |
 |---|---:|---:|

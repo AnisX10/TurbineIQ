@@ -1,4 +1,4 @@
-# Training scenario: see docs/TRAINING.md for the format. All values are assumptions.
+# Training scenario: see docs/worksite/TRAINING.md for the format. All values are assumptions.
 id = "leave-it-alone"
 title = "Leave it alone"
 teaching_point = "A unit that was washed recently and has clean filters needs nothing: a wash or a filter change now costs more than it saves."

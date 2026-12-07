@@ -13,9 +13,9 @@ recorded plant data.
   baseline and advisor. The output is a CSV of estimates and advisory notes.
   Nothing is sent anywhere.
 
-![Live twin page](images/live-twin.png)
+![Live twin page](../images/live-twin.png)
 
-![Worksite 3D view](images/live-worksite.png)
+![Worksite 3D view](../images/live-worksite.png)
 
 ## Loop A: the live page
 

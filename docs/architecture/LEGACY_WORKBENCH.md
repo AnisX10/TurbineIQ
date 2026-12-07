@@ -1,4 +1,6 @@
-# TurbineIQ architecture
+# Earlier workbench architecture
+
+> This page describes the first prototype: the synthetic workbench, document search and engineering assistant. The current twin (plant simulator, health estimator, advisor, live console and 3D worksite) is described in [OVERVIEW.md](OVERVIEW.md).
 
 ## Runtime shape
 

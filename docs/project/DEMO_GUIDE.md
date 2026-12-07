@@ -15,7 +15,7 @@ npm run dev
 .\.venv\Scripts\python.exe -m uvicorn turbineiq.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-Open the Vite URL, normally `http://localhost:5173`. The engineering model, scenario generator, analytics, and RAG stay local. Keep the assistant cloud option off for the meeting demo. The older Streamlit interface remains available with `streamlit run app.py`.
+Open the Vite URL, normally `http://localhost:5173`. The engineering model, scenario generator, analytics, and RAG stay local. Keep the assistant cloud option off for the meeting demo. The older Streamlit interface remains available with `streamlit run apps/streamlit_workbench.py`.
 
 ## Walkthrough
 
@@ -27,7 +27,7 @@ Open the Vite URL, normally `http://localhost:5173`. The engineering model, scen
 
 ## Blender model
 
-No turbine `.blend` or `.glb` asset was present in the project or workspace during this implementation. The 3D view is currently an interactive component geometry scaffold. When an export is ready, load it with **Load GLB**, or copy it to `frontend/public/models/turbine.glb` for local development auto-load. See [Blender model integration](BLENDER_INTEGRATION.md) for component IDs and export guidance. The model remains local to the browser/workspace.
+No turbine `.blend` or `.glb` asset was present in the project or workspace during this implementation. The 3D view is currently an interactive component geometry scaffold. When an export is ready, load it with **Load GLB**, or copy it to `frontend/public/models/turbine.glb` for local development auto-load. See [Blender model integration](../worksite/BLENDER_INTEGRATION.md) for component IDs and export guidance. The model remains local to the browser/workspace.
 
 ## Expected result
 

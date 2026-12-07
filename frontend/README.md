@@ -15,4 +15,4 @@ npm run dev
 .\.venv\Scripts\python.exe -m uvicorn turbineiq.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-Run `npm run lint` and `npm run build` before handing off UI changes. For the optional Blender export path, component IDs, and GLB details, see [`../docs/BLENDER_INTEGRATION.md`](../docs/BLENDER_INTEGRATION.md).
+Run `npm run lint` and `npm run build` before handing off UI changes. For the optional Blender export path, component IDs, and GLB details, see [`../docs/BLENDER_INTEGRATION.md`](../docs/worksite/BLENDER_INTEGRATION.md).

@@ -1,0 +1,15 @@
+Copyright (c) 2026 AnisX10. All rights reserved.
+
+This repository is published so that engineers and prospective partners can read
+and evaluate the work. No licence is granted to copy, modify, distribute or use
+the code, models or documentation, in whole or in part, for any other purpose
+without prior written permission from the copyright holder.
+
+Third-party components keep their own licences:
+- Python and JavaScript dependencies: see pyproject.toml and frontend/package.json.
+- Geist and Geist Mono fonts: SIL Open Font License 1.1 (frontend/public/fonts/).
+- UCI 551 "Gas Turbine CO and NOx Emission Data Set": CC BY 4.0. The data set is
+  not included in this repository; only derived summary results are.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. It is not a
+control system and must not be used to operate equipment.
