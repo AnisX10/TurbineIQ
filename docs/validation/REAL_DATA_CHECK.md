@@ -96,6 +96,25 @@ The three findings above are now settings of a **site profile** (`src/turbineiq/
 - `python -m turbineiq.twin.replay … --site site.json` uses the profile when replaying recorded data.
 - The default profile changes nothing.
 
+## Maintenance advice with the real filter (simulated plant)
+
+Gate 5 compares the twin's maintenance advice with fixed calendars (an offline wash every 30 or 60 days) on the simulated 6B.03 over one year, in three operating patterns, with 8 random plants per pattern. Here the simulated plant uses this unit's real filter behaviour from the site profile (`docs/validation/gate5-site/site.json`).
+
+The first try (7 Dec) lost everywhere: the advisor checked the filter limit on single noisy readings, and with a real filter band of only 1.55 mbar it changed filters far too often. The advisor now checks the limit on a 7-day average of readings (`AdvisorConfig.filter_dp_smoothing_h`, 168 h for real-data site profiles, 0 by default so older behaviour is unchanged).
+
+Results with that fix (8 seeds, `docs/validation/gate5-site/results-filter-smoothing/`). The gain is the twin's net margin minus the calendar's, per year, on the same simulated plant:
+
+| Pattern | vs 30-day calendar: mean (90 % CI) | won | vs 60-day calendar: mean (90 % CI) | won |
+|---|---:|---:|---:|---:|
+| Constant load | +$24.0k (+14.9k to +33.1k) | 8/8 | +$33.1k (+14.3k to +52.0k) | 7/8 |
+| Dust season | +$23.9k (+11.6k to +36.2k) | 7/8 | +$33.9k (+3.3k to +64.5k) | 5/8 |
+| Daily cycling | +$43.7k (+29.1k to +58.3k) | 8/8 | +$5.6k (−0.9k to +12.1k) | 5/8 |
+
+- The twin washed 5 to 8 times a year, against 12 and 6 for the calendars. Filter changes were the same as the calendars' (about 1 a year) and there were no filter trips.
+- The gains are 0.1 to 0.7 % of a net margin of about $5–6M a year.
+- Against the 60-day calendar under daily cycling the gain is not distinguishable from zero.
+- **These are simulator results.** Only the filter settings come from real data. Fouling, wash recovery, prices and costs are the simulator's assumptions, so the dollar figures are not a forecast of savings at a real plant.
+
 ## What this does and does not show
 
 **It shows:** the twin's physics, calibrated with three numbers on one year, predicts a different and larger machine's base-load output within about 2.4 % on four later years, or 1.3 % once inlet cooling is included. That is as good as a regression fitted directly to the data. Residuals against the twin pick out real events (filter changes, the 2014 exhaust shift) without any maintenance records.
@@ -103,7 +122,7 @@ The three findings above are now settings of a **site profile** (`src/turbineiq/
 **It does not show:**
 
 - **That the health estimator works on real data.** The UKF needs compressor discharge temperature and fuel flow, and UCI 551 has neither. The estimator has still only been tested against the simulator.
-- **That the maintenance advice is right.** There are no costs, washes or work orders in the data.
+- **That the maintenance advice is right at a real plant.** There are no costs, washes or work orders in the data; the gate 5 results above are on the simulator.
 - **That the twin beats a data-only model at prediction.** Within the conditions it was calibrated in, it ties. When extrapolating from winter to summer, it wins on output only if the inlet system is known, and loses on exhaust temperature and CDP.
 - **Anything about a 6B.03 specifically.** The unit is about 3.5 times larger, and its exact model is not published.
 
