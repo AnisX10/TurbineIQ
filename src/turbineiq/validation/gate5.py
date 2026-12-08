@@ -45,6 +45,8 @@ import json
 import logging
 import os
 import statistics
+import sys
+import tempfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
@@ -233,6 +235,19 @@ def run_policy(
     )
 
 
+def _worker_init() -> None:
+    """Give each worker process its own unit cache.
+
+    TESPy builds a pint unit registry for every network and pint keeps it as a
+    pickle in a shared cache folder. Worker processes writing and reading that
+    file at the same moment crashed a long run (``EOFError: Ran out of input``),
+    so on Linux (where pint follows XDG_CACHE_HOME) each worker gets a private cache folder.
+    """
+
+    if sys.platform != "win32":
+        os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="turbineiq-cache-")
+
+
 def _run(args: tuple) -> PolicyResult:
     *job, site = args
     return run_policy(*job, site=site)
@@ -322,7 +337,7 @@ def main(argv: list[str] | None = None) -> None:
         print(f"site profile: {site.name}", flush=True)
     jobs = [job for job in every if job not in done]
     print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
+    with ProcessPoolExecutor(max_workers=args.workers, initializer=_worker_init) as pool:
         futures = [pool.submit(_run, (*job, site)) for job in jobs]
         for future in as_completed(futures):
             result = future.result()
