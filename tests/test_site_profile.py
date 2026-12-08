@@ -90,3 +90,29 @@ def test_part_load_holds_the_site_isotherm() -> None:
         site.point.compressor_discharge_pressure_bar
         < generic.point.compressor_discharge_pressure_bar
     )
+
+
+def test_filter_limit_on_a_week_average_ignores_single_noisy_readings() -> None:
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from turbineiq.twin.advisor import FILTER, Economics, MaintenanceAdvisor
+
+    rng = np.random.default_rng(3)
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def first_limit_hour(smoothing_h: float) -> int | None:
+        config = AdvisorConfig(filter_dp_limit_mbar=5.57, filter_dp_smoothing_h=smoothing_h)
+        advisor = MaintenanceAdvisor(SimpleNamespace(economics=Economics()), config)
+        for hour in range(0, 9000, 4):
+            true_dp = 4.02 + 0.207 * hour / 1000
+            reading = true_dp + rng.normal(0, 0.3)
+            time = start + timedelta(hours=hour)
+            if advisor._filter_dp_for_limit(time, reading) >= 5.57:
+                return hour
+        return None
+
+    # The true pressure drop reaches 5.57 mbar at about 7,500 h.
+    assert first_limit_hour(0.0) < 6000
+    assert 6800 <= first_limit_hour(168.0) <= 7900
+    assert FILTER == "filter_change"

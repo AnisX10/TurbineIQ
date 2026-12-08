@@ -145,6 +145,8 @@ class SiteProfile:
     inlet_cooler_effectiveness: float = 0.0
     inlet_cooler_on_above_c: float | None = None
     part_load_exhaust_c: float | None = None
+    # Hours of filter readings averaged before the change-limit check (see AdvisorConfig).
+    filter_dp_smoothing_h: float = 0.0
     notes: str = ""
 
     def __post_init__(self) -> None:
@@ -179,6 +181,8 @@ class SiteProfile:
             filter_clean_dp_mbar=round(float(np.median([e["after_mbar"] for e in events])), 2),
             filter_change_dp_mbar=round(float(np.median([e["before_mbar"] for e in events])), 2),
             filter_loading_mbar_per_1000h=round(float(np.median(rates)), 3),
+            # A real band is narrow next to sensor noise: check the limit on a week's average.
+            filter_dp_smoothing_h=168.0,
             notes=(
                 f"Filter values fitted from {len(events)} changes and {len(rates)} service periods."
             ),
@@ -202,6 +206,7 @@ class SiteProfile:
             clean_filter_dp_mbar=self.filter_clean_dp_mbar,
             filter_dp_limit_mbar=self.filter_change_dp_mbar,
             price_at_compressor_inlet=self.has_inlet_cooler,
+            filter_dp_smoothing_h=self.filter_dp_smoothing_h,
         )
 
     def degradation_rates(self, base: DegradationRates | None = None) -> DegradationRates:
