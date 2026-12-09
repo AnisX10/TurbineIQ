@@ -51,3 +51,17 @@ def test_site_profile_sets_the_plant_filter_and_the_calendar_limit() -> None:
     # calendar policy changes it at least once in 20 days.
     result = run_policy("calendar_30d", "constant", days=20, seed=101, site=site)
     assert result.filter_changes >= 1 and result.filter_trips == 0
+
+
+def test_stress_keeps_the_seed_plant_and_moves_one_assumption() -> None:
+    from turbineiq.validation.gate5 import STRESS
+
+    base = plant_rates("constant", 7)
+    fast = plant_rates("constant", 7, stress=STRESS["fast_fouling"])
+    poor = plant_rates("constant", 7, stress=STRESS["poor_wash"])
+    assert fast.fouling_time_constant_h == base.fouling_time_constant_h / 2
+    assert fast.fouling_flow_asymptote == base.fouling_flow_asymptote * 1.5
+    assert fast.filter_loading_mbar_per_h == base.filter_loading_mbar_per_h
+    assert 0.30 <= poor.wash_residual_fraction <= 0.50
+    assert poor.fouling_time_constant_h == base.fouling_time_constant_h
+    assert plant_rates("constant", 7, stress=STRESS["base"]) == base

@@ -86,6 +86,12 @@ class AdvisorConfig:
     # Recommend a filter change at this measured pressure drop whatever the
     # cost rule says (site setting, below the high-dP protection trip).
     filter_dp_limit_mbar: float = 30.0
+    # Hours of filter pressure-drop readings averaged before the limit check.
+    # 0 compares single readings (the original behaviour). With a narrow real
+    # band (UCI 551: 4.0 to 5.6 mbar) and 0.3 mbar sensor noise, single
+    # readings cross the limit halfway through the filter's life; site
+    # profiles fitted from real data use a week (168 h).
+    filter_dp_smoothing_h: float = 0.0
     # Price losses at the measured compressor inlet temperature (CTIM) rather
     # than ambient. Set it for a unit with inlet cooling, where the two differ
     # by up to the cooler's temperature drop (see twin/site.py).
@@ -237,6 +243,7 @@ class MaintenanceAdvisor:
         self._pre_wash_health: np.ndarray | None = None
         self._last_health = np.zeros(2)
         self._filter_done_at: datetime | None = None
+        self._filter_dp_readings: deque = deque()
         self.outcomes: list[WashOutcome] = []
         self.last_figures: dict = {}
 
@@ -254,6 +261,7 @@ class MaintenanceAdvisor:
         elif kind == FILTER:
             self._filter_done_at = time
             self._filter.reset(time)
+            self._filter_dp_readings.clear()
 
     def assume_history(self, kind: str, since: datetime) -> None:
         """The unit was last washed (or its filter changed) at ``since``, before the advisor started.
@@ -324,7 +332,9 @@ class MaintenanceAdvisor:
         out = []
         if WASH not in self._pending and wash_score >= wash_cost and wash_smooth > 0:
             out.append(self._recommend(time, WASH, wash_smooth, wash_score, wash_cost))
-        at_limit = tags["FILTER_DP"] >= self.config.filter_dp_limit_mbar
+        at_limit = self._filter_dp_for_limit(time, tags["FILTER_DP"]) >= (
+            self.config.filter_dp_limit_mbar
+        )
         if FILTER not in self._pending and (
             at_limit or (filter_score >= filter_cost and filter_smooth > 0)
         ):
@@ -334,6 +344,18 @@ class MaintenanceAdvisor:
                 )
             )
         return out
+
+    def _filter_dp_for_limit(self, time: datetime, filter_dp: float) -> float:
+        """The reading compared with the limit: averaged over the smoothing window."""
+
+        window = self.config.filter_dp_smoothing_h
+        if window <= 0:
+            return filter_dp
+        readings = self._filter_dp_readings
+        readings.append((time, filter_dp))
+        while (time - readings[0][0]).total_seconds() / 3600 > window:
+            readings.popleft()
+        return float(np.mean([value for _, value in readings]))
 
     def _part_load_mw(self, tags: dict[str, float]) -> float | None:
         """The load when the unit runs below base load (IGVs closing), else None."""

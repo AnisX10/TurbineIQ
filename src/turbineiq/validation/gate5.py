@@ -1,7 +1,7 @@
 """Gate 5: does the twin's maintenance advice beat a fixed calendar?
 
     python -m turbineiq.validation.gate5 [--days 365] [--seeds 4] [--out data/generated/gate5]
-                                         [--site site.json]
+                                         [--site site.json] [--stress NAME]
 
 Finished runs are appended to ``<out>/runs.jsonl``; a rerun skips them, so
 an interrupted run can simply be started again.
@@ -36,6 +36,11 @@ Lost margin during downtime is counted, because the unit produces nothing
 while offline. The gate passes if the twin's net margin beats
 ``calendar_30d`` in every environment on average over the seeds; the number
 of seeds it wins is reported alongside.
+
+``--stress NAME`` reruns the comparison with one simulator assumption pushed
+up or down (see ``STRESS``), to find where the advice stops paying. The
+calendars face the same plant and prices; the advisor is told the prices,
+as a site would, but not the plant's fouling or wash recovery.
 """
 
 from __future__ import annotations
@@ -45,6 +50,8 @@ import json
 import logging
 import os
 import statistics
+import sys
+import tempfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
@@ -70,7 +77,36 @@ PART_LOAD_MW = 30.0
 PART_LOAD_END_HOURS = (0, 4, 8)
 
 
-def plant_rates(environment: str, seed: int, site: SiteProfile | None = None) -> DegradationRates:
+@dataclass(frozen=True)
+class Stress:
+    """One assumption pushed away from the base case."""
+
+    description: str
+    fouling_speed: float = 1.0  # > 1: fouling builds faster (shorter time constant)
+    fouling_depth: float = 1.0  # > 1: more output lost when fully fouled
+    wash_residual: tuple[float, float] | None = None  # range of fouling a wash leaves
+    economics: dict | None = None  # overrides of Economics fields
+
+
+STRESS: dict[str, Stress] = {
+    "base": Stress("base case (no change)"),
+    "slow_fouling": Stress("fouling half as fast and half as deep", 0.5, 0.5),
+    "fast_fouling": Stress("fouling twice as fast and 1.5 times as deep", 2.0, 1.5),
+    "poor_wash": Stress("a wash leaves 30-50 % of the fouling (base 8-25 %)", wash_residual=(0.30, 0.50)),
+    # Base margin is about 18 USD/MWh (heat rate about 11 GJ/MWh at 2.85 USD/GJ).
+    "cheap_power": Stress("power at 40 USD/MWh (base 50)", economics={"power_price_per_mwh": 40.0}),
+    "dear_power": Stress("power at 80 USD/MWh (base 50)", economics={"power_price_per_mwh": 80.0}),
+    "export_gas": Stress(
+        "gas at 8 USD/GJ and power at 110 USD/MWh (base 2.85 and 50)",
+        economics={"fuel_price_per_gj": 8.0, "power_price_per_mwh": 110.0},
+    ),
+    "dear_wash": Stress("a wash costs 30k USD (base 15k)", economics={"wash_direct_cost": 30_000.0}),
+}
+
+
+def plant_rates(
+    environment: str, seed: int, site: SiteProfile | None = None, stress: Stress | None = None
+) -> DegradationRates:
     """This seed's plant: nominal rates scaled by seeded draws (assumptions).
 
     With a site profile, the filter starts from the site's clean pressure drop
@@ -92,6 +128,18 @@ def plant_rates(environment: str, seed: int, site: SiteProfile | None = None) ->
     start, multiplier = int(rng.integers(30, 121)), float(rng.uniform(2.0, 4.0))
     if environment == "dust_season":
         rates = replace(rates, dust_season=(start, start + 90, multiplier))
+    if stress is not None:
+        # Applied after the seed's draws so every scenario keeps the same plants.
+        rates = replace(
+            rates,
+            fouling_time_constant_h=rates.fouling_time_constant_h / stress.fouling_speed,
+            fouling_flow_asymptote=rates.fouling_flow_asymptote * stress.fouling_depth,
+            fouling_efficiency_asymptote=rates.fouling_efficiency_asymptote * stress.fouling_depth,
+        )
+        if stress.wash_residual is not None:
+            low, high = stress.wash_residual
+            fraction = (rates.wash_residual_fraction - 0.08) / (0.25 - 0.08)
+            rates = replace(rates, wash_residual_fraction=low + fraction * (high - low))
     return rates
 
 
@@ -119,6 +167,7 @@ def run_policy(
     days: int = 365,
     seed: int = 51,
     site: SiteProfile | None = None,
+    stress: Stress | None = None,
 ) -> PolicyResult:
     """One year of one policy on this seed's plant.
 
@@ -128,12 +177,12 @@ def run_policy(
     """
 
     logging.disable(logging.WARNING)
-    economics = Economics()
+    economics = Economics(**(stress.economics or {})) if stress else Economics()
     sim = PlantSimulator(
         start=datetime(2026, 1, 1, tzinfo=timezone.utc),
         step_minutes=STEP_H * 60,
         seed=seed,
-        rates=plant_rates(environment, seed, site),
+        rates=plant_rates(environment, seed, site, stress),
         sensors=SensorModel(seed=seed),
     )
     estimator = advisor = None
@@ -233,9 +282,22 @@ def run_policy(
     )
 
 
+def _worker_init() -> None:
+    """Give each worker process its own unit cache.
+
+    TESPy builds a pint unit registry for every network and pint keeps it as a
+    pickle in a shared cache folder. Worker processes writing and reading that
+    file at the same moment crashed a long run (``EOFError: Ran out of input``),
+    so on Linux (where pint follows XDG_CACHE_HOME) each worker gets a private cache folder.
+    """
+
+    if sys.platform != "win32":
+        os.environ["XDG_CACHE_HOME"] = tempfile.mkdtemp(prefix="turbineiq-cache-")
+
+
 def _run(args: tuple) -> PolicyResult:
-    *job, site = args
-    return run_policy(*job, site=site)
+    *job, site, stress = args
+    return run_policy(*job, site=site, stress=stress)
 
 
 def summarise(results: list[PolicyResult]) -> dict:
@@ -307,8 +369,15 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="site profile JSON: the plant's filter and the advisor's limits follow the site",
     )
+    parser.add_argument(
+        "--stress",
+        choices=sorted(STRESS),
+        default=None,
+        help="push one simulator assumption up or down (see STRESS)",
+    )
     args = parser.parse_args(argv)
     site = SiteProfile.load(args.site) if args.site else None
+    stress = STRESS[args.stress] if args.stress else None
     args.out.mkdir(parents=True, exist_ok=True)
     log = args.out / "runs.jsonl"
 
@@ -320,10 +389,12 @@ def main(argv: list[str] | None = None) -> None:
     every = [(p, e, args.days, s) for p in POLICIES for s in seeds for e in args.environments]
     if site is not None:
         print(f"site profile: {site.name}", flush=True)
+    if stress is not None:
+        print(f"stress: {args.stress}: {stress.description}", flush=True)
     jobs = [job for job in every if job not in done]
     print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
-    with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        futures = [pool.submit(_run, (*job, site)) for job in jobs]
+    with ProcessPoolExecutor(max_workers=args.workers, initializer=_worker_init) as pool:
+        futures = [pool.submit(_run, (*job, site, stress)) for job in jobs]
         for future in as_completed(futures):
             result = future.result()
             results.append(result)

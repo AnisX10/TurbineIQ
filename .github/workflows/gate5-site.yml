@@ -1,0 +1,106 @@
+name: Gate 5 (site filter)
+
+# Long validation run: the twin's maintenance advice against fixed wash
+# calendars, with the real UCI 551 filter behaviour (docs/validation/gate5-site).
+# Runs on pushes to the work branch that touch this file or its settings, or by hand.
+# .github/gate5-site-run.json says which environments to run and which earlier
+# runs' finished environments to reuse, so one failed environment can be rerun
+# alone.
+on:
+  push:
+    branches: [claude/project-thread-jwme9b]
+    paths: [.github/workflows/gate5-site.yml, .github/gate5-site-run.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      environments: ${{ steps.read.outputs.environments }}
+      reuse_runs: ${{ steps.read.outputs.reuse_runs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: |
+          echo "environments=$(jq -c .environments .github/gate5-site-run.json)" >> "$GITHUB_OUTPUT"
+          echo "reuse_runs=$(jq -r '.reuse_runs | join(" ")' .github/gate5-site-run.json)" >> "$GITHUB_OUTPUT"
+
+  run:
+    name: Gate 5 ${{ matrix.environment }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: ${{ fromJSON(needs.plan.outputs.environments) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - name: Run 8 seeds
+        run: >
+          python -W ignore -m turbineiq.validation.gate5 --seeds 8 --workers 4
+          --environments ${{ matrix.environment }}
+          --site docs/validation/gate5-site/site.json
+          --out out/${{ matrix.environment }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate5-${{ matrix.environment }}
+          path: out/${{ matrix.environment }}/runs.jsonl
+
+  summary:
+    needs: [plan, run]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Reuse environments finished in earlier runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run in ${{ needs.plan.outputs.reuse_runs }}; do
+            for name in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq '.artifacts[].name'); do
+              if [ ! -d "parts/$name" ]; then
+                gh run download "$run" -R "$GITHUB_REPOSITORY" -n "$name" -D "parts/$name"
+                echo "reused $name from run $run"
+              fi
+            done
+          done
+      - name: Summarise and commit the results
+        run: |
+          out=docs/validation/gate5-site/results-filter-smoothing
+          mkdir -p "$out"
+          ls parts
+          cat parts/*/runs.jsonl > "$out/runs.jsonl"
+          # 3 environments x 3 policies x 8 seeds; never compute missing runs here.
+          test "$(wc -l < "$out/runs.jsonl")" -eq 72 || { echo "expected 72 runs, got $(wc -l < "$out/runs.jsonl")"; exit 1; }
+          python -W ignore -m turbineiq.validation.gate5 --seeds 8 --workers 1 \
+            --site docs/validation/gate5-site/site.json --out "$out"
+          {
+            echo "Gate 5, site filter (UCI 551), filter limit on a 7-day average"
+            echo "commit: $GITHUB_SHA"
+            echo "runner: GitHub Actions ubuntu-latest, Python 3.12, 4 workers per environment"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID (reused: ${{ needs.plan.outputs.reuse_runs }})"
+            echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > "$out/ENV.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$out"
+          git commit -m "Gate 5 site results with the filter-limit fix"
+          git push origin HEAD:${GITHUB_REF_NAME}
