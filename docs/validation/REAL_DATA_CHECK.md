@@ -115,6 +115,15 @@ Results with that fix (8 seeds, `docs/validation/gate5-site/results-filter-smoot
 - Against the 60-day calendar under daily cycling the gain is not distinguishable from zero.
 - **These are simulator results.** Only the filter settings come from real data. Fouling, wash recovery, prices and costs are the simulator's assumptions, so the dollar figures are not a forecast of savings at a real plant.
 
+### Stress test: where the advice stops paying
+
+The same comparison was rerun with one simulator assumption moved at a time, on the same 8 plants per pattern (`python -m turbineiq.validation.gate5 --stress NAME`, full table in `docs/validation/gate5-site/stress/TABLE.md`). Scenarios: fouling half as fast and deep, or twice as fast and 1.5 times as deep; washes that leave 30–50 % of the fouling; power at 40 or 80 USD/MWh; gas at 8 USD/GJ with power at 110 USD/MWh; a wash costing 30k USD.
+
+- In 41 of the 42 stressed comparisons the twin's mean gain was positive. It adapts its wash count to the case: about 3 a year with slow fouling, 4 with a dear wash, 11 with fast fouling.
+- **The one loss:** daily cycling with export-price gas and 110 USD/MWh power, against the 30-day calendar: −16.6k USD a year (90 % CI −26.9k to −6.2k), won 2 of 8. When fouling is expensive and the unit cycles daily, washing monthly beats the twin.
+- **Not distinguishable from zero** (90 % CI crosses zero) in 7 more: daily cycling with fast fouling (both calendars), dust season with poor washes (both), daily cycling vs 60 days with poor washes or dear power, and dust season vs 60 days with a dear wash.
+- The weak spot is therefore daily cycling when fouling costs a lot. A likely cause, not yet checked, is that the advisor under-values fouling losses when part of the day is at part load. This should be examined before claiming the advice suits cycling units.
+
 ## What this does and does not show
 
 **It shows:** the twin's physics, calibrated with three numbers on one year, predicts a different and larger machine's base-load output within about 2.4 % on four later years, or 1.3 % once inlet cooling is included. That is as good as a regression fitted directly to the data. Residuals against the twin pick out real events (filter changes, the 2014 exhaust shift) without any maintenance records.
