@@ -1,0 +1,137 @@
+{
+ "constant": {
+  "calendar_30d": {
+   "mean_gain_usd": 22391.0,
+   "mean_gain_ci90_usd": [
+    9186.0,
+    35597.0
+   ],
+   "min_gain_usd": -933.0,
+   "max_gain_usd": 65355.0,
+   "seeds_won": 7,
+   "seeds": 8,
+   "gains_usd": [
+    15020.0,
+    8435.0,
+    30156.0,
+    21289.0,
+    -933.0,
+    21872.0,
+    17937.0,
+    65355.0
+   ]
+  },
+  "calendar_60d": {
+   "mean_gain_usd": 115660.0,
+   "mean_gain_ci90_usd": [
+    60030.0,
+    171291.0
+   ],
+   "min_gain_usd": 19961.0,
+   "max_gain_usd": 296882.0,
+   "seeds_won": 8,
+   "seeds": 8,
+   "gains_usd": [
+    19961.0,
+    85978.0,
+    135443.0,
+    117297.0,
+    65662.0,
+    134712.0,
+    69349.0,
+    296882.0
+   ]
+  },
+  "verdict": "pass"
+ },
+ "dust_season": {
+  "calendar_30d": {
+   "mean_gain_usd": 30515.0,
+   "mean_gain_ci90_usd": [
+    9057.0,
+    51973.0
+   ],
+   "min_gain_usd": 1358.0,
+   "max_gain_usd": 91730.0,
+   "seeds_won": 8,
+   "seeds": 8,
+   "gains_usd": [
+    39148.0,
+    1679.0,
+    30527.0,
+    4416.0,
+    1358.0,
+    58817.0,
+    16445.0,
+    91730.0
+   ]
+  },
+  "calendar_60d": {
+   "mean_gain_usd": 107152.0,
+   "mean_gain_ci90_usd": [
+    42473.0,
+    171832.0
+   ],
+   "min_gain_usd": 14655.0,
+   "max_gain_usd": 317372.0,
+   "seeds_won": 8,
+   "seeds": 8,
+   "gains_usd": [
+    14655.0,
+    73691.0,
+    107176.0,
+    67225.0,
+    63782.0,
+    169601.0,
+    43717.0,
+    317372.0
+   ]
+  },
+  "verdict": "pass"
+ },
+ "daily_cycle": {
+  "calendar_30d": {
+   "mean_gain_usd": 7590.0,
+   "mean_gain_ci90_usd": [
+    -4512.0,
+    19693.0
+   ],
+   "min_gain_usd": -10524.0,
+   "max_gain_usd": 48757.0,
+   "seeds_won": 6,
+   "seeds": 8,
+   "gains_usd": [
+    48757.0,
+    7818.0,
+    -10524.0,
+    1807.0,
+    6183.0,
+    396.0,
+    11374.0,
+    -5090.0
+   ]
+  },
+  "calendar_60d": {
+   "mean_gain_usd": 15806.0,
+   "mean_gain_ci90_usd": [
+    -2357.0,
+    33970.0
+   ],
+   "min_gain_usd": -3638.0,
+   "max_gain_usd": 80260.0,
+   "seeds_won": 6,
+   "seeds": 8,
+   "gains_usd": [
+    8094.0,
+    6928.0,
+    4266.0,
+    12240.0,
+    -1844.0,
+    20145.0,
+    -3638.0,
+    80260.0
+   ]
+  },
+  "verdict": "pass"
+ }
+}
