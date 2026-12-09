@@ -1,0 +1,103 @@
+name: Gate 5 (daily cycling, low-load wash timing)
+
+# Reruns the daily-cycling pattern (base case and every stress scenario) after
+# the advisor learned to hold a due wash for the next part-load period. Constant
+# load and dust season never run at part load, so their results are unchanged.
+# Results go to docs/validation/gate5-site/low-load-wash/. Runs on pushes to
+# the work branch that touch this file, or by hand.
+on:
+  push:
+    branches: [claude/project-thread-jwme9b]
+    paths: [.github/workflows/gate5-cycling.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    name: ${{ matrix.stress }} daily_cycle
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        stress: [base, slow_fouling, fast_fouling, poor_wash, cheap_power, dear_power, export_gas, dear_wash]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - name: Run 8 seeds
+        run: >
+          python -W ignore -m turbineiq.validation.gate5 --seeds 8 --workers 4
+          --environments daily_cycle
+          --site docs/validation/gate5-site/site.json
+          --stress ${{ matrix.stress }}
+          --out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cycling-${{ matrix.stress }}
+          path: out/runs.jsonl
+
+  summary:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Summarise and commit the results
+        run: |
+          root=docs/validation/gate5-site/low-load-wash
+          for name in base slow_fouling fast_fouling poor_wash cheap_power dear_power export_gas dear_wash; do
+            out="$root/$name"
+            mkdir -p "$out"
+            cat parts/cycling-$name/runs.jsonl > "$out/runs.jsonl" 2>/dev/null || true
+            if [ "$(wc -l < "$out/runs.jsonl")" -eq 24 ]; then
+              python -W ignore -m turbineiq.validation.gate5 --seeds 8 --workers 1 --environments daily_cycle \
+                --site docs/validation/gate5-site/site.json --stress "$name" --out "$out"
+            fi
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from turbineiq.validation.gate5 import STRESS
+          root = Path("docs/validation/gate5-site/low-load-wash")
+          old_root = Path("docs/validation/gate5-site")
+          def cell(r):
+              lo, hi = r["mean_gain_ci90_usd"]
+              return f"{r['mean_gain_usd']/1000:+.1f}k ({lo/1000:+.1f}k to {hi/1000:+.1f}k), {r['seeds_won']}/{r['seeds']}"
+          rows = ["| Scenario | vs 30-day before | vs 30-day now | vs 60-day before | vs 60-day now |", "|---|---|---|---|---|"]
+          for name in STRESS:
+              old_path = old_root / ("results-filter-smoothing" if name == "base" else f"stress/{name}") / "summary.json"
+              new_path = root / name / "summary.json"
+              old = json.loads(old_path.read_text())["daily_cycle"]
+              new = json.loads(new_path.read_text())["daily_cycle"] if new_path.exists() else None
+              rows.append(
+                  f"| {name}: {STRESS[name].description} | {cell(old['calendar_30d'])} | "
+                  f"{cell(new['calendar_30d']) if new else 'missing'} | {cell(old['calendar_60d'])} | "
+                  f"{cell(new['calendar_60d']) if new else 'missing'} |"
+              )
+          (root / "TABLE.md").write_text(
+              "Daily cycling: twin net margin minus calendar, USD per year, 8 seeds (simulator, real UCI 551 filter),\n"
+              "before and after holding a due wash for the next part-load period\n\n" + "\n".join(rows) + "\n"
+          )
+          PY
+          echo "commit: $GITHUB_SHA; run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID; finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$root/ENV.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$root"
+          git commit -m "Gate 5 daily cycling with low-load wash timing"
+          git pull --rebase origin ${GITHUB_REF_NAME}
+          git push origin HEAD:${GITHUB_REF_NAME}
