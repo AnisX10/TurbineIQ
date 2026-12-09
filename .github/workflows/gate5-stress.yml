@@ -1,0 +1,102 @@
+name: Gate 5 (stress test)
+
+# Long validation run: gate 5 with the real UCI 551 filter, with one simulator
+# assumption pushed up or down per scenario (turbineiq.validation.gate5.STRESS),
+# to find where the twin's advice stops beating the calendars. Results are
+# committed to docs/validation/gate5-site/stress/. Runs on pushes to the work
+# branch that touch this file, or by hand.
+on:
+  push:
+    branches: [claude/project-thread-jwme9b]
+    paths: [.github/workflows/gate5-stress.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run:
+    name: ${{ matrix.stress }} ${{ matrix.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        stress: [slow_fouling, fast_fouling, poor_wash, cheap_power, dear_power, export_gas, dear_wash]
+        environment: [constant, dust_season, daily_cycle]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - name: Run 8 seeds
+        run: >
+          python -W ignore -m turbineiq.validation.gate5 --seeds 8 --workers 4
+          --environments ${{ matrix.environment }}
+          --site docs/validation/gate5-site/site.json
+          --stress ${{ matrix.stress }}
+          --out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stress-${{ matrix.stress }}-${{ matrix.environment }}
+          path: out/runs.jsonl
+
+  summary:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Summarise and commit the results
+        run: |
+          root=docs/validation/gate5-site/stress
+          for name in slow_fouling fast_fouling poor_wash cheap_power dear_power export_gas dear_wash; do
+            out="$root/$name"
+            mkdir -p "$out"
+            cat parts/stress-$name-*/runs.jsonl > "$out/runs.jsonl" 2>/dev/null || true
+            # Summarise only the environments that finished; never compute missing runs here.
+            envs=$(python -c "import json,sys,collections; c=collections.Counter(json.loads(l)['environment'] for l in open(sys.argv[1]) if l.strip()); print(' '.join(e for e,n in c.items() if n==24))" "$out/runs.jsonl")
+            if [ -n "$envs" ]; then
+              python -W ignore -m turbineiq.validation.gate5 --seeds 8 --workers 1 --environments $envs \
+                --site docs/validation/gate5-site/site.json --stress "$name" --out "$out"
+            fi
+          done
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from turbineiq.validation.gate5 import STRESS
+          root = Path("docs/validation/gate5-site/stress")
+          base = json.loads(Path("docs/validation/gate5-site/results-filter-smoothing/summary.json").read_text())
+          rows = ["| Scenario | Pattern | vs 30-day: mean (90 % CI), won | vs 60-day: mean (90 % CI), won |", "|---|---|---|---|"]
+          def cell(r):
+              lo, hi = r["mean_gain_ci90_usd"]
+              return f"{r['mean_gain_usd']/1000:+.1f}k ({lo/1000:+.1f}k to {hi/1000:+.1f}k), {r['seeds_won']}/{r['seeds']}"
+          for name in ["base", *[n for n in STRESS if n != "base"]]:
+              path = root / name / "summary.json"
+              summary = base if name == "base" else (json.loads(path.read_text()) if path.exists() else {})
+              for env in ("constant", "dust_season", "daily_cycle"):
+                  r = summary.get(env)
+                  if r:
+                      rows.append(f"| {name}: {STRESS[name].description} | {env} | {cell(r['calendar_30d'])} | {cell(r['calendar_60d'])} |")
+                  else:
+                      rows.append(f"| {name}: {STRESS[name].description} | {env} | missing | missing |")
+          (root / "TABLE.md").write_text("Twin net margin minus calendar, USD per year, 8 seeds (simulator, real UCI 551 filter)\n\n" + "\n".join(rows) + "\n")
+          PY
+          echo "commit: $GITHUB_SHA; run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID; finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$root/ENV.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$root"
+          git commit -m "Gate 5 stress test results"
+          git pull --rebase origin ${GITHUB_REF_NAME}
+          git push origin HEAD:${GITHUB_REF_NAME}
