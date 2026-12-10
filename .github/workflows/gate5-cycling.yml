@@ -3,12 +3,9 @@ name: Gate 5 (daily cycling, low-load wash timing)
 # Reruns the daily-cycling pattern (base case and every stress scenario) after
 # the advisor learned to hold a due wash for the next part-load period. Constant
 # load and dust season never run at part load, so their results are unchanged.
-# Results go to docs/validation/gate5-site/low-load-wash/. Runs on pushes to
-# the work branch that touch this file, or by hand.
+# Results go to docs/validation/gate5-site/low-load-wash/. Runs by hand.
 on:
-  push:
-    branches: [claude/project-thread-jwme9b]
-    paths: [.github/workflows/gate5-cycling.yml]
+  # By hand only: a push trigger refired every run when the branch was rebuilt.
   workflow_dispatch:
 
 permissions:
@@ -45,7 +42,7 @@ jobs:
 
   summary:
     needs: run
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
