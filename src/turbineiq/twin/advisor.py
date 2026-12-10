@@ -32,7 +32,7 @@ then is a command sent, to the plant simulator only.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 
 import numpy as np
@@ -96,6 +96,12 @@ class AdvisorConfig:
     # than ambient. Set it for a unit with inlet cooling, where the two differ
     # by up to the cooler's temperature drop (see twin/site.py).
     price_at_compressor_inlet: bool = False
+    # A unit that has run at part load within this many hours is taken to
+    # cycle; a wash that falls due at base load then waits (at most this
+    # long) for the next part-load period, when 8 h offline forgo less
+    # margin, if the downtime saved outweighs half a day of fouling loss.
+    # 0 turns this off. Base-load units never wait.
+    wash_low_load_window_h: float = 24.0
 
 
 @dataclass(frozen=True)
@@ -244,6 +250,8 @@ class MaintenanceAdvisor:
         self._last_health = np.zeros(2)
         self._filter_done_at: datetime | None = None
         self._filter_dp_readings: deque = deque()
+        self._last_part_load: tuple[datetime, float] | None = None
+        self._wash_waiting_since: datetime | None = None
         self.outcomes: list[WashOutcome] = []
         self.last_figures: dict = {}
 
@@ -254,6 +262,7 @@ class MaintenanceAdvisor:
 
         self._pending.discard(kind)
         if kind == WASH:
+            self._wash_waiting_since = None
             self._pre_wash_rate = self.last_figures.get("wash_loss_rate_usd_h")
             self._pre_wash_health = self._last_health.copy()
             self._wash_done_at = time
@@ -329,9 +338,27 @@ class MaintenanceAdvisor:
             "economics": asdict(e),
         }
 
+        if load is not None:
+            self._last_part_load = (time, load)
         out = []
-        if WASH not in self._pending and wash_score >= wash_cost and wash_smooth > 0:
-            out.append(self._recommend(time, WASH, wash_smooth, wash_score, wash_cost))
+        # A wash held for low load is released when part load comes, even if
+        # the lower part-load loss rate has dipped the score below the cost.
+        released = self._wash_waiting_since is not None and load is not None
+        due = (wash_score >= wash_cost and wash_smooth > 0) or released
+        if WASH not in self._pending and due:
+            if self._wait_for_low_load(time, load, inlet_c, tags["AMB_P"], wash_smooth):
+                self.last_figures["wash_waiting_for_low_load"] = True
+            else:
+                timed = self._wash_waiting_since is not None
+                self._wash_waiting_since = None
+                rec = self._recommend(time, WASH, wash_smooth, wash_score, wash_cost)
+                if timed:
+                    rec = replace(
+                        rec,
+                        justification=rec.justification
+                        + " It was held for this part-load period, when the downtime forgoes less margin.",
+                    )
+                out.append(rec)
         at_limit = self._filter_dp_for_limit(time, tags["FILTER_DP"]) >= (
             self.config.filter_dp_limit_mbar
         )
@@ -344,6 +371,30 @@ class MaintenanceAdvisor:
                 )
             )
         return out
+
+    def _wait_for_low_load(
+        self, time: datetime, load: float | None, ambient_c: float, ambient_bar: float, loss_rate: float
+    ) -> bool:
+        """Hold a due wash at base load until the cycling unit next runs at part load."""
+
+        window = self.config.wash_low_load_window_h
+        if window <= 0 or load is not None or self._last_part_load is None:
+            return False
+        seen_at, part_mw = self._last_part_load
+        if (time - seen_at).total_seconds() / 3600 > window:
+            return False  # not cycling any more
+        if self._wash_waiting_since is None:
+            self._wash_waiting_since = time
+        elif (time - self._wash_waiting_since).total_seconds() / 3600 >= window:
+            return False  # waited long enough
+        hours = self.economics.wash_downtime_h
+        saved = self.loss_model.downtime_cost(hours, ambient_c, ambient_bar) - self.loss_model.downtime_cost(
+            hours, ambient_c, ambient_bar, part_mw
+        )
+        if saved <= loss_rate * 12.0:
+            self._wash_waiting_since = None
+            return False
+        return True
 
     def _filter_dp_for_limit(self, time: datetime, filter_dp: float) -> float:
         """The reading compared with the limit: averaged over the smoothing window."""
