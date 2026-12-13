@@ -1,0 +1,47 @@
+{
+ "daily_cycle": {
+  "calendar_30d": {
+   "mean_gain_usd": 57356.0,
+   "mean_gain_ci90_usd": [
+    45224.0,
+    69488.0
+   ],
+   "min_gain_usd": 26966.0,
+   "max_gain_usd": 80647.0,
+   "seeds_won": 8,
+   "seeds": 8,
+   "gains_usd": [
+    80647.0,
+    71697.0,
+    38696.0,
+    54246.0,
+    73417.0,
+    54634.0,
+    58548.0,
+    26966.0
+   ]
+  },
+  "calendar_60d": {
+   "mean_gain_usd": 12662.0,
+   "mean_gain_ci90_usd": [
+    8408.0,
+    16916.0
+   ],
+   "min_gain_usd": 4966.0,
+   "max_gain_usd": 25144.0,
+   "seeds_won": 8,
+   "seeds": 8,
+   "gains_usd": [
+    25144.0,
+    13980.0,
+    4966.0,
+    5567.0,
+    13375.0,
+    10580.0,
+    15793.0,
+    11889.0
+   ]
+  },
+  "verdict": "pass"
+ }
+}

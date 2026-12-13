@@ -122,7 +122,25 @@ The same comparison was rerun with one simulator assumption moved at a time, on 
 - In 41 of the 42 stressed comparisons the twin's mean gain was positive. It adapts its wash count to the case: about 3 a year with slow fouling, 4 with a dear wash, 11 with fast fouling.
 - **The one loss:** daily cycling with export-price gas and 110 USD/MWh power, against the 30-day calendar: −16.6k USD a year (90 % CI −26.9k to −6.2k), won 2 of 8. When fouling is expensive and the unit cycles daily, washing monthly beats the twin.
 - **Not distinguishable from zero** (90 % CI crosses zero) in 7 more: daily cycling with fast fouling (both calendars), dust season with poor washes (both), daily cycling vs 60 days with poor washes or dear power, and dust season vs 60 days with a dear wash.
-- The weak spot is therefore daily cycling when fouling costs a lot. A likely cause, not yet checked, is that the advisor under-values fouling losses when part of the day is at part load. This should be examined before claiming the advice suits cycling units.
+- Before the fix below, the weak spot was daily cycling when fouling costs a lot. The cause was wash timing, not the loss estimate.
+
+### Daily cycling: washing in the low-load hours
+
+The calendars wash every 30 or 60 days at midnight, which on a daily-cycling unit falls in the 20:00–08:00 part-load period, so the 8 h offline forgo only part-load margin. The twin washed whenever its cost rule was met, often by day at base load. On this model the difference is about 2.8k USD a wash at base prices and 4.6k at export prices.
+
+The advisor now holds a wash that falls due at base load until the next part-load period, if the unit ran at part load in the last 24 h and the downtime saved outweighs half a day of fouling loss (`AdvisorConfig.wash_low_load_window_h`, 24 h; 0 turns it off). Base-load units are unchanged, so only daily cycling was rerun (`docs/validation/gate5-site/low-load-wash/TABLE.md`):
+
+| Daily cycling | vs 30-day before → now | vs 60-day before → now |
+|---|---|---|
+| Base case | +43.7k → +49.9k, 8/8 | +5.6k → +11.8k (CI +5.6k to +18.0k), 7/8 |
+| Fast fouling | +7.6k → +17.9k, 8/8 | +15.8k → +26.1k, 8/8 |
+| Poor washes | +46.6k → +52.6k, 8/8 | +5.6k → +11.6k, 6/8 |
+| Cheap power | +51.5k → +57.4k, 8/8 | +6.8k → +12.7k, 8/8 |
+| Dear power | +23.8k → +43.8k, 7/8 | +5.5k → +25.5k, 8/8 |
+| Export gas | **−16.6k → +7.6k** (CI −0.2k to +15.4k), 6/8 | +19.1k → +43.2k, 8/8 |
+| Slow fouling, dear wash | unchanged (+117k, +172k) | unchanged (+32k, +44k) |
+
+USD per year, mean of 8 seeds. Every daily-cycling case now has a positive mean gain against both calendars, and all but one have a 90 % interval above zero; the exception (export gas vs 30 days) is marginal. The dear-power figures were taken from the run's log because its results file could not be committed (see `low-load-wash/dear_power/SOURCE.txt`).
 
 ## What this does and does not show
 

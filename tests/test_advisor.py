@@ -267,3 +267,44 @@ def test_approved_recommendation_reaches_simulator_and_is_logged(tmp_path) -> No
     assert sim.status == WASH
     assert rows == [(rec_id, WASH, "simulator")]
     assert status == ("approved", "integration-test")
+
+
+def test_cycling_unit_holds_a_due_wash_for_the_next_part_load_period() -> None:
+    def run(cycling: bool, window: float):
+        advisor = MaintenanceAdvisor(StubLossModel(), AdvisorConfig(loss_smoothing_h=1, wash_low_load_window_h=window))
+        slope = 0.01 / 500
+        for hour in range(0, 3000, 4):
+            night = cycling and hour % 24 < 12
+            tags = _tags(igv=12.0, mw=30.0) if night else _tags()
+            recs = advisor.update(_estimate(hour, -slope * hour, -slope * hour), tags)
+            if recs:
+                return hour, night, recs[0], advisor
+        return None
+
+    hour, night, rec, _ = run(cycling=True, window=24.0)
+    assert night, "a cycling unit is washed in its part-load period"
+    assert "held for this part-load period" in rec.justification
+    # Without the window, or on a base-load unit, the wash is not held.
+    free_hour, _, free_rec, _ = run(cycling=True, window=0.0)
+    assert free_hour <= hour
+    assert "held" not in free_rec.justification
+    base_hour, base_night, base_rec, _ = run(cycling=False, window=24.0)
+    assert not base_night and "held" not in base_rec.justification
+
+
+def test_a_unit_that_stopped_cycling_is_not_held() -> None:
+    slope = 0.01 / 500
+
+    def first(part_load_first: bool):
+        advisor = MaintenanceAdvisor(StubLossModel(), AdvisorConfig(loss_smoothing_h=1))
+        if part_load_first:
+            advisor.update(_estimate(0, 0.0, 0.0), _tags(igv=12.0, mw=30.0))
+        for hour in range(4, 4000, 4):
+            recs = advisor.update(_estimate(hour, -slope * hour, -slope * hour), _tags())
+            if recs:
+                return hour, recs[0]
+
+    hour, rec = first(part_load_first=True)
+    assert "held" not in rec.justification
+    # Same timing as a base-load unit, give or take the extra first sample.
+    assert abs(hour - first(part_load_first=False)[0]) <= 4

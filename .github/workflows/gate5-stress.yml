@@ -3,12 +3,9 @@ name: Gate 5 (stress test)
 # Long validation run: gate 5 with the real UCI 551 filter, with one simulator
 # assumption pushed up or down per scenario (turbineiq.validation.gate5.STRESS),
 # to find where the twin's advice stops beating the calendars. Results are
-# committed to docs/validation/gate5-site/stress/. Runs on pushes to the work
-# branch that touch this file, or by hand.
+# committed to docs/validation/gate5-site/stress/. Runs by hand.
 on:
-  push:
-    branches: [claude/project-thread-jwme9b]
-    paths: [.github/workflows/gate5-stress.yml]
+  # By hand only: a push trigger refired every run when the branch was rebuilt.
   workflow_dispatch:
 
 permissions:
@@ -46,7 +43,7 @@ jobs:
 
   summary:
     needs: run
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

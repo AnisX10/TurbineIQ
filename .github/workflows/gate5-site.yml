@@ -2,14 +2,12 @@ name: Gate 5 (site filter)
 
 # Long validation run: the twin's maintenance advice against fixed wash
 # calendars, with the real UCI 551 filter behaviour (docs/validation/gate5-site).
-# Runs on pushes to the work branch that touch this file or its settings, or by hand.
+# Runs by hand (workflow_dispatch).
 # .github/gate5-site-run.json says which environments to run and which earlier
 # runs' finished environments to reuse, so one failed environment can be rerun
 # alone.
 on:
-  push:
-    branches: [claude/project-thread-jwme9b]
-    paths: [.github/workflows/gate5-site.yml, .github/gate5-site-run.json]
+  # By hand only: a push trigger refired every run when the branch was rebuilt.
   workflow_dispatch:
 
 permissions:
