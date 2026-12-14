@@ -37,9 +37,9 @@ the difference larger than the spread between plants?
 | | |
 |---|---|
 | **Metric** | Net margin per year (true output and fuel from the simulator, minus action costs and margin lost offline), paired per plant; mean gain with a 95 % interval, share of plants won; washes, offline hours and trips as secondary measures |
-| **Baselines** | (a) 30-day calendar, the reference fixed before gate 5; (b) the best fixed interval, tuned on separate tuning seeds, which is the fair calendar a careful operator could pick; (c) a hindsight bound (best interval per plant, chosen after the fact) to show how much of the possible gain the twin captures |
+| **Baselines** | (a) 30-day calendar, the reference fixed before gate 5; (b) the best fixed interval, tuned on separate tuning seeds, which is the fair calendar a careful operator could pick; (c) a hindsight calendar (best interval per plant, chosen after the fact), which shows how good any fixed calendar could be on that plant; the twin can beat it, so it is a reference, not an upper bound |
 | **Evidence on main** | Gate 5 (4 seeds, generic filter): the twin beat the 30-day calendar in all three load patterns, but only the daily-cycle gain had a 95 % interval above zero. With the real UCI 551 filter (8 seeds): +24k to +50k USD a year against 30 days, 90 % intervals above zero; against 60 days, positive after the low-load wash hold but small. A stress test moves one assumption at a time ([MAINTENANCE_ADVISOR.md](../physics/MAINTENANCE_ADVISOR.md), [REAL_DATA_CHECK.md](../validation/REAL_DATA_CHECK.md)) |
-| **Remaining** | A final run on **fresh seeds** with the protocol below. The 8 seeds on main were used while fixing the advisor (filter smoothing after the 7 Dec loss, then the low-load hold), so they are now development seeds and should not carry the final claim |
+| **Remaining** | A final run on **fresh seeds** with the protocol below (test seeds 2001 to 2030). The 8 seeds on main were used while fixing the advisor (filter smoothing after the 7 Dec loss, then the low-load hold), so they are now development seeds and should not carry the final claim |
 
 ### RQ3. Does the advantage survive grid and crew constraints?
 
@@ -55,18 +55,100 @@ still beat a calendar that faces the same constraints, and what do the constrain
 
 ## Evaluation protocol for RQ2 and RQ3
 
-Fix these before the final run, in this file, so the result cannot be tuned to the test:
+Fixed on 2026-12-14, before any tuning or test run. Anything below that changes after a test result has been seen is
+reported as a change, with the reason and both results.
 
-1. **Seeds.** Tuning seeds (for the best calendar interval and any advisor setting) and test seeds are disjoint.
-   Report the test seeds only. Aim for 30 test plants per load pattern; at about one core-hour per run that is
-   roughly 30 × 3 patterns × 4 policies = 360 core-hours, so run it in CI or overnight on several cores.
-2. **Statistics.** Paired differences per plant, mean with a 95 % interval (t-distribution, or bootstrap if the
-   gains are skewed), plus plants won. Use 95 % throughout; main currently mixes 95 % (gate 5) and 90 % (site runs).
-3. **Decision rule, stated in advance.** For example: "condition-based beats the tuned calendar if the lower end of
-   the 95 % interval is above zero in at least two of three load patterns".
-4. **Sensitivity.** Rerun the existing stress scenarios on the test seeds, and report where the gain disappears (on
-   main, export-gas prices with daily cycling was the weak case).
-5. **Raw results committed** as on main: `summary.json`, `runs.jsonl`, `ENV.txt` with commit and command.
+### 1. Seeds: three disjoint sets
+
+| Set | Seeds | Used for |
+|---|---|---|
+| Development | 7, 51, 101 to 108 | Everything on main so far (gate 5, site runs, stress, the advisor fixes). Never used again for a claim |
+| Tuning | 1001 to 1010 | Choosing the calendar interval and the planner settings (below). Results reported in an appendix only |
+| Test | 2001 to 2030 | The final comparison. Run once, with the settings frozen |
+
+A seed fixes one plant (fouling speed and depth, wash recovery, filter loading, dust season), its sensor noise, its
+crew absences and its grid calendar, so every policy faces the same plant and the comparison is paired.
+
+### 2. What is fixed before the test run
+
+* **Plant and economics.** The UCI 551 site profile (`docs/validation/gate5-site/site.json`), placeholder prices as on
+  main, 365 days, 4 h steps, load patterns `constant`, `dust_season` and `daily_cycle`.
+* **Advisor.** The settings on main at the frozen commit, with no change after tuning except the two planner
+  settings below.
+* **Constraint sets.** C0: none. C1: `day_crew` (one crew, Monday to Friday 07:00 to 19:00, away one working day in
+  ten). C2: `day_crew` plus the synthetic grid calendar (planned line outages known ahead, days when the grid
+  operator refuses an outage, short unplanned line trips; see [GRID_MODEL.md](../physics/GRID_MODEL.md)).
+* **Candidate calendar intervals.** 20, 30, 45, 60, 90 and 120 days, filter changed at the site's limit.
+* **Frozen commit.** The commit of the test run goes into `ENV.txt`, with the command line.
+
+### 3. Policies
+
+| Policy | What it is | Run on |
+|---|---|---|
+| `twin` | Health estimator and advisor; under C1 and C2 the wash planner books the cheapest allowed slot | Test, all constraint sets |
+| `calendar_30d` | The reference fixed before gate 5 | Test, all constraint sets |
+| `calendar_tuned` | The candidate interval with the highest mean net margin over the 10 tuning seeds, chosen per load pattern and per constraint set (C2 uses the C1 interval). This is the fair calendar a careful operator could pick, and the primary baseline | Test, all constraint sets |
+| Hindsight calendar | For each test plant, the best candidate interval chosen after the fact. It shows how good any fixed calendar could have been on that plant. It is not an upper bound on the twin, which can beat it | Test, C0 only |
+
+A calendar wash that falls on a blocked slot moves to the next allowed one (the simulator refuses it and the harness
+asks again at the next step). Calendar policies do not use the planner: that would no longer be a calendar.
+
+Planner settings tuned on the tuning seeds, under C1 only, and then frozen: the look-ahead (2, 4 or 7 days) and nothing
+else.
+
+### 4. Statistics
+
+* For each plant i, the paired gain d_i = net margin of `twin` minus net margin of the baseline, in USD per year.
+* Report the mean gain with a **95 % interval** from the t-distribution (n − 1 degrees of freedom), and alongside it a
+  95 % percentile bootstrap interval (10 000 resamples, fixed seed) as a check on skew. Report plants won, the median,
+  minimum and maximum. 95 % throughout; the 90 % intervals in the older site runs are not reused.
+* With 30 plants, the spreads seen on the development seeds (standard deviation of the gain 9k to 28k USD a year)
+  give a half-width of about 3.5k to 10.5k USD.
+* No correction is made for the three load patterns; the decision rule below asks for agreement across them instead.
+
+### 5. Decision rules, stated in advance
+
+**RQ2 (C0, `twin` against `calendar_tuned`).**
+
+* *Supported* if the lower end of the 95 % t-interval is above zero in at least two of the three load patterns, and
+  the mean gain is positive in all three.
+* *Refuted* if the upper end of the 95 % t-interval is below zero in at least two patterns.
+* *Inconclusive* otherwise. If the t and bootstrap intervals disagree on the sign of the lower end in a pattern, that
+  pattern counts as not above zero.
+
+**RQ3 (C1 and C2, `twin` against `calendar_tuned` under the same constraints).** The same rule, applied to each
+constraint set separately. The cost of a constraint (gain under C0 minus gain under C1 or C2, per plant) is reported
+with its 95 % interval but has no pass mark. Also reported: washes deferred, refusals, and how long due washes waited.
+
+Secondary (reported, not decided on): `twin` against `calendar_30d`, and the share of the hindsight calendar's gain
+over `calendar_30d` that the twin reaches.
+
+### 6. Sensitivity
+
+After the main run, on test seeds 2001 to 2010, C0, `twin` against `calendar_tuned`: the stress cases `export_gas`
+(the weak case on main), `fast_fouling`, `slow_fouling` and `poor_wash`. Report where the gain disappears. The night
+crew sensitivity (Phase 10, step 3) is reported separately and does not enter the decision.
+
+### 7. Compute and conduct
+
+Measured on 2026-12-14 (one core, 30 days, seed 101, daily cycle): a twin run takes 189 s and a calendar run 57 s, so
+a simulated year is about 0.64 core-hours for the twin and 0.19 for a calendar.
+
+| Part | Runs | Core-hours |
+|---|---|---|
+| Tuning: 6 intervals × 10 seeds × 3 patterns × 2 constraint sets (C0, C1) | 360 calendar | about 70 |
+| Tuning: planner look-ahead, 3 settings × 10 seeds × 3 patterns, C1 | 90 twin | about 60 |
+| Test C0: twin and 6 intervals × 30 seeds × 3 patterns | 90 twin, 540 calendar | about 160 |
+| Test C1 and C2: twin, 30 d, tuned × 30 seeds × 3 patterns × 2 | 180 twin, 360 calendar | about 185 |
+| Sensitivity: 4 cases × 10 seeds × 3 patterns, twin and tuned | 120 twin, 120 calendar | about 100 |
+
+About 475 core-hours for tuning and test, 575 with the sensitivity (the earlier estimate of 360 was too low). On
+GitHub Actions, split by pattern and constraint set, that is a few hours of wall time; on one PC with 8 cores it is
+several nights.
+
+Conduct: the tuning run finishes and its choices are written into this file before the test run starts. A crashed
+run is rerun with the same seed. A bug found after the test run is fixed, documented, and all test runs are repeated;
+both results are reported. Raw results are committed as on main: `summary.json`, `runs.jsonl`, `ENV.txt`.
 
 ## Phases mapped to the questions
 

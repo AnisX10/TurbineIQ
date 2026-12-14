@@ -362,6 +362,8 @@ def summarise(results: list[PolicyResult]) -> dict:
                         round(statistics.fmean(gains) - half, 0),
                         round(statistics.fmean(gains) + half, 0),
                     ],
+                    # 95 % intervals, as the research protocol asks (docs/project/RESEARCH_ROADMAP.md).
+                    **paired_intervals(gains),
                     "min_gain_usd": round(min(gains), 0),
                     "max_gain_usd": round(max(gains), 0),
                     "seeds_won": sum(g > 0 for g in gains),
@@ -372,6 +374,35 @@ def summarise(results: list[PolicyResult]) -> dict:
         rows["verdict"] = "pass" if gate and gate["mean_gain_usd"] > 0 else "FAIL"
         summary[environment] = rows
     return summary
+
+
+BOOTSTRAP_RESAMPLES = 10_000
+BOOTSTRAP_SEED = 20261214
+
+
+def paired_intervals(gains: list[float]) -> dict:
+    """95 % intervals of the mean paired gain: Student t, and a percentile bootstrap as a check on skew.
+
+    Both are None with fewer than two plants. The bootstrap uses a fixed seed, so a summary
+    is reproducible from its runs.
+    """
+
+    n = len(gains)
+    if n < 2:
+        return {"mean_gain_ci95_usd": None, "mean_gain_boot95_usd": None, "median_gain_usd": None}
+    from scipy.stats import t
+
+    mean = statistics.fmean(gains)
+    half = float(t.ppf(0.975, n - 1)) * statistics.stdev(gains) / n**0.5
+    rng = np.random.default_rng(BOOTSTRAP_SEED)
+    values = np.asarray(gains, dtype=float)
+    means = values[rng.integers(0, n, size=(BOOTSTRAP_RESAMPLES, n))].mean(axis=1)
+    low, high = np.percentile(means, [2.5, 97.5])
+    return {
+        "mean_gain_ci95_usd": [round(mean - half, 0), round(mean + half, 0)],
+        "mean_gain_boot95_usd": [round(float(low), 0), round(float(high), 0)],
+        "median_gain_usd": round(statistics.median(gains), 0),
+    }
 
 
 def _t90(n: int) -> float:
