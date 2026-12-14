@@ -284,6 +284,23 @@ class MaintenanceAdvisor:
         track = self._wash if kind == WASH else self._filter
         track.assumed_since = since
 
+    def load_history(self, entries) -> None:
+        """Start from a maintenance log (``plant.field_service.LogEntry`` items, oldest first).
+
+        The last wash and filter change set where the loss bookkeeping starts (as
+        ``assume_history``), and the wash effectiveness the advisor saw after earlier washes
+        is learned again in order, so a restarted advisor does not fall back to its first guess.
+        """
+
+        for kind in (WASH, FILTER):
+            done = [entry.started_at for entry in entries if entry.kind == kind]
+            if done:
+                self.assume_history(kind, max(done))
+        rate = self.config.effectiveness_learning_rate
+        for entry in entries:
+            if entry.kind == WASH and entry.effectiveness is not None:
+                self.effectiveness = (1 - rate) * self.effectiveness + rate * entry.effectiveness
+
     def on_decision(self, kind: str, approved: bool) -> None:
         if not approved:
             self._pending.discard(kind)

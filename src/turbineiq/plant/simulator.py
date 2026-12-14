@@ -28,6 +28,7 @@ from .degradation import (
     filter_change,
     offline_wash,
 )
+from .field_service import CrewRoster, LogEntry, MaintenanceLog, readings
 from .grid import RESTART_H, GridModel
 from .sensors import TAGS, SensorModel
 
@@ -160,6 +161,8 @@ class PlantSimulator:
     ambient_offset_k: float = 0.0
     # Switchyard and grid (synthetic). Training scenarios set its event inputs.
     grid: GridModel | None = None
+    # Maintenance crews (synthetic). None = a crew is always free, as before Phase 9a.
+    crews: CrewRoster | None = None
 
     def __post_init__(self) -> None:
         if self.step_minutes <= 0:
@@ -178,6 +181,11 @@ class PlantSimulator:
         self.load_setpoint_mw: float | None = None  # None = base load
         self.auxiliary = AuxiliaryModel()  # synthetic fuel gas and generator readings
         self.grid = self.grid or GridModel(seed=self.seed)
+        # Every wash and filter change, with before and after readings (see plant.field_service).
+        self.maintenance_log = MaintenanceLog()
+        self._last_readings: dict[str, float] = {}
+        # First refused request of each kind since the last job of that kind started.
+        self._requested: dict[str, datetime] = {}
 
     # -- commands -------------------------------------------------------------
 
@@ -193,7 +201,27 @@ class PlantSimulator:
 
         if name in (OFFLINE_WASH, FILTER_CHANGE):
             if self.status in BUSY_STATES:
+                self._requested.setdefault(name, self.time)
                 return CommandResult(command, False, f"unit already offline ({self.status})")
+            crew = "unlimited"
+            if self.crews is not None:
+                crew = self.crews.free_crew(self.time, spec.duration_h)
+                if crew is None:
+                    self._requested.setdefault(name, self.time)
+                    slot = self.crews.next_start(self.time, spec.duration_h)
+                    when = "none in the next 14 days" if slot is None else f"next {slot.isoformat()}"
+                    return CommandResult(command, False, f"no crew free for {spec.duration_h:g} h ({when})")
+                self.crews.book(crew, self.time, spec.duration_h, name)
+            self.maintenance_log.open(
+                LogEntry(
+                    kind=name,
+                    started_at=self.time,
+                    crew=crew,
+                    requested_at=self._requested.pop(name, self.time),
+                    work_order=command.get("request_id"),
+                    before=readings(self._last_readings),
+                )
+            )
             if name == OFFLINE_WASH:
                 self.degradation = offline_wash(self.degradation, self.rates)
             else:
@@ -274,8 +302,10 @@ class PlantSimulator:
             )
         )
         truth_tags.update(self.grid.tags(hours, ambient_c, output_mw))
-        readings = self.sensors.measure_subset(truth_tags)
-        telemetry = Telemetry(self.time, self.asset_id, self.seq, status, readings)
+        measured = self.sensors.measure_subset(truth_tags)
+        telemetry = Telemetry(self.time, self.asset_id, self.seq, status, measured)
+        self.maintenance_log.observe(self.time, status, measured)
+        self._last_readings = measured
         truth = TruthRecord(
             time=self.time,
             seq=self.seq,
@@ -312,6 +342,17 @@ class PlantSimulator:
         """High filter pressure drop: unplanned stop, filter change, restart."""
 
         self.degradation = filter_change(self.degradation, self.rates)
+        # A protection trip does not wait for a rostered crew: the change is a call-out.
+        self.maintenance_log.open(
+            LogEntry(
+                kind=FILTER_CHANGE,
+                started_at=self.time,
+                crew="call-out",
+                cause="trip",
+                requested_at=self._requested.pop(FILTER_CHANGE, None),
+                before=readings(self._last_readings),
+            )
+        )
         self.status = FILTER_TRIP
         hours = COMMANDS[FILTER_CHANGE].duration_h + TRIP_EXTRA_OUTAGE_H
         # The trip happens during this sample's interval, so this sample is

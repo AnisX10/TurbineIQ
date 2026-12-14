@@ -37,6 +37,12 @@ while offline. The gate passes if the twin's net margin beats
 ``calendar_30d`` in every environment on average over the seeds; the number
 of seeds it wins is reported alongside.
 
+``--crews NAME`` limits when a wash or filter change can start to the shifts of a
+synthetic crew roster (``plant.field_service.ROSTERS``). A refused job is asked for
+again at the next step, so a calendar wash that falls on a blocked slot moves to the
+next free one, and a twin recommendation waits the same way. Without it (or with
+``unlimited``) every result is exactly as before Phase 9a.
+
 ``--stress NAME`` reruns the comparison with one simulator assumption pushed
 up or down (see ``STRESS``), to find where the advice stops paying. The
 calendars face the same plant and prices; the advisor is told the prices,
@@ -61,6 +67,8 @@ import numpy as np
 
 from turbineiq.engineering.offdesign import Ge6b03OffDesign
 from turbineiq.plant.degradation import DegradationRates
+from turbineiq.plant.field_service import ROSTERS as ROSTER_NAMES
+from turbineiq.plant.field_service import CrewRoster, roster
 from turbineiq.plant.sensors import SensorModel
 from turbineiq.plant.simulator import FILTER_TRIP, RUNNING, PlantSimulator
 from turbineiq.twin.advisor import FILTER, WASH, Economics, LossModel, MaintenanceAdvisor
@@ -159,6 +167,12 @@ class PolicyResult:
     offline_h: float
     wash_days: list[int]
     learned_wash_effectiveness: float | None = None
+    # Phase 9a crew limits (None = no roster, as before). Waits are from the first refused
+    # request to the start, over planned washes.
+    crews: str | None = None
+    crew_refusals: int = 0
+    mean_wash_wait_h: float = 0.0
+    max_wash_wait_h: float = 0.0
 
 
 def run_policy(
@@ -168,6 +182,7 @@ def run_policy(
     seed: int = 51,
     site: SiteProfile | None = None,
     stress: Stress | None = None,
+    crews: str | None = None,
 ) -> PolicyResult:
     """One year of one policy on this seed's plant.
 
@@ -184,7 +199,9 @@ def run_policy(
         seed=seed,
         rates=plant_rates(environment, seed, site, stress),
         sensors=SensorModel(seed=seed),
+        crews=None if crews is None else (CrewRoster.unlimited() if crews == "unlimited" else roster(crews, seed)),
     )
+    crew_refusals = 0
     estimator = advisor = None
     if policy == "twin":
         twin_model = Ge6b03OffDesign()
@@ -217,6 +234,7 @@ def run_policy(
                 commands.append(FILTER)
         for kind in commands:
             result = sim.handle_command({"command": kind})
+            crew_refusals += result.reason.startswith("no crew")
             if result.accepted:
                 if kind == WASH:
                     washes += 1
@@ -248,9 +266,14 @@ def run_policy(
 
         if advisor is not None:
             estimate = estimator.update(telemetry.to_message())
-            for rec in advisor.update(estimate, telemetry.tags):
+            settled = len(advisor.outcomes)
+            recommendations = advisor.update(estimate, telemetry.tags)
+            if len(advisor.outcomes) > settled:
+                sim.maintenance_log.record_effectiveness(advisor.outcomes[-1].effectiveness)
+            for rec in recommendations:
                 # Harness approval (see module docstring); applied next step.
                 result = sim.handle_command(rec.command)
+                crew_refusals += result.reason.startswith("no crew")
                 if result.accepted:
                     if rec.kind == WASH:
                         washes += 1
@@ -264,6 +287,7 @@ def run_policy(
                 else:
                     advisor.on_decision(rec.kind, approved=False)
 
+    waits = [e.waited_h for e in sim.maintenance_log.entries if e.kind == WASH and e.cause == "planned"]
     return PolicyResult(
         policy=policy,
         environment=environment,
@@ -279,6 +303,10 @@ def run_policy(
         offline_h=offline,
         wash_days=wash_days,
         learned_wash_effectiveness=None if advisor is None else round(advisor.effectiveness, 3),
+        crews=crews,
+        crew_refusals=crew_refusals,
+        mean_wash_wait_h=round(statistics.fmean(waits), 1) if waits else 0.0,
+        max_wash_wait_h=max(waits, default=0.0),
     )
 
 
@@ -296,8 +324,8 @@ def _worker_init() -> None:
 
 
 def _run(args: tuple) -> PolicyResult:
-    *job, site, stress = args
-    return run_policy(*job, site=site, stress=stress)
+    *job, site, stress, crews = args
+    return run_policy(*job, site=site, stress=stress, crews=crews)
 
 
 def summarise(results: list[PolicyResult]) -> dict:
@@ -375,6 +403,12 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="push one simulator assumption up or down (see STRESS)",
     )
+    parser.add_argument(
+        "--crews",
+        choices=sorted(ROSTER_NAMES),
+        default=None,
+        help="limit job starts to a synthetic crew roster (Phase 9a); default: no limit",
+    )
     args = parser.parse_args(argv)
     site = SiteProfile.load(args.site) if args.site else None
     stress = STRESS[args.stress] if args.stress else None
@@ -383,18 +417,21 @@ def main(argv: list[str] | None = None) -> None:
 
     # Resume: runs already in runs.jsonl are not repeated.
     results = [PolicyResult(**json.loads(line)) for line in _lines(log)]
-    done = {(r.policy, r.environment, r.days, r.seed) for r in results}
+    # A run with a different crew roster is a different run.
+    done = {(r.policy, r.environment, r.days, r.seed) for r in results if r.crews == args.crews}
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     # Twin runs take about four times longer; start them first.
     every = [(p, e, args.days, s) for p in POLICIES for s in seeds for e in args.environments]
     if site is not None:
         print(f"site profile: {site.name}", flush=True)
+    if args.crews is not None:
+        print(f"crews: {args.crews}", flush=True)
     if stress is not None:
         print(f"stress: {args.stress}: {stress.description}", flush=True)
     jobs = [job for job in every if job not in done]
     print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers, initializer=_worker_init) as pool:
-        futures = [pool.submit(_run, (*job, site, stress)) for job in jobs]
+        futures = [pool.submit(_run, (*job, site, stress, args.crews)) for job in jobs]
         for future in as_completed(futures):
             result = future.result()
             results.append(result)
@@ -409,7 +446,10 @@ def main(argv: list[str] | None = None) -> None:
     wanted = [
         r
         for r in results
-        if r.days == args.days and r.seed in seeds and r.environment in args.environments
+        if r.days == args.days
+        and r.seed in seeds
+        and r.environment in args.environments
+        and r.crews == args.crews
     ]
     summary = summarise(wanted)
     for environment, rows in summary.items():
