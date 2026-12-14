@@ -1,0 +1,61 @@
+# Training scenario: see docs/worksite/TRAINING.md for the format. All values are assumptions,
+# and the grid events and the unit's response to them are synthetic (see docs/physics/GRID_MODEL.md).
+id = "grid-disturbance"
+title = "Grid disturbance"
+teaching_point = "Frequency and voltage events are ridden through by the governor and the voltage regulator, with no action needed. A line outage longer than a wash is a free wash window: the margin is already lost, so wash while the line is out."
+briefing = "Spring on an inland desert site. The compressor has run about 1,200 fired hours since its last wash and output is down. The grid operator has warned of an unsettled grid over the next two days. Watch the switchyard, ride through what you can and decide if and when to wash."
+start = 2026-03-10T06:00:00Z
+seed = 31
+step_minutes = 30
+duration_h = 48
+speed = 240
+advisor = "hidden"
+
+[initial]
+fouling_flow = -0.027
+fouling_efficiency = -0.019
+filter_dp_mbar = 11.0
+fired_hours = 14000
+hours_since_wash = 1200
+hours_since_filter_change = 900
+
+[debrief]
+search = "offline_wash"
+grid_h = 2
+
+[[events]]
+id = "grid-warning"
+kind = "notice"
+at_h = 0
+text = "Grid operator: the network is weak over the next two days while a neighbouring line is out for work. Expect frequency and voltage excursions."
+
+[[events]]
+id = "high-frequency"
+kind = "high_frequency"
+at_h = 5
+duration_h = 1
+offset_hz = 0.3
+text = "Grid frequency is high (about 50.3 Hz) after a large load was lost elsewhere on the network. The governor is reducing output."
+
+[[events]]
+id = "voltage-sag"
+kind = "voltage_sag"
+at_h = 12
+duration_h = 0.5
+depth_pu = 0.12
+text = "HV bus voltage has dropped by about 12 % after a fault elsewhere on the network. The generator is supporting the voltage."
+
+[[events]]
+id = "frequency-dip"
+kind = "frequency_dip"
+at_h = 18
+duration_h = 1
+offset_hz = -0.4
+text = "Grid frequency is low (about 49.6 Hz) after a generator tripped elsewhere. At base load the unit has no headroom to add."
+
+[[events]]
+id = "line-trip"
+kind = "line_trip"
+at_h = 24
+duration_h = 12
+text = "The outgoing line has tripped on a fault and both breakers are open. The grid operator expects the line back in about 12 hours."

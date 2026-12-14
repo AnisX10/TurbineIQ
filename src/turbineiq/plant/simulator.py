@@ -28,6 +28,7 @@ from .degradation import (
     filter_change,
     offline_wash,
 )
+from .grid import RESTART_H, GridModel
 from .sensors import TAGS, SensorModel
 
 ASSET_ID = "TIQ-SIM-6B03-001"
@@ -40,8 +41,16 @@ SOLVER_FAULT = "solver_fault"
 # filter is changed, and the restart takes longer than a planned change.
 FILTER_TRIP = "filter_trip"
 TRIP_EXTRA_OUTAGE_H = 8.0
+# The outgoing line tripped: both breakers open and the unit is off line until
+# the line is back, plus a restart (plant.grid.RESTART_H).
+GRID_TRIP = "grid_trip"
+# A wash or filter change is refused while one of these is under way. During a
+# grid trip it is allowed: the unit is down anyway, and it comes back at the
+# later of the work's end and the line's return plus restart.
+BUSY_STATES = (OFFLINE_WASH, FILTER_CHANGE, FILTER_TRIP)
 
-# Ambient-only tags are still published while the unit is offline.
+# Ambient-only tags are still published while the unit is offline (and the grid
+# side's tags, see plant.grid).
 AMBIENT_TAGS = ("AMB_T", "AMB_P", "FILTER_DP")
 
 
@@ -149,6 +158,8 @@ class PlantSimulator:
     # ambient temperature (a heat wave).
     environment_multiplier: float = 1.0
     ambient_offset_k: float = 0.0
+    # Switchyard and grid (synthetic). Training scenarios set its event inputs.
+    grid: GridModel | None = None
 
     def __post_init__(self) -> None:
         if self.step_minutes <= 0:
@@ -166,6 +177,7 @@ class PlantSimulator:
         self.offline_until: datetime | None = None
         self.load_setpoint_mw: float | None = None  # None = base load
         self.auxiliary = AuxiliaryModel()  # synthetic fuel gas and generator readings
+        self.grid = self.grid or GridModel(seed=self.seed)
 
     # -- commands -------------------------------------------------------------
 
@@ -180,7 +192,7 @@ class PlantSimulator:
             return CommandResult(command, False, "unexpected fields in command")
 
         if name in (OFFLINE_WASH, FILTER_CHANGE):
-            if self.status in (OFFLINE_WASH, FILTER_CHANGE, FILTER_TRIP):
+            if self.status in BUSY_STATES:
                 return CommandResult(command, False, f"unit already offline ({self.status})")
             if name == OFFLINE_WASH:
                 self.degradation = offline_wash(self.degradation, self.rates)
@@ -211,11 +223,24 @@ class PlantSimulator:
         self.time = self.time + timedelta(minutes=self.step_minutes)
         self.seq += 1
         self.sensors.tick(hours)
+        self.grid.advance(hours)
+        interval_start = self.time - timedelta(minutes=self.step_minutes)
+
+        # Off line after a line trip: the restart clock starts once the line is back.
+        if self.status == GRID_TRIP:
+            if self.grid.line_open:
+                self.offline_until = None
+            elif self.offline_until is None:
+                self.offline_until = interval_start + timedelta(hours=RESTART_H)
 
         # A sample stands for the interval that ends at it, so the unit is
         # offline up to and including the sample at offline_until.
         if self.offline_until is not None and self.time > self.offline_until:
             self.status = RUNNING
+            self.offline_until = None
+        if self.status == RUNNING and self.grid.line_open:
+            # The line trips during this interval: both breakers open (nothing is fired).
+            self.status = GRID_TRIP
             self.offline_until = None
 
         ambient_c = self.ambient.temperature_c(self.time) + self.ambient_offset_k
@@ -234,19 +259,21 @@ class PlantSimulator:
         if status == RUNNING:
             self.offdesign.apply_health(self.degradation.health())
             try:
-                if self.load_setpoint_mw is None:
-                    point = self.offdesign.base_load(ambient_c, ambient_bar)
-                else:
-                    point = self.offdesign.dispatch(self.load_setpoint_mw, ambient_c, ambient_bar)
+                point = self._operating_point(ambient_c, ambient_bar)
             except (RuntimeError, ValueError):
                 status = SOLVER_FAULT
 
         truth_tags = self._true_tags(ambient_c, ambient_bar, point)
+        output_mw = truth_tags.get("DWATT")
+        power_factor = None
+        if output_mw is not None and self.grid.voltage_depth_pu != 0.0:
+            power_factor = self.grid.power_factor(output_mw)  # voltage support during a sag
         truth_tags.update(
             self.auxiliary.step(
-                hours, ambient_c, truth_tags.get("FUEL_FLOW"), truth_tags.get("DWATT")
+                hours, ambient_c, truth_tags.get("FUEL_FLOW"), output_mw, power_factor
             )
         )
+        truth_tags.update(self.grid.tags(hours, ambient_c, output_mw))
         readings = self.sensors.measure_subset(truth_tags)
         telemetry = Telemetry(self.time, self.asset_id, self.seq, status, readings)
         truth = TruthRecord(
@@ -260,6 +287,26 @@ class PlantSimulator:
             mode=None if point is None else point.mode,
         )
         return telemetry, truth
+
+    def _operating_point(self, ambient_c: float, ambient_bar: float) -> OffDesignPoint:
+        """Base load or the set point, moved by the governor's droop response.
+
+        With the grid frequency inside the deadband (always, without grid
+        events) this is exactly the base load or set point solve.
+        """
+
+        droop = self.grid.droop_mw()
+        if self.load_setpoint_mw is None:
+            base = self.offdesign.base_load(ambient_c, ambient_bar)
+            if droop >= 0.0:
+                return base  # no headroom above base load
+            target = base.point.net_output_mw + droop
+        else:
+            if droop == 0.0:
+                return self.offdesign.dispatch(self.load_setpoint_mw, ambient_c, ambient_bar)
+            target = self.load_setpoint_mw + droop
+        # The governor does not take the unit below its turndown floor.
+        return self.offdesign.dispatch(max(target, MIN_SETPOINT_MW), ambient_c, ambient_bar)
 
     def _trip(self) -> None:
         """High filter pressure drop: unplanned stop, filter change, restart."""

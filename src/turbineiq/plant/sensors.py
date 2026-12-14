@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import grid
+
 
 @dataclass(frozen=True)
 class TagSpec:
@@ -40,6 +42,15 @@ TAGS: dict[str, TagSpec] = {
     "GEN_WINDING_T": TagSpec("degC", "Generator stator winding temperature (synthetic)", 0.5),
     "GEN_BRG_T": TagSpec("degC", "Generator bearing metal temperature (synthetic)", 0.4),
     "LUBE_OIL_T": TagSpec("degC", "Lube oil header temperature after the coolers (synthetic)", 0.3),
+    # Synthetic switchyard and grid tags (plant.grid): illustrative relations past the generator
+    # terminals. No part of the twin's estimate or advice uses them.
+    "GRID_FREQ": TagSpec("Hz", "Grid frequency at the HV bus (synthetic)", 0.002),
+    "HV_BUS_KV": TagSpec("kV", "HV bus voltage (synthetic)", 0.1),
+    "EXPORT_MW": TagSpec("MW", "Active power exported to the line (synthetic)", 0.002, relative=True),
+    "EXPORT_MVAR": TagSpec("MVAr", "Reactive power exported to the line (synthetic)", 0.1),
+    "XFMR_OIL_T": TagSpec("degC", "Step-up transformer top-oil temperature (synthetic)", 0.3),
+    "GEN_BKR": TagSpec("-", "Generator breaker, 1 closed 0 open (synthetic)", 0.0),
+    "LINE_BKR": TagSpec("-", "Line breaker, 1 closed 0 open (synthetic)", 0.0),
 }
 
 # Measured with a random stream of their own, so adding them leaves every other tag's
@@ -57,6 +68,10 @@ AUX_TAGS = frozenset(
         "LUBE_OIL_T",
     )
 )
+# Grid tags (plant.grid) also have a stream of their own, for the same reason.
+GRID_TAGS = frozenset(grid.GRID_TAGS)
+# Tags whose true value is a state (breakers): read exactly, with no noise or drift.
+STATE_TAGS = frozenset(("GEN_BKR", "LINE_BKR"))
 
 
 FAULT_MODES = ("drift", "stuck")
@@ -77,6 +92,7 @@ class SensorModel:
             raise ValueError(f"unknown tags in drift: {sorted(unknown)}")
         self._rng = np.random.default_rng(self.seed)
         self._aux_rng = np.random.default_rng([self.seed, 1])
+        self._grid_rng = np.random.default_rng([self.seed, 3])
         self._elapsed_h = 0.0
         # Instrument faults started during a run (training scenarios): tag ->
         # [mode, start hour, drift per hour, value held by a stuck sensor].
@@ -106,7 +122,7 @@ class SensorModel:
     def measure(self, true_values: dict[str, float]) -> dict[str, float]:
         """Measure every tag; all true values must be present."""
 
-        missing = set(TAGS) - AUX_TAGS - set(true_values)
+        missing = set(TAGS) - AUX_TAGS - GRID_TAGS - set(true_values)
         if missing:
             raise ValueError(f"missing true values for tags: {sorted(missing)}")
         return self.measure_subset(true_values)
@@ -122,12 +138,18 @@ class SensorModel:
             if tag not in true_values:
                 continue
             value = float(true_values[tag])
+            if tag in STATE_TAGS:
+                readings[tag] = value  # a breaker's position is read, not measured
+                continue
             sigma = spec.noise_std * abs(value) if spec.relative else spec.noise_std
             drifting_h = max(self._elapsed_h - self.drift_start_h, 0.0)
             drift = self.drift_per_hour.get(tag, 0.0) * drifting_h
             # Noise is drawn for every tag measured, faulty or not, so a fault does not
             # shift the noise of the other tags.
-            rng = self._aux_rng if tag in AUX_TAGS else self._rng
+            if tag in GRID_TAGS:
+                rng = self._grid_rng
+            else:
+                rng = self._aux_rng if tag in AUX_TAGS else self._rng
             reading = value + drift + float(rng.normal(0.0, sigma))
             fault = self._faults.get(tag)
             if fault is not None:

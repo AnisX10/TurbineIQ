@@ -19,6 +19,7 @@ Start with the [architecture overview](architecture/OVERVIEW.md), then the [real
 | [Off-design and load control](physics/GE_6B03_OFFDESIGN.md) | Part load, ambient effects, gate 2 |
 | [Public data review](physics/GE_6B03_PUBLIC_DATA_REVIEW.md) | Which public sources were used and their limits |
 | [Plant simulator](physics/PLANT_SIMULATOR.md) | Hidden degradation, sensors, control, MQTT contract |
+| [Grid model](physics/GRID_MODEL.md) | Synthetic switchyard and grid tags, droop, line trips, grid events |
 | [Health estimator](physics/HEALTH_ESTIMATOR.md) | Unscented Kalman filter, sensor-fault checks, gate 4 |
 | [Maintenance advisor](physics/MAINTENANCE_ADVISOR.md) | Wash and filter timing, economics, gate 5 |
 

@@ -65,9 +65,10 @@ def short(scenario_id: str, hours: float = 3.0, **changes):
 # -- format -------------------------------------------------------------------------------------
 
 
-def test_the_five_scenarios_load():
+def test_the_scenarios_load():
     assert set(SCENARIOS) == {
         "drifting-dp",
+        "grid-disturbance",
         "leave-it-alone",
         "peak-prices",
         "sandstorm-warning",
@@ -458,6 +459,8 @@ GOOD_AND_POOR = {
     "leave-it-alone": ([], [(6.0, {"command": WASH})]),
     # Cross-check the drifting transmitter, or change good filters on its word.
     "drifting-dp": ([], [(30.0, {"command": FILTER})]),
+    # Wash while the line is out anyway, or take the unit off a healthy grid to wash.
+    "grid-disturbance": ([(25.0, {"command": WASH})], [(2.0, {"command": WASH})]),
 }
 
 

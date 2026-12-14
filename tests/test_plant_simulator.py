@@ -19,7 +19,7 @@ from turbineiq.plant.degradation import (
     filter_change,
     offline_wash,
 )
-from turbineiq.plant.sensors import AUX_TAGS, TAGS, SensorModel
+from turbineiq.plant.sensors import AUX_TAGS, GRID_TAGS, TAGS, SensorModel
 from turbineiq.plant.simulator import (
     AMBIENT_TAGS,
     FILTER_TRIP,
@@ -203,8 +203,9 @@ def test_offline_wash_stops_firing_and_recovers_output(offdesign) -> None:
     offline = [sim.step() for _ in range(8)]
     for telemetry, truth in offline:
         assert telemetry.status == OFFLINE_WASH
-        # Offline: ambient tags, plus the synthetic skid and generator readings that still read.
-        assert set(telemetry.tags) - AUX_TAGS == set(AMBIENT_TAGS)
+        # Offline: ambient tags, plus the synthetic skid, generator and grid readings that still read.
+        assert set(telemetry.tags) - AUX_TAGS - GRID_TAGS == set(AMBIENT_TAGS)
+        assert telemetry.tags["GEN_BKR"] == 0.0 and telemetry.tags["LINE_BKR"] == 1.0
         assert truth.degradation["fired_hours"] == before.degradation["fired_hours"]
 
     telemetry, after = sim.step()

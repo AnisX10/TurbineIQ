@@ -42,13 +42,27 @@ from datetime import datetime
 from pathlib import Path
 
 from turbineiq.plant.degradation import DegradationRates, DegradationState
+from turbineiq.plant.grid import MAX_FREQUENCY_OFFSET_HZ, MAX_SAG_DEPTH_PU
 from turbineiq.plant.sensors import FAULT_MODES, TAGS
 from turbineiq.plant.simulator import MIN_SETPOINT_MW
 from turbineiq.twin.advisor import FILTER, WASH, Economics
 
 SCENARIO_DIR = Path(__file__).resolve().parents[3] / "scenarios"
 
-EVENT_KINDS = ("notice", "dust_storm", "heat_wave", "price_window", "dispatch", "sensor_fault")
+EVENT_KINDS = (
+    "notice",
+    "dust_storm",
+    "heat_wave",
+    "price_window",
+    "dispatch",
+    "sensor_fault",
+    # Grid events (plant.grid, synthetic).
+    "frequency_dip",
+    "high_frequency",
+    "voltage_sag",
+    "line_trip",
+)
+GRID_EVENT_KINDS = ("frequency_dip", "high_frequency", "voltage_sag", "line_trip")
 ADVISOR_MODES = ("hidden", "shown")
 MAX_SETPOINT_MW = 60.0
 
@@ -60,6 +74,10 @@ _EVENT_FIELDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "price_window": (("duration_h", "multiplier"), ("every_h",)),
     "dispatch": (("duration_h", "mw"), ()),
     "sensor_fault": (("tag", "mode"), ("rate_per_h", "duration_h")),
+    "frequency_dip": (("duration_h", "offset_hz"), ()),
+    "high_frequency": (("duration_h", "offset_hz"), ()),
+    "voltage_sag": (("duration_h", "depth_pu"), ()),
+    "line_trip": (("duration_h",), ()),  # how long the line stays out
 }
 
 _INITIAL_EXTRA = ("hours_since_wash", "hours_since_filter_change")
@@ -100,6 +118,9 @@ class Event:
     tag: str | None = None  # sensor_fault
     mode: str | None = None  # sensor_fault: drift or stuck
     rate_per_h: float = 0.0  # sensor_fault drift, in the tag's unit per hour
+    # Grid events. None when unused, so older events (and their cache keys) are unchanged.
+    offset_hz: float | None = None  # frequency_dip (negative), high_frequency (positive)
+    depth_pu: float | None = None  # voltage_sag: drop of the HV bus voltage, per unit
 
     def active_at(self, hour: float) -> bool:
         """Whether the event is in force over the interval that starts at ``hour``."""
@@ -322,7 +343,16 @@ def _event(raw: dict, index: int, duration_h: float) -> Event:
         if not isinstance(raw["text"], str):
             raise ScenarioError(f"{event_id}: text must be text")
         values["text"] = raw["text"].strip()
-    for name in ("duration_h", "every_h", "multiplier", "offset_k", "mw", "rate_per_h"):
+    for name in (
+        "duration_h",
+        "every_h",
+        "multiplier",
+        "offset_k",
+        "mw",
+        "rate_per_h",
+        "offset_hz",
+        "depth_pu",
+    ):
         if name in raw:
             values[name] = _as_float(raw[name], f"{event_id}.{name}")
     for name in ("duration_h", "every_h"):
@@ -348,6 +378,20 @@ def _event(raw: dict, index: int, duration_h: float) -> Event:
         values["tag"], values["mode"] = raw["tag"], raw["mode"]
         if values["mode"] == "drift" and values.get("rate_per_h", 0.0) == 0.0:
             raise ScenarioError(f"{event_id}: a drift needs a non-zero rate_per_h")
+    if kind == "frequency_dip" and not -MAX_FREQUENCY_OFFSET_HZ <= values["offset_hz"] < 0.0:
+        raise ScenarioError(
+            f"{event_id}: a frequency dip offset_hz must be below 0 and at least "
+            f"-{MAX_FREQUENCY_OFFSET_HZ:g} Hz"
+        )
+    if kind == "high_frequency" and not 0.0 < values["offset_hz"] <= MAX_FREQUENCY_OFFSET_HZ:
+        raise ScenarioError(
+            f"{event_id}: a high frequency offset_hz must be above 0 and at most "
+            f"{MAX_FREQUENCY_OFFSET_HZ:g} Hz"
+        )
+    if kind == "voltage_sag" and not 0.0 < values["depth_pu"] <= MAX_SAG_DEPTH_PU:
+        raise ScenarioError(
+            f"{event_id}: depth_pu must be above 0 and at most {MAX_SAG_DEPTH_PU:g}"
+        )
     if kind == "notice" and not values.get("text"):
         raise ScenarioError(f"{event_id}: a notice needs text")
     return Event(**values)

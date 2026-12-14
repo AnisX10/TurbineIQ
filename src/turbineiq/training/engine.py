@@ -20,6 +20,7 @@ from turbineiq.plant.sensors import SensorModel
 from turbineiq.plant.simulator import (
     COMMANDS,
     FILTER_TRIP,
+    GRID_TRIP,
     RUNNING,
     PlantSimulator,
     Telemetry,
@@ -140,6 +141,7 @@ class ScenarioRun:
         self._events_hour: float | None = None
         self._changes: tuple[tuple[Event, ...], tuple[Event, ...]] = ((), ())
         self._was_tripped = False
+        self._was_grid_trip = False
 
     # -- state ----------------------------------------------------------------------------------
 
@@ -244,6 +246,12 @@ class ScenarioRun:
         tripped = self._account(self.ledger, truth, step_h, multiplier)
         if tripped:
             self.timeline.append({"at_h": round(hour, 2), "event": "filter_trip", "what": "trip"})
+        grid_trip = truth.status == GRID_TRIP
+        if grid_trip and not self._was_grid_trip:
+            self.timeline.append({"at_h": round(hour, 2), "event": "grid_trip", "what": "trip"})
+        elif self._was_grid_trip and not grid_trip:
+            self.timeline.append({"at_h": round(hour, 2), "event": "grid_trip", "what": "restart"})
+        self._was_grid_trip = grid_trip
         requested = self.dispatch_mw
         if requested is not None:
             self.dispatch.requested_h += step_h
@@ -260,6 +268,14 @@ class ScenarioRun:
             e.multiplier for e in active if e.kind == "dust_storm"
         )
         self.sim.ambient_offset_k = sum(e.offset_k for e in active if e.kind == "heat_wave")
+        grid = self.sim.grid
+        grid.frequency_offset_hz = sum(
+            e.offset_hz for e in active if e.kind in ("frequency_dip", "high_frequency")
+        )
+        grid.voltage_depth_pu = max(
+            (e.depth_pu for e in active if e.kind == "voltage_sag"), default=0.0
+        )
+        grid.line_open = any(e.kind == "line_trip" for e in active)
         for event in ended:
             if event.kind == "sensor_fault":
                 self.sim.sensors.clear_fault(event.tag)
@@ -301,6 +317,8 @@ class ScenarioRun:
         self.session_end_state = self.end_state()
         self._active = {}
         self.sim.environment_multiplier, self.sim.ambient_offset_k = 1.0, 0.0
+        grid = self.sim.grid
+        grid.frequency_offset_hz, grid.voltage_depth_pu, grid.line_open = 0.0, 0.0, False
         for tag in self.sim.sensors.faults:
             self.sim.sensors.clear_fault(tag)
         self.sim.handle_command({"command": "base_load"})
