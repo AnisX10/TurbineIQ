@@ -29,7 +29,7 @@ from .degradation import (
     offline_wash,
 )
 from .field_service import CrewRoster, LogEntry, MaintenanceLog, readings
-from .grid import RESTART_H, GridModel
+from .grid import RESTART_H, GridCalendar, GridModel
 from .sensors import TAGS, SensorModel
 
 ASSET_ID = "TIQ-SIM-6B03-001"
@@ -163,6 +163,9 @@ class PlantSimulator:
     grid: GridModel | None = None
     # Maintenance crews (synthetic). None = a crew is always free, as before Phase 9a.
     crews: CrewRoster | None = None
+    # When the grid lets the unit off and when the line is out (synthetic, Phase 10).
+    # None = no grid calendar: the line only opens when a training scenario opens it.
+    grid_calendar: GridCalendar | None = None
 
     def __post_init__(self) -> None:
         if self.step_minutes <= 0:
@@ -209,6 +212,14 @@ class PlantSimulator:
             if self.status in BUSY_STATES:
                 self._requested.setdefault(name, self.time)
                 return CommandResult(command, False, f"unit already offline ({self.status})")
+            calendar = self.grid_calendar
+            if (
+                calendar is not None
+                and self.status != GRID_TRIP
+                and not calendar.outage_allowed(self.time, spec.duration_h)
+            ):
+                self._requested.setdefault(name, self.time)
+                return CommandResult(command, False, "grid operator refuses an outage now")
             crew = "unlimited"
             if self.crews is not None:
                 crew = self.crews.free_crew(self.time, spec.duration_h)
@@ -259,6 +270,8 @@ class PlantSimulator:
         self.sensors.tick(hours)
         self.grid.advance(hours)
         interval_start = self.time - timedelta(minutes=self.step_minutes)
+        if self.grid_calendar is not None:
+            self.grid.line_open = self.grid_calendar.line_out(interval_start, self.time)
 
         # Off line after a line trip: the restart clock starts once the line is back.
         if self.status == GRID_TRIP:

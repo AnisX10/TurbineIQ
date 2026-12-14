@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta
 
 import numpy as np
 
@@ -225,3 +226,142 @@ def droop_mw(deviation_hz: float) -> float:
     if beyond <= 0:
         return 0.0
     return -math.copysign(beyond, deviation_hz) / NOMINAL_HZ / DROOP * DROOP_RATED_MW
+
+
+# -- grid calendar (Phase 10) ------------------------------------------------------------------
+#
+# When the grid lets the unit go off line for maintenance, and when the line is out anyway.
+# Synthetic, like the rest of this module: the rates and notice periods below are assumptions
+# chosen to make the constraint bite, not any grid operator's rules.
+
+# The line is out (planned work on it, or an unplanned trip): the unit is off line anyway, so
+# a wash in this window forgoes no margin.
+LINE_OUTAGE = "line_outage"
+# The grid operator refuses a planned outage of the unit (a tight system day).
+NO_OUTAGE = "no_outage"
+
+
+@dataclass(frozen=True)
+class GridWindow:
+    kind: str
+    start: datetime
+    end: datetime
+    # Hours before ``start`` from which the window is known (0 = not known before it starts).
+    notice_h: float = 0.0
+    planned: bool = True
+
+    def known_at(self, time: datetime) -> bool:
+        return time >= self.start - timedelta(hours=self.notice_h)
+
+    def overlaps(self, start: datetime, end: datetime) -> bool:
+        return self.start < end and start < self.end
+
+
+@dataclass(frozen=True)
+class GridCalendar:
+    """Line outages and no-outage periods, each known from its own notice time."""
+
+    windows: tuple[GridWindow, ...] = ()
+    name: str = "custom"
+
+    def line_out(self, start: datetime, end: datetime) -> bool:
+        """Is the line out at any time in ``[start, end)``?"""
+
+        return any(w.kind == LINE_OUTAGE and w.overlaps(start, end) for w in self.windows)
+
+    def outage_allowed(self, start: datetime, hours: float, known_at: datetime | None = None) -> bool:
+        """May the unit be taken off line for ``hours`` from ``start``?
+
+        With ``known_at``, only the windows announced by then count (what a planner can see).
+        """
+
+        end = start + timedelta(hours=hours)
+        return not any(
+            w.kind == NO_OUTAGE
+            and w.overlaps(start, end)
+            and (known_at is None or w.known_at(known_at))
+            for w in self.windows
+        )
+
+    def known(self, time: datetime) -> tuple[GridWindow, ...]:
+        return tuple(w for w in self.windows if w.known_at(time))
+
+
+@dataclass(frozen=True)
+class GridCalendarProfile:
+    """How a synthetic grid calendar is drawn (all values assumed)."""
+
+    planned_line_outages_per_year: int = 0
+    planned_outage_h: float = 12.0
+    planned_outage_start_hour: int = 8
+    planned_outage_notice_h: float = 14 * 24
+    # Chance that a day is a no-outage day, in the summer months (June to August) and otherwise.
+    no_outage_probability_summer: float = 0.0
+    no_outage_probability_other: float = 0.0
+    no_outage_notice_h: float = 24.0
+    unplanned_trips_per_year: int = 0
+    unplanned_trip_h: tuple[float, float] = (4.0, 12.0)
+
+
+GRID_CALENDARS: dict[str, GridCalendarProfile | None] = {
+    "none": None,
+    # Two planned line outages a year (known two weeks ahead), tight days mostly in summer
+    # (announced the day before), and two short unplanned line trips a year.
+    "tight_grid": GridCalendarProfile(
+        planned_line_outages_per_year=2,
+        no_outage_probability_summer=0.25,
+        no_outage_probability_other=0.05,
+        unplanned_trips_per_year=2,
+    ),
+}
+
+
+def grid_calendar(name: str, seed: int, start: datetime, days: int) -> GridCalendar | None:
+    """Draw a named grid calendar for ``days`` from ``start`` (None for ``none``).
+
+    Its own random stream (seed, 4): drawing it moves no other random number in the plant.
+    """
+
+    if name not in GRID_CALENDARS:
+        raise ValueError(f"unknown grid calendar {name!r}; known: {', '.join(GRID_CALENDARS)}")
+    profile = GRID_CALENDARS[name]
+    if profile is None:
+        return None
+    rng = np.random.default_rng([seed, 4])
+    origin = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    windows: list[GridWindow] = []
+    years = days / 365.0
+    for _ in range(round(profile.planned_line_outages_per_year * years)):
+        day = origin + timedelta(days=int(rng.integers(0, days)))
+        while day.weekday() >= 5:  # line work is planned on weekdays
+            day += timedelta(days=1)
+        begin = day + timedelta(hours=profile.planned_outage_start_hour)
+        windows.append(
+            GridWindow(
+                LINE_OUTAGE,
+                begin,
+                begin + timedelta(hours=profile.planned_outage_h),
+                profile.planned_outage_notice_h,
+            )
+        )
+    draws = rng.random(days)
+    for index in range(days):
+        day = origin + timedelta(days=index)
+        p = (
+            profile.no_outage_probability_summer
+            if day.month in (6, 7, 8)
+            else profile.no_outage_probability_other
+        )
+        if draws[index] < p:
+            windows.append(
+                GridWindow(NO_OUTAGE, day, day + timedelta(days=1), profile.no_outage_notice_h)
+            )
+    low, high = profile.unplanned_trip_h
+    for _ in range(round(profile.unplanned_trips_per_year * years)):
+        begin = origin + timedelta(hours=int(rng.integers(0, days * 24)))
+        length = float(rng.uniform(low, high))
+        windows.append(
+            GridWindow(LINE_OUTAGE, begin, begin + timedelta(hours=length), 0.0, planned=False)
+        )
+    windows.sort(key=lambda w: w.start)
+    return GridCalendar(tuple(windows), name)

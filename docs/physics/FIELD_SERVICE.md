@@ -80,3 +80,6 @@ The daily-cycle case shows a real conflict, left for Phase 10 to solve: the advi
 part-load period (the low-load hold), but the day crew only works by day. At night the wash is refused for want of a
 crew; by day the advisor holds it again for low load. The wash never starts. A planner that looks at
 `CrewRoster.next_start()` and weighs the part-load saving against the crew's hours has to break this tie.
+
+Phase 10 does this: see [WASH_PLANNER.md](WASH_PLANNER.md). Under a crew roster the twin no longer holds the wash for
+low load; the planner prices each allowed slot, including the load at that hour, and books the cheapest.
