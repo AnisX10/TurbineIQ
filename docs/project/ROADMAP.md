@@ -28,6 +28,7 @@ Ground rules for every phase:
 | 4b. Training API and instructor page | `/api/training/*`, Instructor page in the React app, checked end to end | `8c42147` |
 | 4c. Unity training mode | Training panel, notices, cost of waiting, debrief panel (code; PC build and review shots pending) | `c3d55d6` |
 | 5 and 6 (data and viewer) | Synthetic fuel gas and generator tags, fuel flow along the skid, inspector readings (3D models not rebuilt yet) | `93fa951`, `e90f6b1` |
+| 8a. Grid model | Synthetic switchyard and grid tags, droop response, line trips, four grid event kinds, "Grid disturbance" scenario | this branch |
 
 ## Phase 2: gas turbine package, full access (done)
 
@@ -204,6 +205,20 @@ model, and the rotor turning with the shaft.
 Exhaust stack and silencer (TTXM at the stack, the plume already exists), weather mast (AMB_T, AMB_P), step-up
 transformer and the pipe rack: inspector panels and small visual ties to the live data. A shorter phase to finish
 the site so every listed asset has something live on it.
+
+## Phase 8: switchyard and grid
+
+**8a (Python model, done).** `plant/grid.py` adds synthetic tags past the generator terminals (grid frequency, HV bus
+voltage, export MW and MVAr after the step-up transformer, transformer top-oil temperature, generator and line
+breakers), a governor droop response, and line trips that take the unit off line until the line is back plus a
+restart. Frequency dips, high frequency, voltage sags and line trips are training event kinds, with one new scenario.
+Without grid events every existing result is unchanged. See [the grid model](../physics/GRID_MODEL.md).
+
+**8b (next).** A grid status API route (breakers, frequency, active events), instructor injection of grid events, and
+a switchyard panel in the React app.
+
+**8c.** Unity switchyard: bus, breakers, disconnectors and line bay past the step-up transformer, an inspector,
+breakers that follow the live data, and an event banner. The build runs on the development PC.
 
 ## Open items, any time
 

@@ -54,6 +54,14 @@ degradation are never published: they are what Phase 4 has to estimate.
 While the unit is offline (wash 8 h, filter change 4 h) only `AMB_T`,
 `AMB_P` and `FILTER_DP` are published.
 
+Besides these, the simulator publishes synthetic tags that no part of the
+twin's estimate or advice uses: the fuel gas skid, generator and lube oil
+readings (`plant/auxiliary.py`), and the switchyard and grid readings
+`GRID_FREQ`, `HV_BUS_KV`, `EXPORT_MW`, `EXPORT_MVAR`, `XFMR_OIL_T`, `GEN_BKR`
+and `LINE_BKR` ([grid model](GRID_MODEL.md)). The grid side keeps publishing
+while the unit is offline. After a line trip the status is `grid_trip` until
+the line is back plus a 2 h restart.
+
 ## Message contract
 
 * `turbineiq/<asset>/telemetry`: `{"time", "asset_id", "seq", "status", "tags"}`.

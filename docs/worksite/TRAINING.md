@@ -74,6 +74,7 @@ The debrief also lists trips, refused commands, how much of the time asked the d
 | Peak prices next week | Fouled, August | Notice, then 3× prices and +6 K for four days from day 4 | Wash before the peak, not during it |
 | Leave it alone | Clean unit, 9 mbar | Nothing | Acting is the costly mistake |
 | Drifting ΔP transmitter | Filters at 14 mbar | FILTER_DP drifts up 0.25 mbar/h from hour 6; a workshop notice at 30 h | Cross-check before spending on filters |
+| Grid disturbance | Fouled, March | High frequency (+0.3 Hz, 1 h), voltage sag (12 %, 30 min), frequency dip (−0.4 Hz, 1 h), then a 12 h line outage at 24 h | Ride through frequency and voltage events; a line outage longer than a wash is a free wash window |
 
 `TURBINEIQ_SLOW=1 pytest tests/test_training.py -k good_decisions` checks that, in every scenario, a good set of
 decisions beats a poor one on this scoring.
@@ -127,6 +128,13 @@ Event kinds (a closed list):
 | `price_window` | `duration_h`, `multiplier` (0 to 10), optional `every_h` | Multiplies the power price (economics only). Repeats every `every_h`. |
 | `dispatch` | `duration_h`, `mw` (turndown to 60) | The load the unit should hold; shown as a dispatcher notice. |
 | `sensor_fault` | `tag`, `mode` (`drift` or `stuck`), `rate_per_h` for a drift, optional `duration_h` | The instrument reads wrong; the true plant is unchanged. |
+| `frequency_dip` | `duration_h`, `offset_hz` (−1.5 to below 0) | Grid frequency falls; the governor raises output by droop where there is headroom (none at base load). |
+| `high_frequency` | `duration_h`, `offset_hz` (above 0 to 1.5) | Grid frequency rises; the governor lowers output by droop. |
+| `voltage_sag` | `duration_h`, `depth_pu` (above 0 to 0.5) | HV bus voltage drops; the generator raises its reactive output. The unit stays on line. |
+| `line_trip` | `duration_h` (how long the line is out) | Both breakers open; the unit is off line until the line is back plus a 2 h restart. A wash or filter change is allowed during the outage. |
+
+Grid events and the unit's response are synthetic and quasi-steady: see
+[the grid model](../physics/GRID_MODEL.md) for what that leaves out.
 
 Any event may carry `text`, shown to the trainee when it starts. Events without text are silent: a sensor fault is
 for the trainee to find.

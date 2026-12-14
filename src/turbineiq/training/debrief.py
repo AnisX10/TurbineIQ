@@ -109,6 +109,17 @@ def compare(
         + [
             {
                 "at_h": e["at_h"],
+                "who": "plant",
+                "what": "line trip, unit off the grid"
+                if e["what"] == "trip"
+                else "back on the grid after the line trip",
+            }
+            for e in trainee.timeline
+            if e.get("event") == "grid_trip"
+        ]
+        + [
+            {
+                "at_h": e["at_h"],
                 "who": f"instructor ({e['by']})",
                 "what": e["action"] + (f" {e['event']}" if "event" in e else ""),
             }

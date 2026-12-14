@@ -67,9 +67,18 @@ class AuxiliaryModel:
     lube_c: float | None = None
 
     def step(
-        self, hours: float, ambient_c: float, fuel_kg_s: float | None, output_mw: float | None
+        self,
+        hours: float,
+        ambient_c: float,
+        fuel_kg_s: float | None,
+        output_mw: float | None,
+        power_factor: float | None = None,
     ) -> dict[str, float]:
-        """True values for one step. ``fuel_kg_s`` and ``output_mw`` are None while offline."""
+        """True values for one step. ``fuel_kg_s`` and ``output_mw`` are None while offline.
+
+        ``power_factor`` overrides the dispatcher's set point (plant.grid sets it
+        while the regulator supports the voltage during a sag).
+        """
 
         running = fuel_kg_s is not None and output_mw is not None
         flow = max(fuel_kg_s or 0.0, 0.0)
@@ -100,10 +109,11 @@ class AuxiliaryModel:
         # Valve capacity scales with the supply pressure (choked flow, roughly).
         capacity = VALVE_CAPACITY_KG_S * supply / PIPELINE_BARG
         values["FUEL_VALVE"] = min(100.0, 100.0 * flow / capacity)
+        pf = POWER_FACTOR if power_factor is None else power_factor
         kv = RATED_KV * (1.0 - REGULATION * load)
         values["GEN_KV"] = kv
-        values["GEN_PF"] = POWER_FACTOR
-        values["GEN_AMPS"] = mw * 1000.0 / (math.sqrt(3.0) * kv * POWER_FACTOR)
+        values["GEN_PF"] = pf
+        values["GEN_AMPS"] = mw * 1000.0 / (math.sqrt(3.0) * kv * pf)
         return values
 
 
