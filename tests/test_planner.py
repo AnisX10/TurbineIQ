@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from conftest_helpers import same_record
 
 from turbineiq.plant.field_service import Crew, CrewRoster, Shift
 from turbineiq.plant.grid import (
@@ -82,7 +83,7 @@ def test_an_empty_grid_calendar_changes_nothing():
     for _ in range(6):
         a, ta = plain.step()
         b, tb = empty.step()
-        assert a.tags == b.tags and ta.to_dict() == tb.to_dict()
+        assert same_record(a.tags, b.tags) and same_record(ta.to_dict(), tb.to_dict())
 
 
 # -- planner (with a stub loss model: the planner only needs margins) ------------------------
