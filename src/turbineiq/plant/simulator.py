@@ -187,6 +187,12 @@ class PlantSimulator:
         # First refused request of each kind since the last job of that kind started.
         self._requested: dict[str, datetime] = {}
 
+    @property
+    def open_requests(self) -> dict[str, datetime]:
+        """Kinds asked for and refused that have not started yet, with the first request time."""
+
+        return dict(self._requested)
+
     # -- commands -------------------------------------------------------------
 
     def handle_command(self, command: dict) -> CommandResult:

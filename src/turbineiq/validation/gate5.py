@@ -168,7 +168,7 @@ class PolicyResult:
     wash_days: list[int]
     learned_wash_effectiveness: float | None = None
     # Phase 9a crew limits (None = no roster, as before). Waits are from the first refused
-    # request to the start, over planned washes.
+    # request to the start, over planned washes, plus a wash still waiting at the end.
     crews: str | None = None
     crew_refusals: int = 0
     mean_wash_wait_h: float = 0.0
@@ -288,6 +288,8 @@ def run_policy(
                     advisor.on_decision(rec.kind, approved=False)
 
     waits = [e.waited_h for e in sim.maintenance_log.entries if e.kind == WASH and e.cause == "planned"]
+    if WASH in sim.open_requests:  # still waiting at the end of the run
+        waits.append((sim.time - sim.open_requests[WASH]).total_seconds() / 3600)
     return PolicyResult(
         policy=policy,
         environment=environment,

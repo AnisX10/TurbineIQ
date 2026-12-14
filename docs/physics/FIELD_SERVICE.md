@@ -64,3 +64,19 @@ Without a roster, and with `unlimited`, every gate 5 number is the same as befor
 twin and 30-day calendar in all three environments, against the Phase 8a branch: `net_margin_usd`, energy, fuel,
 washes, filter changes, trips, offline hours and wash days are identical. `tests/test_field_service.py` checks that
 the simulator's telemetry and truth are identical step by step with an unlimited roster.
+
+## First look with the day crew (one seed, 90 days, not a result)
+
+A single 90-day run of seed 101 with `--crews day_crew`, only to see that the constraint bites. It is a development
+seed and too short to carry any claim:
+
+| Policy, environment | Washes on day (no roster → day crew) | Wash waits | Net margin change |
+|---|---|---|---|
+| 30-day calendar, all three | 30, 60 → 32, 62 (day 30 is a Saturday) | 56 h and 0 h | −4.8k to +1.2k USD |
+| Twin, constant and dust season | 46 → 50 | 84 h | +0.4k to +0.5k USD |
+| Twin, daily cycle | 64 → **none** | still waiting at day 90 | +8.1k USD (no wash done yet, so no cost booked) |
+
+The daily-cycle case shows a real conflict, left for Phase 10 to solve: the advisor holds a due wash for the night-time
+part-load period (the low-load hold), but the day crew only works by day. At night the wash is refused for want of a
+crew; by day the advisor holds it again for low load. The wash never starts. A planner that looks at
+`CrewRoster.next_start()` and weighs the part-load saving against the crew's hours has to break this tie.

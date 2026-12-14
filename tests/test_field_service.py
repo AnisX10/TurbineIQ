@@ -205,3 +205,10 @@ def test_gate5_calendar_wash_moves_to_the_next_crew_slot():
     crewed = run_policy("calendar_30d", "constant", days=33, seed=101, crews="day_crew")
     assert plain.wash_days == [30] and plain.crew_refusals == 0 and plain.max_wash_wait_h == 0
     assert crewed.wash_days == [32] and crewed.crew_refusals == 14 and crewed.max_wash_wait_h == 56.0
+
+
+def test_open_requests_show_a_job_still_waiting():
+    sim = _sim(_day_crew(), start=MONDAY + timedelta(days=5))  # Saturday
+    assert not sim.handle_command({"command": "offline_wash"}).accepted
+    assert sim.open_requests == {"offline_wash": MONDAY + timedelta(days=5)}
+    assert sim.maintenance_log.entries == []
