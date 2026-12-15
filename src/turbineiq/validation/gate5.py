@@ -51,6 +51,12 @@ allowed slot with the lowest cycle cost rate, and a line outage is a free window
 ``--planner on|off`` forces the planner either way. Calendar policies never plan; they
 retry at each step as above. Without ``--grid`` and ``--crews`` nothing changes.
 
+``--climate hassi_rmel`` (Phase 11) runs the unit in a real site's climate
+(``plant.site_climate``): ambient temperature and pressure fitted to station reports, and
+dust days drawn from the site's monthly dust frequency. Dust days speed up filter loading
+and compressor fouling together; over a year the dust is the same amount as without it.
+Without ``--climate`` (or with ``generic``) nothing changes.
+
 ``--stress NAME`` reruns the comparison with one simulator assumption pushed
 up or down (see ``STRESS``), to find where the advice stops paying. The
 calendars face the same plant and prices; the advisor is told the prices,
@@ -80,6 +86,7 @@ from turbineiq.plant.field_service import CrewRoster, roster
 from turbineiq.plant.grid import GRID_CALENDARS, grid_calendar
 from turbineiq.plant.sensors import SensorModel
 from turbineiq.plant.simulator import FILTER_TRIP, GRID_TRIP, RUNNING, PlantSimulator
+from turbineiq.plant.site_climate import SITE_CLIMATES, site_climate
 from turbineiq.twin.advisor import (
     FILTER,
     WASH,
@@ -196,6 +203,8 @@ class PolicyResult:
     planner: bool = False
     grid_refusals: int = 0
     washes_in_line_outage: int = 0
+    # Phase 11: a named site climate (None = the generic ambient, no dust days, as before).
+    climate: str | None = None
 
 
 def run_policy(
@@ -209,6 +218,7 @@ def run_policy(
     grid: str | None = None,
     planner: str = "auto",
     planner_config: PlannerConfig | None = None,
+    climate: str | None = None,
 ) -> PolicyResult:
     """One year of one policy on this seed's plant.
 
@@ -225,6 +235,7 @@ def run_policy(
     economics = Economics(**(stress.economics or {})) if stress else Economics()
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     calendar = None if grid is None else grid_calendar(grid, seed, start, days)
+    place = None if climate is None else site_climate(climate)
     sim = PlantSimulator(
         start=start,
         step_minutes=STEP_H * 60,
@@ -233,6 +244,11 @@ def run_policy(
         sensors=SensorModel(seed=seed),
         crews=None if crews is None else (CrewRoster.unlimited() if crews == "unlimited" else roster(crews, seed)),
         grid_calendar=calendar,
+        **(
+            {}
+            if place is None
+            else {"ambient": place.ambient, "dust": place.dust_calendar(seed, start, days)}
+        ),
     )
     if planner not in ("auto", "on", "off"):
         raise ValueError(f"planner must be auto, on or off, not {planner!r}")
@@ -395,6 +411,7 @@ def run_policy(
         planner=use_planner,
         grid_refusals=grid_refusals,
         washes_in_line_outage=washes_in_outage,
+        climate=climate,
     )
 
 
@@ -412,8 +429,10 @@ def _worker_init() -> None:
 
 
 def _run(args: tuple) -> PolicyResult:
-    *job, site, stress, crews, grid, planner = args
-    return run_policy(*job, site=site, stress=stress, crews=crews, grid=grid, planner=planner)
+    *job, site, stress, crews, grid, planner, climate = args
+    return run_policy(
+        *job, site=site, stress=stress, crews=crews, grid=grid, planner=planner, climate=climate
+    )
 
 
 def summarise(results: list[PolicyResult]) -> dict:
@@ -540,9 +559,17 @@ def main(argv: list[str] | None = None) -> None:
         default="auto",
         help="twin wash planner: auto = only when crews or a grid calendar limit washes",
     )
+    parser.add_argument(
+        "--climate",
+        choices=sorted(SITE_CLIMATES),
+        default=None,
+        help="site climate: ambient, pressure and dust days of a real place (Phase 11)",
+    )
     args = parser.parse_args(argv)
     if args.grid == "none":
         args.grid = None
+    if args.climate == "generic":
+        args.climate = None
     site = SiteProfile.load(args.site) if args.site else None
     stress = STRESS[args.stress] if args.stress else None
     args.out.mkdir(parents=True, exist_ok=True)
@@ -554,7 +581,10 @@ def main(argv: list[str] | None = None) -> None:
     done = {
         (r.policy, r.environment, r.days, r.seed)
         for r in results
-        if r.crews == args.crews and r.grid == args.grid and _planner_matches(r, args)
+        if r.crews == args.crews
+        and r.grid == args.grid
+        and r.climate == args.climate
+        and _planner_matches(r, args)
     }
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     # Twin runs take about four times longer; start them first.
@@ -565,13 +595,17 @@ def main(argv: list[str] | None = None) -> None:
         print(f"crews: {args.crews}", flush=True)
     if args.grid is not None:
         print(f"grid calendar: {args.grid}", flush=True)
+    if args.climate is not None:
+        print(f"site climate: {args.climate}", flush=True)
     if stress is not None:
         print(f"stress: {args.stress}: {stress.description}", flush=True)
     jobs = [job for job in every if job not in done]
     print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers, initializer=_worker_init) as pool:
         futures = [
-            pool.submit(_run, (*job, site, stress, args.crews, args.grid, args.planner))
+            pool.submit(
+                _run, (*job, site, stress, args.crews, args.grid, args.planner, args.climate)
+            )
             for job in jobs
         ]
         for future in as_completed(futures):
@@ -593,6 +627,7 @@ def main(argv: list[str] | None = None) -> None:
         and r.environment in args.environments
         and r.crews == args.crews
         and r.grid == args.grid
+        and r.climate == args.climate
         and _planner_matches(r, args)
     ]
     summary = summarise(wanted)

@@ -80,3 +80,14 @@ def test_paired_intervals_are_95_percent_and_reproducible() -> None:
     assert out == paired_intervals(gains)  # fixed seed
     assert out["median_gain_usd"] == 8.0
     assert paired_intervals([1.0])["mean_gain_ci95_usd"] is None
+
+
+def test_climate_option_runs_and_is_recorded() -> None:
+    from turbineiq.validation.gate5 import run_policy
+
+    result = run_policy("calendar_30d", "constant", days=3, seed=101, climate="hassi_rmel")
+    assert result.climate == "hassi_rmel"
+    assert result.energy_mwh > 0
+    plain = run_policy("calendar_30d", "constant", days=3, seed=101)
+    assert plain.climate is None
+    assert result.energy_mwh < plain.energy_mwh  # thinner air at 794 m

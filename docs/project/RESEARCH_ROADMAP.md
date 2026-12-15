@@ -129,6 +129,10 @@ After the main run, on test seeds 2001 to 2010, C0, `twin` against `calendar_tun
 (the weak case on main), `fast_fouling`, `slow_fouling` and `poor_wash`. Report where the gain disappears. The night
 crew sensitivity (Phase 10, step 3) is reported separately and does not enter the decision.
 
+Site case (Phase 11), also reported separately and not part of the decision: the same comparison on test seeds 2001
+to 2010, C0, with `--climate hassi_rmel` (real station temperatures, 794 m air pressure and reported dust days at
+Hassi R'Mel, Algeria; [SITE_CLIMATE.md](../physics/SITE_CLIMATE.md)). About 25 more core-hours.
+
 ### 7. Compute and conduct
 
 Measured on 2026-12-14 (one core, 30 days, seed 101, daily cycle): a twin run takes 189 s and a calendar run 57 s, so
@@ -161,8 +165,41 @@ both results are reported. Raw results are committed as on main: `summary.json`,
 | 9b/9c. Work orders, crews in Unity, UI | Demo | Last |
 | 10. Grid- and crew-aware wash planning | RQ2, RQ3 | The main result. The advisor picks the best allowed slot; run the protocol above for RQ2 (unconstrained) and RQ3 (constrained) |
 | Unity and UI polish for 8 to 10 | Demo | After the Phase 10 result is written up |
+| 11a. Hassi R'Mel site climate and shared dust days | RQ2, RQ3 (site case) | Done first, because it is small: it places the generic plant at a real Algerian site without changing the protocol |
+| 11b. Hybrid solar–gas extension | Extension chapter or future work | After the Phase 10 result. See below |
 
-Order: merge 8a, then 9a, then 10 with the protocol, then the write-up, then polish.
+Order: merge 8a, then 9a, then 10 with the protocol, then the write-up, then polish. Phase 11b only starts once the
+RQ2 and RQ3 results are written up.
+
+## Phase 11: a desert site and a hybrid solar–gas extension
+
+**Why.** Hassi R'Mel, Algeria, runs the country's first integrated solar combined cycle: about 150 MW, of which
+roughly 20 to 25 MW is solar steam from parabolic troughs added to the steam cycle behind two gas turbines (figures
+from public descriptions; check the primary sources before citing them). The plant sits in the same hot, dusty
+climate that drives the fouling this twin estimates. It gives the thesis a real, local setting, and points to a
+problem the twin is well placed for: the same dust storm soils the mirrors, loads the inlet filters and fouls the
+compressors, while all three cleanings compete for one crew, demineralised water and grid outage windows.
+
+**11a. Site climate and shared dust (done, small).** `plant.site_climate` adds a `hassi_rmel` climate fitted to ten
+years of station reports (NOAA ISD 604591, 2015 to 2024): the seasonal and daily temperature cycle, the air pressure at
+794 m, and the share of days with dust reported in each month. `plant.dust` turns that into seeded dust days that
+speed up filter loading and compressor fouling together, with the same total dust in a year. `gate5 --climate
+hassi_rmel` runs any comparison there. Without the option nothing changes.
+
+**11b. Hybrid extension (later, proposed).** Three steps, each usable on its own:
+
+1. *PV-driven inlet cooling.* Solar output peaks in the same hours that hot air costs the turbine the most. Size a PV
+   field and chiller against the output recovered, with the inlet-cooling model the real-data check already uses.
+2. *Mirror or panel soiling from the same dust days.* Add one soiling state per solar field, driven by `plant.dust`.
+3. *Joint cleaning planner.* Widen the Phase 10 planner from "when to wash the compressor" to "which to clean first
+   (mirrors, filters or compressor) with one crew and limited water", priced in lost MW and money.
+
+Possible question for that chapter: *does joint, condition-based cleaning of a hybrid solar–gas plant beat separate
+calendars when dust, crews, water and the grid are shared?* A literature check comes first, before any novelty claim.
+
+**Out of scope.** A full ISCC twin (heat-recovery boiler, steam turbine, solar field) needs a steam-cycle model and
+new calibration data; the 6B.03 calibration would not carry over. It stays future work, with Hassi R'Mel as the
+worked example. There is no public operating data from that plant, so any such model would be synthetic.
 
 ## Limits to state in the thesis
 
@@ -174,6 +211,9 @@ Order: merge 8a, then 9a, then 10 with the protocol, then the write-up, then pol
 - **No dynamic core.** Main has no transient engine model. The grid model in Phase 8a is quasi-steady with 15 to
   30 minute steps: no inertia, governor lags or shaft-speed effects. It is suitable for planning when a unit can be
   taken off line, not for claims about grid dynamics or frequency response.
+- **The site climate is fitted, not replayed.** The Hassi R'Mel case uses smooth seasonal and daily cycles fitted to
+  station reports, real monthly dust-day frequencies, and an assumed factor linking a dust day to faster fouling. Heat
+  waves, single storms and humidity are not replayed hour by hour.
 - **Grid and crew signals are synthetic.** Event timing and crew calendars are generated, not taken from an operator.
 - **The real unit is not a 6B.03.** UCI 551 is a larger machine without timestamps or a maintenance log; only scale
   factors and the site profile carry over.
