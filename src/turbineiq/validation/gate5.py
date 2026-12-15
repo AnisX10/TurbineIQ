@@ -43,6 +43,14 @@ again at the next step, so a calendar wash that falls on a blocked slot moves to
 next free one, and a twin recommendation waits the same way. Without it (or with
 ``unlimited``) every result is exactly as before Phase 9a.
 
+``--grid tight_grid`` adds a synthetic grid calendar (``plant.grid.GRID_CALENDARS``): the
+grid operator refuses an outage on tight days, and the line is out in planned outages
+(known two weeks ahead) and short unplanned trips. Under crews or a grid calendar the twin
+plans its washes (``twin.planner``): once the advisor says a wash is due, it books the
+allowed slot with the lowest cycle cost rate, and a line outage is a free window.
+``--planner on|off`` forces the planner either way. Calendar policies never plan; they
+retry at each step as above. Without ``--grid`` and ``--crews`` nothing changes.
+
 ``--stress NAME`` reruns the comparison with one simulator assumption pushed
 up or down (see ``STRESS``), to find where the advice stops paying. The
 calendars face the same plant and prices; the advisor is told the prices,
@@ -69,10 +77,19 @@ from turbineiq.engineering.offdesign import Ge6b03OffDesign
 from turbineiq.plant.degradation import DegradationRates
 from turbineiq.plant.field_service import ROSTERS as ROSTER_NAMES
 from turbineiq.plant.field_service import CrewRoster, roster
+from turbineiq.plant.grid import GRID_CALENDARS, grid_calendar
 from turbineiq.plant.sensors import SensorModel
-from turbineiq.plant.simulator import FILTER_TRIP, RUNNING, PlantSimulator
-from turbineiq.twin.advisor import FILTER, WASH, Economics, LossModel, MaintenanceAdvisor
+from turbineiq.plant.simulator import FILTER_TRIP, GRID_TRIP, RUNNING, PlantSimulator
+from turbineiq.twin.advisor import (
+    FILTER,
+    WASH,
+    AdvisorConfig,
+    Economics,
+    LossModel,
+    MaintenanceAdvisor,
+)
 from turbineiq.twin.estimator import HealthEstimator
+from turbineiq.twin.planner import PlannerConfig, WashPlanner
 from turbineiq.twin.site import SiteProfile
 
 STEP_H = 4
@@ -168,11 +185,17 @@ class PolicyResult:
     wash_days: list[int]
     learned_wash_effectiveness: float | None = None
     # Phase 9a crew limits (None = no roster, as before). Waits are from the first refused
-    # request to the start, over planned washes, plus a wash still waiting at the end.
+    # request to the start, over planned washes, plus a wash still waiting at the end. With
+    # the Phase 10 planner, from the advisor's "due" to the start instead.
     crews: str | None = None
     crew_refusals: int = 0
     mean_wash_wait_h: float = 0.0
     max_wash_wait_h: float = 0.0
+    # Phase 10: grid calendar (None = none, as before) and the wash planner (twin only).
+    grid: str | None = None
+    planner: bool = False
+    grid_refusals: int = 0
+    washes_in_line_outage: int = 0
 
 
 def run_policy(
@@ -183,32 +206,62 @@ def run_policy(
     site: SiteProfile | None = None,
     stress: Stress | None = None,
     crews: str | None = None,
+    grid: str | None = None,
+    planner: str = "auto",
+    planner_config: PlannerConfig | None = None,
 ) -> PolicyResult:
     """One year of one policy on this seed's plant.
 
     With a site profile, the calendar policies change the filter at the
     site's own change limit instead of the generic 20 mbar alarm, and the
     advisor uses the site's settings.
+
+    With ``planner`` "auto" the twin plans its washes (``twin.planner``) whenever crews or
+    a grid calendar limit them, "on" always, "off" never. A planned twin does not use the
+    advisor's low-load hold: the planner prices the load at each slot instead.
     """
 
     logging.disable(logging.WARNING)
     economics = Economics(**(stress.economics or {})) if stress else Economics()
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    calendar = None if grid is None else grid_calendar(grid, seed, start, days)
     sim = PlantSimulator(
-        start=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        start=start,
         step_minutes=STEP_H * 60,
         seed=seed,
         rates=plant_rates(environment, seed, site, stress),
         sensors=SensorModel(seed=seed),
         crews=None if crews is None else (CrewRoster.unlimited() if crews == "unlimited" else roster(crews, seed)),
+        grid_calendar=calendar,
     )
-    crew_refusals = 0
-    estimator = advisor = None
+    if planner not in ("auto", "on", "off"):
+        raise ValueError(f"planner must be auto, on or off, not {planner!r}")
+    constrained = calendar is not None or crews not in (None, "unlimited")
+    use_planner = policy == "twin" and (planner == "on" or (planner == "auto" and constrained))
+    crew_refusals = grid_refusals = washes_in_outage = 0
+    estimator = advisor = wash_planner = None
+    wash_due: datetime | None = None  # when the advisor said a wash was due (planner only)
+    planned_waits: list[float] = []
     if policy == "twin":
         twin_model = Ge6b03OffDesign()
         estimator = HealthEstimator(offdesign=twin_model)
         estimator.begin_baseline(BASELINE_SAMPLES)
         config = None if site is None else site.advisor_config()
-        advisor = MaintenanceAdvisor(LossModel(twin_model, economics), config)
+        if use_planner:
+            config = replace(config or AdvisorConfig(), wash_low_load_window_h=0.0)
+        loss_model = LossModel(twin_model, economics)
+        advisor = MaintenanceAdvisor(loss_model, config)
+        if use_planner:
+            wash_planner = WashPlanner(
+                loss_model,
+                replace(
+                    planner_config or PlannerConfig(),
+                    price_at_compressor_inlet=advisor.config.price_at_compressor_inlet,
+                    part_load_igv_deg=advisor.config.part_load_igv_deg,
+                ),
+                crews=sim.crews,
+                grid=calendar,
+            )
     filter_alarm = FILTER_ALARM_MBAR if site is None else site.filter_change_dp_mbar
     interval_h = int(policy.split("_")[1].rstrip("d")) * 24 if policy != "twin" else None
 
@@ -235,6 +288,7 @@ def run_policy(
         for kind in commands:
             result = sim.handle_command({"command": kind})
             crew_refusals += result.reason.startswith("no crew")
+            grid_refusals += result.reason.startswith("grid")
             if result.accepted:
                 if kind == WASH:
                     washes += 1
@@ -270,10 +324,16 @@ def run_policy(
             recommendations = advisor.update(estimate, telemetry.tags)
             if len(advisor.outcomes) > settled:
                 sim.maintenance_log.record_effectiveness(advisor.outcomes[-1].effectiveness)
+            if wash_planner is not None:
+                wash_planner.observe(sim.time, telemetry.status, telemetry.tags)
             for rec in recommendations:
+                if wash_planner is not None and rec.kind == WASH:
+                    wash_due = sim.time  # approved; the planner picks the slot
+                    continue
                 # Harness approval (see module docstring); applied next step.
                 result = sim.handle_command(rec.command)
                 crew_refusals += result.reason.startswith("no crew")
+                grid_refusals += result.reason.startswith("grid")
                 if result.accepted:
                     if rec.kind == WASH:
                         washes += 1
@@ -286,10 +346,32 @@ def run_policy(
                     advisor.on_maintenance(rec.kind, sim.time)
                 else:
                     advisor.on_decision(rec.kind, approved=False)
+            if wash_due is not None:
+                plan = wash_planner.plan(
+                    sim.time, *advisor.wash_state(sim.time), in_grid_trip=truth.status == GRID_TRIP
+                )
+                if plan is not None and plan.start == sim.time:
+                    result = sim.handle_command({"command": WASH})
+                    crew_refusals += result.reason.startswith("no crew")
+                    grid_refusals += result.reason.startswith("grid")
+                    if result.accepted:
+                        planned_waits.append((sim.time - wash_due).total_seconds() / 3600)
+                        wash_due = None
+                        washes += 1
+                        washes_in_outage += plan.in_line_outage
+                        wash_days.append(hour // 24)
+                        direct += economics.wash_direct_cost
+                        estimator.on_maintenance(WASH)
+                        advisor.on_maintenance(WASH, sim.time)
 
     waits = [e.waited_h for e in sim.maintenance_log.entries if e.kind == WASH and e.cause == "planned"]
     if WASH in sim.open_requests:  # still waiting at the end of the run
         waits.append((sim.time - sim.open_requests[WASH]).total_seconds() / 3600)
+    if wash_planner is not None:
+        # A planned wash is never refused; it waits from the advisor's "due" to its slot.
+        waits = planned_waits + (
+            [] if wash_due is None else [(sim.time - wash_due).total_seconds() / 3600]
+        )
     return PolicyResult(
         policy=policy,
         environment=environment,
@@ -309,6 +391,10 @@ def run_policy(
         crew_refusals=crew_refusals,
         mean_wash_wait_h=round(statistics.fmean(waits), 1) if waits else 0.0,
         max_wash_wait_h=max(waits, default=0.0),
+        grid=grid,
+        planner=use_planner,
+        grid_refusals=grid_refusals,
+        washes_in_line_outage=washes_in_outage,
     )
 
 
@@ -326,8 +412,8 @@ def _worker_init() -> None:
 
 
 def _run(args: tuple) -> PolicyResult:
-    *job, site, stress, crews = args
-    return run_policy(*job, site=site, stress=stress, crews=crews)
+    *job, site, stress, crews, grid, planner = args
+    return run_policy(*job, site=site, stress=stress, crews=crews, grid=grid, planner=planner)
 
 
 def summarise(results: list[PolicyResult]) -> dict:
@@ -362,6 +448,8 @@ def summarise(results: list[PolicyResult]) -> dict:
                         round(statistics.fmean(gains) - half, 0),
                         round(statistics.fmean(gains) + half, 0),
                     ],
+                    # 95 % intervals, as the research protocol asks (docs/project/RESEARCH_ROADMAP.md).
+                    **paired_intervals(gains),
                     "min_gain_usd": round(min(gains), 0),
                     "max_gain_usd": round(max(gains), 0),
                     "seeds_won": sum(g > 0 for g in gains),
@@ -372,6 +460,35 @@ def summarise(results: list[PolicyResult]) -> dict:
         rows["verdict"] = "pass" if gate and gate["mean_gain_usd"] > 0 else "FAIL"
         summary[environment] = rows
     return summary
+
+
+BOOTSTRAP_RESAMPLES = 10_000
+BOOTSTRAP_SEED = 20261214
+
+
+def paired_intervals(gains: list[float]) -> dict:
+    """95 % intervals of the mean paired gain: Student t, and a percentile bootstrap as a check on skew.
+
+    Both are None with fewer than two plants. The bootstrap uses a fixed seed, so a summary
+    is reproducible from its runs.
+    """
+
+    n = len(gains)
+    if n < 2:
+        return {"mean_gain_ci95_usd": None, "mean_gain_boot95_usd": None, "median_gain_usd": None}
+    from scipy.stats import t
+
+    mean = statistics.fmean(gains)
+    half = float(t.ppf(0.975, n - 1)) * statistics.stdev(gains) / n**0.5
+    rng = np.random.default_rng(BOOTSTRAP_SEED)
+    values = np.asarray(gains, dtype=float)
+    means = values[rng.integers(0, n, size=(BOOTSTRAP_RESAMPLES, n))].mean(axis=1)
+    low, high = np.percentile(means, [2.5, 97.5])
+    return {
+        "mean_gain_ci95_usd": [round(mean - half, 0), round(mean + half, 0)],
+        "mean_gain_boot95_usd": [round(float(low), 0), round(float(high), 0)],
+        "median_gain_usd": round(statistics.median(gains), 0),
+    }
 
 
 def _t90(n: int) -> float:
@@ -411,7 +528,21 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="limit job starts to a synthetic crew roster (Phase 9a); default: no limit",
     )
+    parser.add_argument(
+        "--grid",
+        choices=sorted(GRID_CALENDARS),
+        default=None,
+        help="synthetic grid calendar: outages refused on tight days, line outages (Phase 10)",
+    )
+    parser.add_argument(
+        "--planner",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help="twin wash planner: auto = only when crews or a grid calendar limit washes",
+    )
     args = parser.parse_args(argv)
+    if args.grid == "none":
+        args.grid = None
     site = SiteProfile.load(args.site) if args.site else None
     stress = STRESS[args.stress] if args.stress else None
     args.out.mkdir(parents=True, exist_ok=True)
@@ -420,7 +551,11 @@ def main(argv: list[str] | None = None) -> None:
     # Resume: runs already in runs.jsonl are not repeated.
     results = [PolicyResult(**json.loads(line)) for line in _lines(log)]
     # A run with a different crew roster is a different run.
-    done = {(r.policy, r.environment, r.days, r.seed) for r in results if r.crews == args.crews}
+    done = {
+        (r.policy, r.environment, r.days, r.seed)
+        for r in results
+        if r.crews == args.crews and r.grid == args.grid and _planner_matches(r, args)
+    }
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     # Twin runs take about four times longer; start them first.
     every = [(p, e, args.days, s) for p in POLICIES for s in seeds for e in args.environments]
@@ -428,12 +563,17 @@ def main(argv: list[str] | None = None) -> None:
         print(f"site profile: {site.name}", flush=True)
     if args.crews is not None:
         print(f"crews: {args.crews}", flush=True)
+    if args.grid is not None:
+        print(f"grid calendar: {args.grid}", flush=True)
     if stress is not None:
         print(f"stress: {args.stress}: {stress.description}", flush=True)
     jobs = [job for job in every if job not in done]
     print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers, initializer=_worker_init) as pool:
-        futures = [pool.submit(_run, (*job, site, stress, args.crews)) for job in jobs]
+        futures = [
+            pool.submit(_run, (*job, site, stress, args.crews, args.grid, args.planner))
+            for job in jobs
+        ]
         for future in as_completed(futures):
             result = future.result()
             results.append(result)
@@ -452,6 +592,8 @@ def main(argv: list[str] | None = None) -> None:
         and r.seed in seeds
         and r.environment in args.environments
         and r.crews == args.crews
+        and r.grid == args.grid
+        and _planner_matches(r, args)
     ]
     summary = summarise(wanted)
     for environment, rows in summary.items():
@@ -465,6 +607,14 @@ def main(argv: list[str] | None = None) -> None:
                 )
         print(f"{environment}: {rows['verdict']}")
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+
+
+def _planner_matches(result: PolicyResult, args) -> bool:
+    """Is this stored run one the current planner setting would produce?"""
+
+    if result.policy != "twin" or args.planner == "auto":
+        return True
+    return result.planner == (args.planner == "on")
 
 
 def _lines(path: Path) -> list[str]:

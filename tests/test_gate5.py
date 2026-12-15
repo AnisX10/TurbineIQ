@@ -65,3 +65,18 @@ def test_stress_keeps_the_seed_plant_and_moves_one_assumption() -> None:
     assert 0.30 <= poor.wash_residual_fraction <= 0.50
     assert poor.fouling_time_constant_h == base.fouling_time_constant_h
     assert plant_rates("constant", 7, stress=STRESS["base"]) == base
+
+
+def test_paired_intervals_are_95_percent_and_reproducible() -> None:
+    from turbineiq.validation.gate5 import paired_intervals
+
+    gains = [10.0, -5.0, 20.0, 3.0, 8.0]
+    out = paired_intervals(gains)
+    low, high = out["mean_gain_ci95_usd"]
+    # mean 7.2, sd 9.20, t(0.975, 4) = 2.776: half-width 11.4
+    assert (low, high) == (-4.0, 19.0)
+    b_low, b_high = out["mean_gain_boot95_usd"]
+    assert low <= b_low < 7.2 < b_high <= high  # bootstrap is narrower here
+    assert out == paired_intervals(gains)  # fixed seed
+    assert out["median_gain_usd"] == 8.0
+    assert paired_intervals([1.0])["mean_gain_ci95_usd"] is None

@@ -301,6 +301,16 @@ class MaintenanceAdvisor:
             if entry.kind == WASH and entry.effectiveness is not None:
                 self.effectiveness = (1 - rate) * self.effectiveness + rate * entry.effectiveness
 
+    def wash_state(self, time: datetime) -> tuple[float, float, float]:
+        """For a wash planner: the smoothed loss rate (USD/h), hours since the last wash, and
+        the loss since then (USD), as of the last update."""
+
+        return (
+            float(self.last_figures.get("wash_loss_rate_usd_h", 0.0)),
+            self._wash.hours(time),
+            self._wash.integral,
+        )
+
     def on_decision(self, kind: str, approved: bool) -> None:
         if not approved:
             self._pending.discard(kind)

@@ -2,6 +2,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 
 import pytest
+from conftest_helpers import same_record
 
 from turbineiq.plant.field_service import (
     APPROVED,
@@ -158,8 +159,8 @@ def test_unlimited_crews_change_nothing():
             assert plain.handle_command({"command": "offline_wash"}).accepted
             assert unlimited.handle_command({"command": "offline_wash"}).accepted
         a, b = plain.step(), unlimited.step()
-        assert a[0].to_message() == b[0].to_message()
-        assert a[1].to_dict() == b[1].to_dict()
+        assert same_record(a[0].to_message(), b[0].to_message())
+        assert same_record(a[1].to_dict(), b[1].to_dict())
     assert plain.maintenance_log.entries[0].crew == "unlimited"
 
 

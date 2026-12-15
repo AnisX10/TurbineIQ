@@ -77,3 +77,9 @@ Read this before using any grid result in the thesis.
 What this is good for: training scenarios where grid events change what the operator should do (ride-through versus
 action, opportunistic maintenance during an outage), and later, planning that takes grid events into account. It is
 not a basis for any claim about frequency response performance.
+
+## Grid calendar (Phase 10)
+
+For planning studies the simulator can also take a synthetic grid calendar: planned line outages, days when the grid
+operator refuses an outage of the unit, and unplanned line trips. It drives `line_open` from the calendar and refuses
+maintenance on tight days. See [WASH_PLANNER.md](WASH_PLANNER.md). Without a calendar nothing changes.
