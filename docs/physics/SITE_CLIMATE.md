@@ -83,4 +83,22 @@ drives both the filter and the compressor, because the same dust does both.
 
 ## First look
 
-FIRST_LOOK_PLACEHOLDER
+One plant, so an illustration rather than a result: development seed 101, daily cycle, one year, no crew or grid
+limits, generic filter (no site profile). Run on 2026-12-15 with `gate5 --days 365 --seeds 1 --first-seed 101
+--environments daily_cycle [--climate hassi_rmel]`.
+
+| | Generic site | Hassi R'Mel |
+|---|---|---|
+| Energy, twin (MWh) | 296,246 | 286,097 (−3.4 %) |
+| Net margin, twin (USD) | 4,738,198 | 4,675,563 |
+| Net margin, 30-day calendar (USD) | 4,673,801 | 4,609,242 |
+| Net margin, 60-day calendar (USD) | 4,727,877 | 4,666,470 |
+| Twin − 30-day calendar (USD) | +64,397 | +66,321 |
+| Twin − 60-day calendar (USD) | +10,321 | +9,093 |
+| Twin wash days | 64, 139, 211, 293 | 63, 140, 219, 293 |
+| Filter changes, trips (all policies) | 3, 0 | 3, 0 |
+
+The site costs about 3 % of the year's energy, mostly through the thinner air. The twin's lead over both calendars
+barely moves. With the year's dust held equal, moving it into spring shifts the twin's washes by a few days, not by
+weeks. Whether that holds across plants is for the site case on test seeds 2001 to 2010 (research roadmap,
+sensitivity).
