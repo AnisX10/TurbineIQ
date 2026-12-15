@@ -273,9 +273,18 @@ class GridCalendar:
         """May the unit be taken off line for ``hours`` from ``start``?
 
         With ``known_at``, only the windows announced by then count (what a planner can see).
+        A job that starts inside a line outage is always allowed: the unit is off line anyway,
+        so the grid loses nothing, even on a day it has asked to keep units on.
         """
 
         end = start + timedelta(hours=hours)
+        if any(
+            w.kind == LINE_OUTAGE
+            and w.start <= start < w.end
+            and (known_at is None or w.known_at(known_at))
+            for w in self.windows
+        ):
+            return True
         return not any(
             w.kind == NO_OUTAGE
             and w.overlaps(start, end)
