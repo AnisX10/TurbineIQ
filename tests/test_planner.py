@@ -209,3 +209,20 @@ def test_gate5_uses_the_planner_only_under_constraints():
     assert twin.planner and twin.grid == "tight_grid" and twin.crews == "day_crew"
     plain = run_policy("twin", "constant", days=2, seed=101)
     assert not plain.planner
+
+
+def test_a_line_outage_overrides_a_no_outage_day():
+    """The grid's own line work on a tight day: the unit is off anyway, so a wash is allowed."""
+
+    tight = GridWindow(NO_OUTAGE, MONDAY, MONDAY + timedelta(days=1), 24.0)
+    line = GridWindow(LINE_OUTAGE, MONDAY + timedelta(hours=8), MONDAY + timedelta(hours=20), 14 * 24)
+    calendar = GridCalendar((tight, line))
+    assert calendar.outage_allowed(MONDAY + timedelta(hours=8), 8.0)
+    assert not calendar.outage_allowed(MONDAY + timedelta(hours=4), 8.0)
+    planner = _planner(crews=DAY_CREW, grid=calendar)
+    plan = planner.plan(MONDAY, loss_rate=50.0)
+    assert plan.start == MONDAY + timedelta(hours=8) and plan.in_line_outage
+    sim = PlantSimulator(start=MONDAY + timedelta(hours=4), step_minutes=240, grid_calendar=calendar)
+    assert not sim.handle_command({"command": "offline_wash"}).accepted
+    sim.step()  # 08:00
+    assert sim.handle_command({"command": "offline_wash"}).accepted
