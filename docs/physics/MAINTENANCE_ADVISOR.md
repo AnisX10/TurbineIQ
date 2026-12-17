@@ -59,6 +59,11 @@ real unit.
    effectiveness (starting at 0.9, with a 50 % learning rate). Whatever the
    wash did not recover becomes the new reference, so the next cycle counts
    only new fouling.
+5. **Compressor cost of a filter change (optional).** With
+   `AdvisorConfig.filter_penetration` set, the filter's action cost also
+   counts the extra compressor fouling a fresh filter lets through before
+   the next wash. Off by default. See
+   [FILTER_PENETRATION.md](FILTER_PENETRATION.md).
 
 The advisor never acts on its own. It does not raise a second
 recommendation of the same kind while one is open. A rejected recommendation

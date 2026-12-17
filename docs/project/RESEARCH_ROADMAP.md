@@ -194,9 +194,10 @@ protocol.
 
 **11b. Hybrid extension (later, proposed).** Four steps, each usable on its own:
 
-1. *Filter change and wash as one decision (small).* The advisor prices the compressor fouling a filter change brings
-   when the penetration factor is on, so it can hold a filter change or pair it with a wash. Advisor change and tests
-   only.
+1. *Filter change and wash as one decision (small; done as an option).* The advisor prices the compressor fouling a
+   filter change brings before the next wash, when `AdvisorConfig.filter_penetration` is set, so the cost rule holds
+   back filter changes mid-cycle and tends to put them next to a wash ([FILTER_PENETRATION.md](../physics/FILTER_PENETRATION.md)).
+   Off by default and not used by the protocol.
 2. *PV-driven inlet cooling.* Solar output peaks in the same hours that hot air costs the turbine the most. Size a PV
    field and chiller against the output recovered, with the inlet-cooling model the real-data check already uses.
 3. *Mirror or panel soiling from the same dust days.* Add one soiling state per solar field, driven by `plant.dust`,
