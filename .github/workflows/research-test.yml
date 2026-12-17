@@ -1,0 +1,111 @@
+name: Research test run
+
+# The test half of the research protocol (docs/project/RESEARCH_ROADMAP.md): test seeds
+# 2001-2030, constraint sets C0, C1 and C2, plus the sensitivity cases, with the settings
+# frozen by the tuning run (docs/validation/research/tuning/tuning.json). The summary job
+# applies the decision rules and commits docs/validation/research/test/.
+#
+# Runs by hand (workflow_dispatch, once this file is on the default branch), or on a push
+# whose head commit message contains "[test-run]". The results commit has no marker, so
+# it does not start another run. Launch it only on the person's go-ahead.
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-svxh49]
+
+permissions:
+  contents: write
+
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[test-run]')
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      expected: ${{ steps.plan.outputs.expected }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - id: plan
+        run: |
+          tuning=docs/validation/research/tuning/tuning.json
+          test -f "$tuning" || { echo "no frozen tuning choices at $tuning: run the tuning first"; exit 1; }
+          echo "matrix=$(python -m turbineiq.validation.research_test plan "$tuning")" >> "$GITHUB_OUTPUT"
+          echo "expected=$(python -m turbineiq.validation.research_test plan "$tuning" --count)" >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: plan
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - name: gate 5
+        run: >
+          python -W ignore -m turbineiq.validation.gate5 --workers 4
+          --first-seed ${{ matrix.first_seed }} --seeds ${{ matrix.seeds }}
+          --environments ${{ matrix.environment }}
+          --policies ${{ matrix.policies }}
+          --site docs/validation/gate5-site/site.json
+          ${{ matrix.crews && format('--crews {0}', matrix.crews) || '' }}
+          ${{ matrix.grid && format('--grid {0}', matrix.grid) || '' }}
+          ${{ matrix.stress && format('--stress {0}', matrix.stress) || '' }}
+          ${{ matrix.climate && format('--climate {0}', matrix.climate) || '' }}
+          ${{ matrix.horizon_h && format('--planner-horizon-h {0}', matrix.horizon_h) || '' }}
+          --out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: out/runs.jsonl
+
+  summary:
+    needs: [plan, run]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Decide and commit the results
+        run: |
+          out=docs/validation/research/test
+          got=$(cat parts/*/runs.jsonl | grep -c . || true)
+          echo "runs: $got of ${{ needs.plan.outputs.expected }}"
+          mkdir -p "$out"
+          python -W ignore -m turbineiq.validation.research_test report parts \
+            --tuning docs/validation/research/tuning/tuning.json --out "$out" | tee "$out/decisions.txt"
+          {
+            echo "Research protocol, test run (seeds 2001-2030; sensitivity 2001-2010)"
+            echo "commit: $GITHUB_SHA"
+            echo "runs: $got of ${{ needs.plan.outputs.expected }} expected"
+            echo "runner: GitHub Actions ubuntu-latest, Python 3.12, 4 workers per job"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > "$out/ENV.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$out"
+          git commit -m "Research test run: results and decisions ($got of ${{ needs.plan.outputs.expected }} runs)"
+          git push origin HEAD:${GITHUB_REF_NAME}
+          test "$got" -eq "${{ needs.plan.outputs.expected }}" || { echo "missing runs: rerun the failed jobs"; exit 1; }

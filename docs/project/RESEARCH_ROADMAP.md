@@ -159,6 +159,10 @@ The tuning run is `.github/workflows/research-tuning.yml` (15 jobs: calendars pe
 planner look-ahead per load pattern and setting via `gate5 --planner-horizon-h`). Its summary job writes
 `docs/validation/research/tuning/` with `tuning.json`, the choices made by `python -m turbineiq.validation.tuning`.
 
+The test run is `.github/workflows/research-test.yml`: `python -m turbineiq.validation.research_test plan` turns
+`tuning.json` into 72 jobs (1,710 runs), and its `report` step applies the decision rules of section 5 and writes
+`docs/validation/research/test/` (`decisions.json`, one `summary.json` per group).
+
 Conduct: the tuning run finishes and its choices are written into this file before the test run starts. A crashed
 run is rerun with the same seed. A bug found after the test run is fixed, documented, and all test runs are repeated;
 both results are reported. Raw results are committed as on main: `summary.json`, `runs.jsonl`, `ENV.txt`.
