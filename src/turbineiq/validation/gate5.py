@@ -51,6 +51,18 @@ allowed slot with the lowest cycle cost rate, and a line outage is a free window
 ``--planner on|off`` forces the planner either way. Calendar policies never plan; they
 retry at each step as above. Without ``--grid`` and ``--crews`` nothing changes.
 
+``--climate hassi_rmel`` (Phase 11) runs the unit in a real site's climate
+(``plant.site_climate``): ambient temperature and pressure fitted to station reports, and
+dust days drawn from the site's monthly dust frequency. Dust days speed up filter loading
+and compressor fouling together; over a year the dust is the same amount as without it.
+Without ``--climate`` (or with ``generic``) nothing changes.
+
+``--policies`` picks what to run: ``twin`` and ``calendar_<N>d`` for each candidate interval of
+the research protocol (20, 30, 45, 60, 90 and 120 days). With more than one calendar, the
+summary also ranks the calendars (``best_calendar``: on the tuning seeds this is the protocol's
+``calendar_tuned``) and compares the twin with the hindsight calendar, the best interval for
+each plant chosen after the fact. The default (twin, 30 and 60 days) is the run as before.
+
 ``--stress NAME`` reruns the comparison with one simulator assumption pushed
 up or down (see ``STRESS``), to find where the advice stops paying. The
 calendars face the same plant and prices; the advisor is told the prices,
@@ -80,6 +92,7 @@ from turbineiq.plant.field_service import CrewRoster, roster
 from turbineiq.plant.grid import GRID_CALENDARS, grid_calendar
 from turbineiq.plant.sensors import SensorModel
 from turbineiq.plant.simulator import FILTER_TRIP, GRID_TRIP, RUNNING, PlantSimulator
+from turbineiq.plant.site_climate import SITE_CLIMATES, site_climate
 from turbineiq.twin.advisor import (
     FILTER,
     WASH,
@@ -96,7 +109,11 @@ STEP_H = 4
 BASELINE_SAMPLES = 12  # 48 h at 4 h steps
 FILTER_ALARM_MBAR = 20.0
 ENVIRONMENTS = ("constant", "dust_season", "daily_cycle")
-POLICIES = ("twin", "calendar_30d", "calendar_60d")
+POLICIES = ("twin", "calendar_30d", "calendar_60d")  # the default run, as before Phase 10
+# Candidate calendar intervals of the research protocol (docs/project/RESEARCH_ROADMAP.md).
+CALENDAR_INTERVALS_D = (20, 30, 45, 60, 90, 120)
+CALENDAR_POLICIES = tuple(f"calendar_{days}d" for days in CALENDAR_INTERVALS_D)
+KNOWN_POLICIES = ("twin", *CALENDAR_POLICIES)
 PART_LOAD_MW = 30.0
 # Samples (by the hour their 4 h interval ends) run at part load in daily_cycle.
 PART_LOAD_END_HOURS = (0, 4, 8)
@@ -196,6 +213,10 @@ class PolicyResult:
     planner: bool = False
     grid_refusals: int = 0
     washes_in_line_outage: int = 0
+    # Phase 11: a named site climate (None = the generic ambient, no dust days, as before).
+    climate: str | None = None
+    # The planner's look-ahead when the twin planned (None otherwise).
+    planner_horizon_h: float | None = None
 
 
 def run_policy(
@@ -209,6 +230,7 @@ def run_policy(
     grid: str | None = None,
     planner: str = "auto",
     planner_config: PlannerConfig | None = None,
+    climate: str | None = None,
 ) -> PolicyResult:
     """One year of one policy on this seed's plant.
 
@@ -225,6 +247,7 @@ def run_policy(
     economics = Economics(**(stress.economics or {})) if stress else Economics()
     start = datetime(2026, 1, 1, tzinfo=timezone.utc)
     calendar = None if grid is None else grid_calendar(grid, seed, start, days)
+    place = None if climate is None else site_climate(climate)
     sim = PlantSimulator(
         start=start,
         step_minutes=STEP_H * 60,
@@ -233,6 +256,11 @@ def run_policy(
         sensors=SensorModel(seed=seed),
         crews=None if crews is None else (CrewRoster.unlimited() if crews == "unlimited" else roster(crews, seed)),
         grid_calendar=calendar,
+        **(
+            {}
+            if place is None
+            else {"ambient": place.ambient, "dust": place.dust_calendar(seed, start, days)}
+        ),
     )
     if planner not in ("auto", "on", "off"):
         raise ValueError(f"planner must be auto, on or off, not {planner!r}")
@@ -395,6 +423,8 @@ def run_policy(
         planner=use_planner,
         grid_refusals=grid_refusals,
         washes_in_line_outage=washes_in_outage,
+        climate=climate,
+        planner_horizon_h=(planner_config or PlannerConfig()).horizon_h if use_planner else None,
     )
 
 
@@ -412,21 +442,43 @@ def _worker_init() -> None:
 
 
 def _run(args: tuple) -> PolicyResult:
-    *job, site, stress, crews, grid, planner = args
-    return run_policy(*job, site=site, stress=stress, crews=crews, grid=grid, planner=planner)
+    *job, site, stress, crews, grid, planner, climate, horizon_h = args
+    return run_policy(
+        *job,
+        site=site,
+        stress=stress,
+        crews=crews,
+        grid=grid,
+        planner=planner,
+        climate=climate,
+        planner_config=None if horizon_h is None else PlannerConfig(horizon_h=horizon_h),
+    )
+
+
+def _interval_days(policy: str) -> int:
+    return int(policy.split("_")[1].rstrip("d"))
+
+
+def calendar_policies_in(results: list[PolicyResult]) -> list[str]:
+    """Calendar policies present in the results, shortest interval first."""
+
+    return sorted({r.policy for r in results if r.policy != "twin"}, key=_interval_days)
 
 
 def summarise(results: list[PolicyResult]) -> dict:
-    """Paired twin-minus-calendar gains per environment."""
+    """Per environment: paired twin-minus-calendar gains against every calendar run, and,
+    when more than one calendar interval was run, the calendar ranking and the hindsight
+    calendar (the best interval for each plant, chosen after the fact)."""
 
     by_key = {(r.policy, r.environment, r.seed): r for r in results}
+    calendars = calendar_policies_in(results)
     summary = {}
     for environment in ENVIRONMENTS:
         seeds = sorted({r.seed for r in results if r.environment == environment})
         if not seeds:
             continue
         rows = {}
-        for reference in ("calendar_30d", "calendar_60d"):
+        for reference in calendars:
             gains = [
                 by_key["twin", environment, s].net_margin_usd
                 - by_key[reference, environment, s].net_margin_usd
@@ -434,32 +486,65 @@ def summarise(results: list[PolicyResult]) -> dict:
                 if ("twin", environment, s) in by_key and (reference, environment, s) in by_key
             ]
             if gains:
-                half = (
-                    _t90(len(gains)) * statistics.stdev(gains) / len(gains) ** 0.5
-                    if len(gains) > 1
-                    else None
-                )
-                rows[reference] = {
-                    "mean_gain_usd": round(statistics.fmean(gains), 0),
-                    # 90 % interval of the mean gain (Student t over seeds).
-                    "mean_gain_ci90_usd": None
-                    if half is None
-                    else [
-                        round(statistics.fmean(gains) - half, 0),
-                        round(statistics.fmean(gains) + half, 0),
-                    ],
-                    # 95 % intervals, as the research protocol asks (docs/project/RESEARCH_ROADMAP.md).
-                    **paired_intervals(gains),
-                    "min_gain_usd": round(min(gains), 0),
-                    "max_gain_usd": round(max(gains), 0),
-                    "seeds_won": sum(g > 0 for g in gains),
-                    "seeds": len(gains),
-                    "gains_usd": gains,
-                }
+                rows[reference] = _gain_row(gains)
+        if len(calendars) > 1:
+            rows.update(_calendar_ranking(by_key, environment, seeds, calendars))
         gate = rows.get("calendar_30d")
         rows["verdict"] = "pass" if gate and gate["mean_gain_usd"] > 0 else "FAIL"
         summary[environment] = rows
     return summary
+
+
+def _calendar_ranking(by_key, environment, seeds, calendars) -> dict:
+    """The tuning choice and the hindsight reference, over plants that ran every interval."""
+
+    full = [s for s in seeds if all((c, environment, s) in by_key for c in calendars)]
+    if not full:
+        return {}
+    means = {
+        c: statistics.fmean(by_key[c, environment, s].net_margin_usd for s in full)
+        for c in calendars
+    }
+    best = max(calendars, key=lambda c: (means[c], -_interval_days(c)))  # tie: shorter
+    out = {
+        "calendar_means_usd": {c: round(m, 0) for c, m in means.items()},
+        "calendar_seeds": len(full),
+        # The protocol's calendar_tuned: chosen on the tuning seeds, then frozen for the test.
+        "best_calendar": best,
+    }
+    hindsight = {
+        s: max(calendars, key=lambda c, s=s: by_key[c, environment, s].net_margin_usd)
+        for s in full
+    }
+    gains = [
+        by_key["twin", environment, s].net_margin_usd
+        - by_key[hindsight[s], environment, s].net_margin_usd
+        for s in full
+        if ("twin", environment, s) in by_key
+    ]
+    if gains:
+        out["hindsight"] = {
+            **_gain_row(gains),
+            "interval_by_seed": {str(s): hindsight[s] for s in full},
+        }
+    return out
+
+
+def _gain_row(gains: list[float]) -> dict:
+    half = _t90(len(gains)) * statistics.stdev(gains) / len(gains) ** 0.5 if len(gains) > 1 else None
+    mean = statistics.fmean(gains)
+    return {
+        "mean_gain_usd": round(mean, 0),
+        # 90 % interval of the mean gain (Student t over seeds).
+        "mean_gain_ci90_usd": None if half is None else [round(mean - half, 0), round(mean + half, 0)],
+        # 95 % intervals, as the research protocol asks (docs/project/RESEARCH_ROADMAP.md).
+        **paired_intervals(gains),
+        "min_gain_usd": round(min(gains), 0),
+        "max_gain_usd": round(max(gains), 0),
+        "seeds_won": sum(g > 0 for g in gains),
+        "seeds": len(gains),
+        "gains_usd": gains,
+    }
 
 
 BOOTSTRAP_RESAMPLES = 10_000
@@ -540,9 +625,32 @@ def main(argv: list[str] | None = None) -> None:
         default="auto",
         help="twin wash planner: auto = only when crews or a grid calendar limit washes",
     )
+    parser.add_argument(
+        "--policies",
+        nargs="+",
+        choices=KNOWN_POLICIES,
+        default=list(POLICIES),
+        help="policies to run: twin and calendar_<N>d for N in "
+        + ", ".join(map(str, CALENDAR_INTERVALS_D))
+        + " (default: twin, calendar_30d, calendar_60d)",
+    )
+    parser.add_argument(
+        "--planner-horizon-h",
+        type=float,
+        default=None,
+        help="the wash planner's look-ahead in hours (default 96); the protocol tunes 48, 96, 168",
+    )
+    parser.add_argument(
+        "--climate",
+        choices=sorted(SITE_CLIMATES),
+        default=None,
+        help="site climate: ambient, pressure and dust days of a real place (Phase 11)",
+    )
     args = parser.parse_args(argv)
     if args.grid == "none":
         args.grid = None
+    if args.climate == "generic":
+        args.climate = None
     site = SiteProfile.load(args.site) if args.site else None
     stress = STRESS[args.stress] if args.stress else None
     args.out.mkdir(parents=True, exist_ok=True)
@@ -554,24 +662,41 @@ def main(argv: list[str] | None = None) -> None:
     done = {
         (r.policy, r.environment, r.days, r.seed)
         for r in results
-        if r.crews == args.crews and r.grid == args.grid and _planner_matches(r, args)
+        if r.crews == args.crews
+        and r.grid == args.grid
+        and r.climate == args.climate
+        and _planner_matches(r, args)
     }
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     # Twin runs take about four times longer; start them first.
-    every = [(p, e, args.days, s) for p in POLICIES for s in seeds for e in args.environments]
+    every = [(p, e, args.days, s) for p in args.policies for s in seeds for e in args.environments]
     if site is not None:
         print(f"site profile: {site.name}", flush=True)
     if args.crews is not None:
         print(f"crews: {args.crews}", flush=True)
     if args.grid is not None:
         print(f"grid calendar: {args.grid}", flush=True)
+    if args.climate is not None:
+        print(f"site climate: {args.climate}", flush=True)
     if stress is not None:
         print(f"stress: {args.stress}: {stress.description}", flush=True)
     jobs = [job for job in every if job not in done]
     print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers, initializer=_worker_init) as pool:
         futures = [
-            pool.submit(_run, (*job, site, stress, args.crews, args.grid, args.planner))
+            pool.submit(
+                _run,
+                (
+                    *job,
+                    site,
+                    stress,
+                    args.crews,
+                    args.grid,
+                    args.planner,
+                    args.climate,
+                    args.planner_horizon_h,
+                ),
+            )
             for job in jobs
         ]
         for future in as_completed(futures):
@@ -591,13 +716,15 @@ def main(argv: list[str] | None = None) -> None:
         if r.days == args.days
         and r.seed in seeds
         and r.environment in args.environments
+        and r.policy in args.policies
         and r.crews == args.crews
         and r.grid == args.grid
+        and r.climate == args.climate
         and _planner_matches(r, args)
     ]
     summary = summarise(wanted)
     for environment, rows in summary.items():
-        for reference in ("calendar_30d", "calendar_60d"):
+        for reference in calendar_policies_in(wanted):
             r = rows.get(reference)
             if r:
                 print(
@@ -605,6 +732,11 @@ def main(argv: list[str] | None = None) -> None:
                     f"range {r['min_gain_usd']:+,.0f} to {r['max_gain_usd']:+,.0f}, "
                     f"won {r['seeds_won']}/{r['seeds']}"
                 )
+        if "best_calendar" in rows:
+            print(f"{environment}: best calendar over {rows['calendar_seeds']} plants: {rows['best_calendar']}")
+        h = rows.get("hindsight")
+        if h:
+            print(f"{environment}: twin - hindsight calendar: mean {h['mean_gain_usd']:+,.0f} USD")
         print(f"{environment}: {rows['verdict']}")
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
 
@@ -612,7 +744,12 @@ def main(argv: list[str] | None = None) -> None:
 def _planner_matches(result: PolicyResult, args) -> bool:
     """Is this stored run one the current planner setting would produce?"""
 
-    if result.policy != "twin" or args.planner == "auto":
+    if result.policy != "twin":
+        return True
+    wanted_h = getattr(args, "planner_horizon_h", None)
+    if result.planner and (result.planner_horizon_h or 96.0) != (wanted_h or 96.0):
+        return False
+    if args.planner == "auto":
         return True
     return result.planner == (args.planner == "on")
 

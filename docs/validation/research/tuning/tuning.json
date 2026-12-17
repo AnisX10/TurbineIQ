@@ -1,0 +1,125 @@
+{
+ "constant": {
+  "calendar_tuned": {
+   "C1": {
+    "best": "calendar_30d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 6138804.0,
+     "calendar_30d": 6203978.0,
+     "calendar_45d": 6201610.0,
+     "calendar_60d": 6196156.0,
+     "calendar_90d": 6158210.0,
+     "calendar_120d": 6128987.0
+    }
+   },
+   "C0": {
+    "best": "calendar_45d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 6110579.0,
+     "calendar_30d": 6179516.0,
+     "calendar_45d": 6196718.0,
+     "calendar_60d": 6187610.0,
+     "calendar_90d": 6157689.0,
+     "calendar_120d": 6130822.0
+    }
+   },
+   "C2": {
+    "best": "calendar_30d",
+    "note": "C2 uses the C1 interval"
+   }
+  },
+  "planner_horizon_h": {
+   "best": 96.0,
+   "seeds": 10,
+   "means_usd": {
+    "168.0": 6212017.0,
+    "48.0": 6212017.0,
+    "96.0": 6212017.0
+   }
+  }
+ },
+ "daily_cycle": {
+  "calendar_tuned": {
+   "C1": {
+    "best": "calendar_60d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 4757585.0,
+     "calendar_30d": 4849819.0,
+     "calendar_45d": 4878662.0,
+     "calendar_60d": 4896443.0,
+     "calendar_90d": 4890745.0,
+     "calendar_120d": 4884308.0
+    }
+   },
+   "C0": {
+    "best": "calendar_60d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 4772821.0,
+     "calendar_30d": 4853453.0,
+     "calendar_45d": 4891371.0,
+     "calendar_60d": 4900945.0,
+     "calendar_90d": 4898629.0,
+     "calendar_120d": 4891695.0
+    }
+   },
+   "C2": {
+    "best": "calendar_60d",
+    "note": "C2 uses the C1 interval"
+   }
+  },
+  "planner_horizon_h": {
+   "best": 96.0,
+   "seeds": 10,
+   "means_usd": {
+    "168.0": 4906069.0,
+    "48.0": 4906069.0,
+    "96.0": 4906069.0
+   }
+  }
+ },
+ "dust_season": {
+  "calendar_tuned": {
+   "C1": {
+    "best": "calendar_30d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 6067882.0,
+     "calendar_30d": 6129075.0,
+     "calendar_45d": 6124951.0,
+     "calendar_60d": 6120530.0,
+     "calendar_90d": 6089869.0,
+     "calendar_120d": 6064420.0
+    }
+   },
+   "C0": {
+    "best": "calendar_45d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 6040590.0,
+     "calendar_30d": 6104883.0,
+     "calendar_45d": 6119609.0,
+     "calendar_60d": 6111479.0,
+     "calendar_90d": 6088849.0,
+     "calendar_120d": 6065843.0
+    }
+   },
+   "C2": {
+    "best": "calendar_30d",
+    "note": "C2 uses the C1 interval"
+   }
+  },
+  "planner_horizon_h": {
+   "best": 96.0,
+   "seeds": 10,
+   "means_usd": {
+    "168.0": 6128689.0,
+    "48.0": 6128689.0,
+    "96.0": 6128689.0
+   }
+  }
+ }
+}

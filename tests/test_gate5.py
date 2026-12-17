@@ -80,3 +80,73 @@ def test_paired_intervals_are_95_percent_and_reproducible() -> None:
     assert out == paired_intervals(gains)  # fixed seed
     assert out["median_gain_usd"] == 8.0
     assert paired_intervals([1.0])["mean_gain_ci95_usd"] is None
+
+
+def test_climate_option_runs_and_is_recorded() -> None:
+    from turbineiq.validation.gate5 import run_policy
+
+    result = run_policy("calendar_30d", "constant", days=3, seed=101, climate="hassi_rmel")
+    assert result.climate == "hassi_rmel"
+    assert result.energy_mwh > 0
+    plain = run_policy("calendar_30d", "constant", days=3, seed=101)
+    assert plain.climate is None
+    assert result.energy_mwh < plain.energy_mwh  # thinner air at 794 m
+
+
+def test_summary_ranks_calendars_and_compares_with_hindsight() -> None:
+    results = [
+        _result("twin", 1, 100.0),
+        _result("calendar_20d", 1, 80.0),
+        _result("calendar_45d", 1, 95.0),
+        _result("calendar_120d", 1, 70.0),
+        _result("twin", 2, 100.0),
+        _result("calendar_20d", 2, 104.0),
+        _result("calendar_45d", 2, 90.0),
+        _result("calendar_120d", 2, 60.0),
+    ]
+    summary = summarise(results)["constant"]
+    assert summary["calendar_45d"]["gains_usd"] == [5.0, 10.0]
+    # Means: 20 d 92, 45 d 92.5, 120 d 65 -> 45 d is the tuned choice.
+    assert summary["best_calendar"] == "calendar_45d"
+    assert summary["calendar_seeds"] == 2
+    hindsight = summary["hindsight"]
+    assert hindsight["interval_by_seed"] == {"1": "calendar_45d", "2": "calendar_20d"}
+    assert hindsight["gains_usd"] == [5.0, -4.0]
+    assert summary["verdict"] == "FAIL"  # no 30-day calendar: the gate has no reference
+
+
+def test_tie_between_calendars_picks_the_shorter_interval() -> None:
+    results = [_result("calendar_90d", 1, 50.0), _result("calendar_30d", 1, 50.0)]
+    assert summarise(results)["constant"]["best_calendar"] == "calendar_30d"
+
+
+def test_policies_option_knows_every_candidate_interval() -> None:
+    from turbineiq.validation.gate5 import CALENDAR_INTERVALS_D, KNOWN_POLICIES, POLICIES
+
+    assert CALENDAR_INTERVALS_D == (20, 30, 45, 60, 90, 120)
+    assert set(POLICIES) <= set(KNOWN_POLICIES)
+    assert "calendar_120d" in KNOWN_POLICIES
+
+
+def test_tuning_picks_calendar_per_constraint_and_planner_horizon() -> None:
+    from dataclasses import replace
+
+    from turbineiq.validation.tuning import choose
+
+    def r(policy, seed, margin, crews=None, horizon=None):
+        base = _result(policy, seed, margin, "daily_cycle")
+        planner = policy == "twin" and horizon is not None
+        return replace(base, crews=crews, planner=planner, planner_horizon_h=horizon)
+
+    results = [
+        r("calendar_30d", 1, 10.0), r("calendar_45d", 1, 12.0),
+        r("calendar_30d", 2, 10.0), r("calendar_45d", 2, 9.0),
+        r("calendar_30d", 1, 5.0, "day_crew"), r("calendar_60d", 1, 7.0, "day_crew"),
+        r("twin", 1, 20.0, "day_crew", 48.0), r("twin", 1, 20.0, "day_crew", 96.0),
+        r("twin", 1, 19.0, "day_crew", 168.0),
+    ]
+    chosen = choose(results)["daily_cycle"]
+    assert chosen["calendar_tuned"]["C0"]["best"] == "calendar_45d"  # 10.5 vs 10.0
+    assert chosen["calendar_tuned"]["C1"]["best"] == "calendar_60d"
+    assert chosen["calendar_tuned"]["C2"]["best"] == "calendar_60d"
+    assert chosen["planner_horizon_h"]["best"] == 96.0  # tie with 48 h goes to the default

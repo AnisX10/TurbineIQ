@@ -28,6 +28,7 @@ from .degradation import (
     filter_change,
     offline_wash,
 )
+from .dust import DustCalendar
 from .field_service import CrewRoster, LogEntry, MaintenanceLog, readings
 from .grid import RESTART_H, GridCalendar, GridModel
 from .sensors import TAGS, SensorModel
@@ -166,6 +167,9 @@ class PlantSimulator:
     # When the grid lets the unit off and when the line is out (synthetic, Phase 10).
     # None = no grid calendar: the line only opens when a training scenario opens it.
     grid_calendar: GridCalendar | None = None
+    # Dust days from a site's dust climate (Phase 11, plant.dust). They set when filters
+    # load and the compressor fouls; None = the same rate every day, as before.
+    dust: DustCalendar | None = None
 
     def __post_init__(self) -> None:
         if self.step_minutes <= 0:
@@ -299,6 +303,8 @@ class PlantSimulator:
                 self.rates.season_multiplier(self.time.timetuple().tm_yday)
                 * self.environment_multiplier
             )
+            if self.dust is not None:
+                multiplier *= self.dust.multiplier(interval_start)
             self.degradation = advance(self.degradation, hours, self.rates, multiplier)
             if self.degradation.filter_dp_mbar >= self.rates.filter_dp_trip_mbar:
                 self._trip()
