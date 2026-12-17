@@ -38,6 +38,7 @@ from datetime import datetime
 import numpy as np
 
 from turbineiq.engineering.offdesign import Ge6b03OffDesign, HealthState
+from turbineiq.plant.degradation import DegradationRates
 
 from .estimator import UPDATED, HealthEstimate
 
@@ -102,6 +103,11 @@ class AdvisorConfig:
     # margin, if the downtime saved outweighs half a day of fouling loss.
     # 0 turns this off. Base-load units never wait.
     wash_low_load_window_h: float = 24.0
+    # Price the compressor fouling a filter change brings (Phase 11b, step 1; see
+    # docs/physics/FILTER_PENETRATION.md). A fresh filter lets more dust through, so the
+    # compressor fouls faster until the next wash. The advisor's assumed filter: its
+    # pressure-drop curve and efficiencies. None, or efficiencies at 0, = off (as before).
+    filter_penetration: DegradationRates | None = None
 
 
 @dataclass(frozen=True)
@@ -348,6 +354,10 @@ class MaintenanceAdvisor:
         filter_cost = e.filter_direct_cost + self.loss_model.downtime_cost(
             e.filter_downtime_h, inlet_c, tags["AMB_P"], load
         )
+        compressor_cost = self._filter_compressor_cost(
+            time, tags["FILTER_DP"], wash_smooth, wash_cost
+        )
+        filter_cost += compressor_cost
         wash_score = wash_smooth * self._wash.hours(time) - self._wash.integral
         filter_score = filter_smooth * self._filter.hours(time) - self._filter.integral
         self.last_figures = {
@@ -364,6 +374,8 @@ class MaintenanceAdvisor:
             "wash_effectiveness": round(self.effectiveness, 3),
             "economics": asdict(e),
         }
+        if self._prices_filter_penetration:
+            self.last_figures["filter_compressor_cost_usd"] = round(compressor_cost, 0)
 
         if load is not None:
             self._last_part_load = (time, load)
@@ -423,6 +435,54 @@ class MaintenanceAdvisor:
             return False
         return True
 
+    @property
+    def _prices_filter_penetration(self) -> bool:
+        rates = self.config.filter_penetration
+        return rates is not None and rates.filter_coupling
+
+    def _filter_compressor_cost(
+        self, time: datetime, filter_dp: float, wash_rate: float, wash_cost: float
+    ) -> float:
+        """Extra compressor fouling, in USD, that changing the filter now brings before the next wash.
+
+        First-order estimate. The fouling loss is taken to grow linearly since the last wash,
+        at g = rate / hours (USD/h per hour), behind the current filter's penetration p_now.
+        The average-cost rule for a linear loss puts the wash cycle at T = sqrt(2 C / g), so
+        the next wash is about R = T - t away. A fresh filter lets p(u) / p_now times the
+        dust through u hours after the change (u in clean-equivalent hours, from clean), so
+        the loss rate rises by g * E(s), E(s) = integral_0^s (p(u) / p_now - 1) du, and the
+        cost is the integral of that up to R. Fouling after the wash is not counted: the wash
+        removes it, which is why a change just before a wash costs the compressor little.
+        """
+
+        rates = self.config.filter_penetration
+        if not self._prices_filter_penetration or wash_rate <= 0:
+            return 0.0
+        since = self._wash.hours(time)
+        if since <= 0:
+            return 0.0
+        growth = wash_rate / since
+        cycle_h = float(np.sqrt(2.0 * wash_cost / growth))
+        remaining_h = min(max(cycle_h - since, 0.0), 8760.0)
+        if remaining_h <= 0:
+            return 0.0
+        # The measured drop, moved onto the assumed curve's clean value.
+        loading = rates.filter_loading(
+            filter_dp - self.clean_filter_dp + rates.filter_clean_dp_mbar
+        )
+        p_now = rates.penetration_factor(loading)
+        step = min(24.0, remaining_h)
+        extra_dust_h = 0.0  # E(s)
+        cost = 0.0
+        u = 0.0
+        while u < remaining_h:
+            du = min(step, remaining_h - u)
+            excess = rates.penetration_factor(u + du / 2) / p_now - 1.0
+            cost += growth * (extra_dust_h + excess * du / 2) * du
+            extra_dust_h += excess * du
+            u += du
+        return max(cost, 0.0)
+
     def _filter_dp_for_limit(self, time: datetime, filter_dp: float) -> float:
         """The reading compared with the limit: averaged over the smoothing window."""
 
@@ -475,6 +535,13 @@ class MaintenanceAdvisor:
             f"last action the losses total {track.integral:,.0f} USD. {what.capitalize()} "
             f"costs about {cost:,.0f} USD including {downtime:g} h of lost margin. "
         )
+        compressor = self.last_figures.get("filter_compressor_cost_usd", 0)
+        if kind == FILTER and compressor > 0:
+            justification += (
+                f"That includes about {compressor:,.0f} USD of extra compressor fouling before the "
+                "next wash, because a fresh filter lets more dust through; changing the filter "
+                "together with the next wash would avoid most of it. "
+            )
         if limit:
             justification += (
                 f"The filter pressure drop ({self.last_figures.get('filter_dp_mbar')} mbar) "
