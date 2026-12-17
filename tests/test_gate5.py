@@ -126,3 +126,27 @@ def test_policies_option_knows_every_candidate_interval() -> None:
     assert CALENDAR_INTERVALS_D == (20, 30, 45, 60, 90, 120)
     assert set(POLICIES) <= set(KNOWN_POLICIES)
     assert "calendar_120d" in KNOWN_POLICIES
+
+
+def test_tuning_picks_calendar_per_constraint_and_planner_horizon() -> None:
+    from dataclasses import replace
+
+    from turbineiq.validation.tuning import choose
+
+    def r(policy, seed, margin, crews=None, horizon=None):
+        base = _result(policy, seed, margin, "daily_cycle")
+        planner = policy == "twin" and horizon is not None
+        return replace(base, crews=crews, planner=planner, planner_horizon_h=horizon)
+
+    results = [
+        r("calendar_30d", 1, 10.0), r("calendar_45d", 1, 12.0),
+        r("calendar_30d", 2, 10.0), r("calendar_45d", 2, 9.0),
+        r("calendar_30d", 1, 5.0, "day_crew"), r("calendar_60d", 1, 7.0, "day_crew"),
+        r("twin", 1, 20.0, "day_crew", 48.0), r("twin", 1, 20.0, "day_crew", 96.0),
+        r("twin", 1, 19.0, "day_crew", 168.0),
+    ]
+    chosen = choose(results)["daily_cycle"]
+    assert chosen["calendar_tuned"]["C0"]["best"] == "calendar_45d"  # 10.5 vs 10.0
+    assert chosen["calendar_tuned"]["C1"]["best"] == "calendar_60d"
+    assert chosen["calendar_tuned"]["C2"]["best"] == "calendar_60d"
+    assert chosen["planner_horizon_h"]["best"] == 96.0  # tie with 48 h goes to the default

@@ -215,6 +215,8 @@ class PolicyResult:
     washes_in_line_outage: int = 0
     # Phase 11: a named site climate (None = the generic ambient, no dust days, as before).
     climate: str | None = None
+    # The planner's look-ahead when the twin planned (None otherwise).
+    planner_horizon_h: float | None = None
 
 
 def run_policy(
@@ -422,6 +424,7 @@ def run_policy(
         grid_refusals=grid_refusals,
         washes_in_line_outage=washes_in_outage,
         climate=climate,
+        planner_horizon_h=(planner_config or PlannerConfig()).horizon_h if use_planner else None,
     )
 
 
@@ -439,9 +442,16 @@ def _worker_init() -> None:
 
 
 def _run(args: tuple) -> PolicyResult:
-    *job, site, stress, crews, grid, planner, climate = args
+    *job, site, stress, crews, grid, planner, climate, horizon_h = args
     return run_policy(
-        *job, site=site, stress=stress, crews=crews, grid=grid, planner=planner, climate=climate
+        *job,
+        site=site,
+        stress=stress,
+        crews=crews,
+        grid=grid,
+        planner=planner,
+        climate=climate,
+        planner_config=None if horizon_h is None else PlannerConfig(horizon_h=horizon_h),
     )
 
 
@@ -625,6 +635,12 @@ def main(argv: list[str] | None = None) -> None:
         + " (default: twin, calendar_30d, calendar_60d)",
     )
     parser.add_argument(
+        "--planner-horizon-h",
+        type=float,
+        default=None,
+        help="the wash planner's look-ahead in hours (default 96); the protocol tunes 48, 96, 168",
+    )
+    parser.add_argument(
         "--climate",
         choices=sorted(SITE_CLIMATES),
         default=None,
@@ -669,7 +685,17 @@ def main(argv: list[str] | None = None) -> None:
     with ProcessPoolExecutor(max_workers=args.workers, initializer=_worker_init) as pool:
         futures = [
             pool.submit(
-                _run, (*job, site, stress, args.crews, args.grid, args.planner, args.climate)
+                _run,
+                (
+                    *job,
+                    site,
+                    stress,
+                    args.crews,
+                    args.grid,
+                    args.planner,
+                    args.climate,
+                    args.planner_horizon_h,
+                ),
             )
             for job in jobs
         ]
@@ -718,7 +744,12 @@ def main(argv: list[str] | None = None) -> None:
 def _planner_matches(result: PolicyResult, args) -> bool:
     """Is this stored run one the current planner setting would produce?"""
 
-    if result.policy != "twin" or args.planner == "auto":
+    if result.policy != "twin":
+        return True
+    wanted_h = getattr(args, "planner_horizon_h", None)
+    if result.planner and (result.planner_horizon_h or 96.0) != (wanted_h or 96.0):
+        return False
+    if args.planner == "auto":
         return True
     return result.planner == (args.planner == "on")
 

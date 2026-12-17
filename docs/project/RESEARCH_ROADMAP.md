@@ -155,6 +155,10 @@ About 475 core-hours for tuning and test, 575 with the sensitivity (the earlier 
 GitHub Actions, split by pattern and constraint set, that is a few hours of wall time; on one PC with 8 cores it is
 several nights.
 
+The tuning run is `.github/workflows/research-tuning.yml` (15 jobs: calendars per load pattern and constraint set,
+planner look-ahead per load pattern and setting via `gate5 --planner-horizon-h`). Its summary job writes
+`docs/validation/research/tuning/` with `tuning.json`, the choices made by `python -m turbineiq.validation.tuning`.
+
 Conduct: the tuning run finishes and its choices are written into this file before the test run starts. A crashed
 run is rerun with the same seed. A bug found after the test run is fixed, documented, and all test runs are repeated;
 both results are reported. Raw results are committed as on main: `summary.json`, `runs.jsonl`, `ENV.txt`.
