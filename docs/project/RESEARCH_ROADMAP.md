@@ -166,7 +166,7 @@ both results are reported. Raw results are committed as on main: `summary.json`,
 | 10. Grid- and crew-aware wash planning | RQ2, RQ3 | The main result. The advisor picks the best allowed slot; run the protocol above for RQ2 (unconstrained) and RQ3 (constrained) |
 | Unity and UI polish for 8 to 10 | Demo | After the Phase 10 result is written up |
 | 11a. Hassi R'Mel site climate and shared dust days | RQ2, RQ3 (site case) | Done first, because it is small: it places the generic plant at a real Algerian site without changing the protocol |
-| 11b. Hybrid solar–gas extension | Extension chapter or future work | After the Phase 10 result. See below |
+| 11b. Hybrid solar–gas extension | RQ4 (proposed), extension chapter or future work | After the Phase 10 result. See below |
 
 Order: merge 8a, then 9a, then 10 with the protocol, then the write-up, then polish. Phase 11b only starts once the
 RQ2 and RQ3 results are written up.
@@ -186,16 +186,37 @@ years of station reports (NOAA ISD 604591, 2015 to 2024): the seasonal and daily
 speed up filter loading and compressor fouling together, with the same total dust in a year. `gate5 --climate
 hassi_rmel` runs any comparison there. Without the option nothing changes.
 
-**11b. Hybrid extension (later, proposed).** Three steps, each usable on its own:
+An optional filter penetration factor ([FILTER_PENETRATION.md](../physics/FILTER_PENETRATION.md)) lets the filter
+decide how much of that dust reaches the compressor: its efficiency rises as the dust cake forms, and the fouling rate
+is the dust-day multiplier times `(1 - efficiency) / (1 - reference)`. A fresh filter then lets about three times the
+reference dust through, so an early filter change costs compressor fouling. Off by default and not used by the
+protocol.
 
-1. *PV-driven inlet cooling.* Solar output peaks in the same hours that hot air costs the turbine the most. Size a PV
+**11b. Hybrid extension (later, proposed).** Four steps, each usable on its own:
+
+1. *Filter change and wash as one decision (small).* The advisor prices the compressor fouling a filter change brings
+   when the penetration factor is on, so it can hold a filter change or pair it with a wash. Advisor change and tests
+   only.
+2. *PV-driven inlet cooling.* Solar output peaks in the same hours that hot air costs the turbine the most. Size a PV
    field and chiller against the output recovered, with the inlet-cooling model the real-data check already uses.
-2. *Mirror or panel soiling from the same dust days.* Add one soiling state per solar field, driven by `plant.dust`.
-3. *Joint cleaning planner.* Widen the Phase 10 planner from "when to wash the compressor" to "which to clean first
-   (mirrors, filters or compressor) with one crew and limited water", priced in lost MW and money.
+3. *Mirror or panel soiling from the same dust days.* Add one soiling state per solar field, driven by `plant.dust`,
+   a cleanliness factor on the solar output, and mirror cleaning as a crew job that uses water. Large: months, and
+   synthetic like the grid model.
+4. *Joint cleaning planner.* Widen the Phase 10 planner from "when to wash the compressor" to "which to clean first
+   (mirrors, filters or compressor) with one crew and limited water", priced in lost MW and money. Medium, once step 3
+   exists.
 
-Possible question for that chapter: *does joint, condition-based cleaning of a hybrid solar–gas plant beat separate
-calendars when dust, crews, water and the grid are shared?* A literature check comes first, before any novelty claim.
+### RQ4 (proposed, extension chapter). Does joint cleaning of a hybrid solar–gas plant pay?
+
+Does joint, condition-based cleaning of a hybrid solar–gas plant (mirrors, inlet filters and compressors, driven by one
+dust record and sharing crews, water and grid outages) earn more than a separate calendar for each?
+
+| | |
+|---|---|
+| **Metric** | As RQ2, on the whole plant: net margin per year including solar output, paired per plant; plus water used and crew hours |
+| **Baseline** | A calendar per asset (mirrors, filters, compressor) under the same crew, water and grid constraints, intervals tuned on tuning seeds as in RQ2 |
+| **Evidence** | None. 11a supplies the dust days and the filter penetration factor; steps 3 and 4 of 11b are needed before any run |
+| **Conditions** | Only after the RQ2 and RQ3 results are written up. A literature check comes first, before any novelty claim |
 
 **Out of scope.** A full ISCC twin (heat-recovery boiler, steam turbine, solar field) needs a steam-cycle model and
 new calibration data; the 6B.03 calibration would not carry over. It stays future work, with Hassi R'Mel as the

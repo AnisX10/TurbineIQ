@@ -42,6 +42,44 @@ class DegradationRates:
     # Optional dust season: (first day of year, last day of year, multiplier
     # on fouling and filter loading rates). None = the same all year.
     dust_season: tuple[int, int, float] | None = None
+    # Optional coupling of the filter to the compressor (see docs/physics/FILTER_PENETRATION.md).
+    # The same dust (environment multiplier, including plant.dust dust days) feeds both: the
+    # filter catches a fraction (its efficiency), the rest reaches the compressor and fouls
+    # it. A filter catches more as its dust cake builds:
+    #     eff(m) = caked - (caked - clean) * exp(-m / filter_cake_h)
+    # and the fouling rate scales with (1 - eff(m)) / (1 - reference). With both
+    # efficiencies at 0 the coupling is off and fouling is independent of the filter, as
+    # before. Values are assumptions for a static filter house, not a vendor curve.
+    filter_efficiency_clean: float = 0.0
+    filter_efficiency_caked: float = 0.0
+    filter_efficiency_reference: float = 0.99
+
+    def __post_init__(self) -> None:
+        if self.filter_coupling:
+            clean, caked = self.filter_efficiency_clean, self.filter_efficiency_caked
+            if not 0.0 < clean <= caked < 1.0:
+                raise ValueError("filter efficiencies need 0 < clean <= caked < 1")
+        if not 0.0 < self.filter_efficiency_reference < 1.0:
+            raise ValueError("filter_efficiency_reference must be between 0 and 1")
+
+    @property
+    def filter_coupling(self) -> bool:
+        return self.filter_efficiency_clean > 0.0 or self.filter_efficiency_caked > 0.0
+
+    def filter_efficiency(self, loading_h: float) -> float:
+        """Fraction of the incoming dust the filter catches at a given loading."""
+
+        if not self.filter_coupling:
+            return self.filter_efficiency_reference
+        clean, caked = self.filter_efficiency_clean, self.filter_efficiency_caked
+        return caked - (caked - clean) * math.exp(-max(loading_h, 0.0) / self.filter_cake_h)
+
+    def penetration_factor(self, loading_h: float) -> float:
+        """Dust reaching the compressor, relative to a filter at the reference efficiency."""
+
+        if not self.filter_coupling:
+            return 1.0
+        return (1.0 - self.filter_efficiency(loading_h)) / (1.0 - self.filter_efficiency_reference)
 
     def filter_dp(self, loading_h: float) -> float:
         s, m_c = self.filter_loading_mbar_per_h, self.filter_cake_h
@@ -91,14 +129,18 @@ def advance(
     """Evolve degradation over ``fired_hours`` of operation.
 
     ``environment_multiplier`` speeds up fouling and filter loading (dusty
-    periods); wear is unaffected.
+    periods); wear is unaffected. With the filter coupling on, the fouling rate
+    also follows the dust the filter lets through, taken at the start of the
+    interval (steps are short against the filter's time scale).
     """
 
     if fired_hours < 0:
         raise ValueError("fired_hours must be non-negative")
     if fired_hours == 0:
         return state
-    decay = math.exp(-fired_hours * environment_multiplier / rates.fouling_time_constant_h)
+    loading = rates.filter_loading(state.filter_dp_mbar)
+    fouling_dust = environment_multiplier * rates.penetration_factor(loading)
+    decay = math.exp(-fired_hours * fouling_dust / rates.fouling_time_constant_h)
     flow = (
         rates.fouling_flow_asymptote + (state.fouling_flow - rates.fouling_flow_asymptote) * decay
     )
@@ -114,9 +156,7 @@ def advance(
         turbine_wear=state.turbine_wear
         + rates.turbine_efficiency_wear_per_kh * fired_hours / 1000.0,
         # The pressure drop is the state: recover the dust held, add, convert back.
-        filter_dp_mbar=rates.filter_dp(
-            rates.filter_loading(state.filter_dp_mbar) + fired_hours * environment_multiplier
-        ),
+        filter_dp_mbar=rates.filter_dp(loading + fired_hours * environment_multiplier),
         fired_hours=state.fired_hours + fired_hours,
     )
 
