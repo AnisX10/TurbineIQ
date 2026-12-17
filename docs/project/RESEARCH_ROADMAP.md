@@ -96,6 +96,10 @@ asks again at the next step). Calendar policies do not use the planner: that wou
 Planner settings tuned on the tuning seeds, under C1 only, and then frozen: the look-ahead (2, 4 or 7 days) and nothing
 else.
 
+How to run them: `gate5 --policies twin calendar_20d calendar_30d calendar_45d calendar_60d calendar_90d
+calendar_120d`. With several calendars, `summary.json` gives `calendar_means_usd`, `best_calendar` (on the tuning
+seeds, the interval to freeze as `calendar_tuned`) and `hindsight` (the twin against each plant's best interval).
+
 ### 4. Statistics
 
 * For each plant i, the paired gain d_i = net margin of `twin` minus net margin of the baseline, in USD per year.
@@ -127,7 +131,8 @@ over `calendar_30d` that the twin reaches.
 
 After the main run, on test seeds 2001 to 2010, C0, `twin` against `calendar_tuned`: the stress cases `export_gas`
 (the weak case on main), `fast_fouling`, `slow_fouling` and `poor_wash`. Report where the gain disappears. The night
-crew sensitivity (Phase 10, step 3) is reported separately and does not enter the decision.
+crew sensitivity (Phase 10, step 3: `--crews day_and_night_crew` against `day_crew`) is reported separately and does not
+enter the decision.
 
 Site case (Phase 11), also reported separately and not part of the decision: the same comparison on test seeds 2001
 to 2010, C0, with `--climate hassi_rmel` (real station temperatures, 794 m air pressure and reported dust days at

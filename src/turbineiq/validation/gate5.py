@@ -57,6 +57,12 @@ dust days drawn from the site's monthly dust frequency. Dust days speed up filte
 and compressor fouling together; over a year the dust is the same amount as without it.
 Without ``--climate`` (or with ``generic``) nothing changes.
 
+``--policies`` picks what to run: ``twin`` and ``calendar_<N>d`` for each candidate interval of
+the research protocol (20, 30, 45, 60, 90 and 120 days). With more than one calendar, the
+summary also ranks the calendars (``best_calendar``: on the tuning seeds this is the protocol's
+``calendar_tuned``) and compares the twin with the hindsight calendar, the best interval for
+each plant chosen after the fact. The default (twin, 30 and 60 days) is the run as before.
+
 ``--stress NAME`` reruns the comparison with one simulator assumption pushed
 up or down (see ``STRESS``), to find where the advice stops paying. The
 calendars face the same plant and prices; the advisor is told the prices,
@@ -103,7 +109,11 @@ STEP_H = 4
 BASELINE_SAMPLES = 12  # 48 h at 4 h steps
 FILTER_ALARM_MBAR = 20.0
 ENVIRONMENTS = ("constant", "dust_season", "daily_cycle")
-POLICIES = ("twin", "calendar_30d", "calendar_60d")
+POLICIES = ("twin", "calendar_30d", "calendar_60d")  # the default run, as before Phase 10
+# Candidate calendar intervals of the research protocol (docs/project/RESEARCH_ROADMAP.md).
+CALENDAR_INTERVALS_D = (20, 30, 45, 60, 90, 120)
+CALENDAR_POLICIES = tuple(f"calendar_{days}d" for days in CALENDAR_INTERVALS_D)
+KNOWN_POLICIES = ("twin", *CALENDAR_POLICIES)
 PART_LOAD_MW = 30.0
 # Samples (by the hour their 4 h interval ends) run at part load in daily_cycle.
 PART_LOAD_END_HOURS = (0, 4, 8)
@@ -435,17 +445,30 @@ def _run(args: tuple) -> PolicyResult:
     )
 
 
+def _interval_days(policy: str) -> int:
+    return int(policy.split("_")[1].rstrip("d"))
+
+
+def calendar_policies_in(results: list[PolicyResult]) -> list[str]:
+    """Calendar policies present in the results, shortest interval first."""
+
+    return sorted({r.policy for r in results if r.policy != "twin"}, key=_interval_days)
+
+
 def summarise(results: list[PolicyResult]) -> dict:
-    """Paired twin-minus-calendar gains per environment."""
+    """Per environment: paired twin-minus-calendar gains against every calendar run, and,
+    when more than one calendar interval was run, the calendar ranking and the hindsight
+    calendar (the best interval for each plant, chosen after the fact)."""
 
     by_key = {(r.policy, r.environment, r.seed): r for r in results}
+    calendars = calendar_policies_in(results)
     summary = {}
     for environment in ENVIRONMENTS:
         seeds = sorted({r.seed for r in results if r.environment == environment})
         if not seeds:
             continue
         rows = {}
-        for reference in ("calendar_30d", "calendar_60d"):
+        for reference in calendars:
             gains = [
                 by_key["twin", environment, s].net_margin_usd
                 - by_key[reference, environment, s].net_margin_usd
@@ -453,32 +476,65 @@ def summarise(results: list[PolicyResult]) -> dict:
                 if ("twin", environment, s) in by_key and (reference, environment, s) in by_key
             ]
             if gains:
-                half = (
-                    _t90(len(gains)) * statistics.stdev(gains) / len(gains) ** 0.5
-                    if len(gains) > 1
-                    else None
-                )
-                rows[reference] = {
-                    "mean_gain_usd": round(statistics.fmean(gains), 0),
-                    # 90 % interval of the mean gain (Student t over seeds).
-                    "mean_gain_ci90_usd": None
-                    if half is None
-                    else [
-                        round(statistics.fmean(gains) - half, 0),
-                        round(statistics.fmean(gains) + half, 0),
-                    ],
-                    # 95 % intervals, as the research protocol asks (docs/project/RESEARCH_ROADMAP.md).
-                    **paired_intervals(gains),
-                    "min_gain_usd": round(min(gains), 0),
-                    "max_gain_usd": round(max(gains), 0),
-                    "seeds_won": sum(g > 0 for g in gains),
-                    "seeds": len(gains),
-                    "gains_usd": gains,
-                }
+                rows[reference] = _gain_row(gains)
+        if len(calendars) > 1:
+            rows.update(_calendar_ranking(by_key, environment, seeds, calendars))
         gate = rows.get("calendar_30d")
         rows["verdict"] = "pass" if gate and gate["mean_gain_usd"] > 0 else "FAIL"
         summary[environment] = rows
     return summary
+
+
+def _calendar_ranking(by_key, environment, seeds, calendars) -> dict:
+    """The tuning choice and the hindsight reference, over plants that ran every interval."""
+
+    full = [s for s in seeds if all((c, environment, s) in by_key for c in calendars)]
+    if not full:
+        return {}
+    means = {
+        c: statistics.fmean(by_key[c, environment, s].net_margin_usd for s in full)
+        for c in calendars
+    }
+    best = max(calendars, key=lambda c: (means[c], -_interval_days(c)))  # tie: shorter
+    out = {
+        "calendar_means_usd": {c: round(m, 0) for c, m in means.items()},
+        "calendar_seeds": len(full),
+        # The protocol's calendar_tuned: chosen on the tuning seeds, then frozen for the test.
+        "best_calendar": best,
+    }
+    hindsight = {
+        s: max(calendars, key=lambda c, s=s: by_key[c, environment, s].net_margin_usd)
+        for s in full
+    }
+    gains = [
+        by_key["twin", environment, s].net_margin_usd
+        - by_key[hindsight[s], environment, s].net_margin_usd
+        for s in full
+        if ("twin", environment, s) in by_key
+    ]
+    if gains:
+        out["hindsight"] = {
+            **_gain_row(gains),
+            "interval_by_seed": {str(s): hindsight[s] for s in full},
+        }
+    return out
+
+
+def _gain_row(gains: list[float]) -> dict:
+    half = _t90(len(gains)) * statistics.stdev(gains) / len(gains) ** 0.5 if len(gains) > 1 else None
+    mean = statistics.fmean(gains)
+    return {
+        "mean_gain_usd": round(mean, 0),
+        # 90 % interval of the mean gain (Student t over seeds).
+        "mean_gain_ci90_usd": None if half is None else [round(mean - half, 0), round(mean + half, 0)],
+        # 95 % intervals, as the research protocol asks (docs/project/RESEARCH_ROADMAP.md).
+        **paired_intervals(gains),
+        "min_gain_usd": round(min(gains), 0),
+        "max_gain_usd": round(max(gains), 0),
+        "seeds_won": sum(g > 0 for g in gains),
+        "seeds": len(gains),
+        "gains_usd": gains,
+    }
 
 
 BOOTSTRAP_RESAMPLES = 10_000
@@ -560,6 +616,15 @@ def main(argv: list[str] | None = None) -> None:
         help="twin wash planner: auto = only when crews or a grid calendar limit washes",
     )
     parser.add_argument(
+        "--policies",
+        nargs="+",
+        choices=KNOWN_POLICIES,
+        default=list(POLICIES),
+        help="policies to run: twin and calendar_<N>d for N in "
+        + ", ".join(map(str, CALENDAR_INTERVALS_D))
+        + " (default: twin, calendar_30d, calendar_60d)",
+    )
+    parser.add_argument(
         "--climate",
         choices=sorted(SITE_CLIMATES),
         default=None,
@@ -588,7 +653,7 @@ def main(argv: list[str] | None = None) -> None:
     }
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     # Twin runs take about four times longer; start them first.
-    every = [(p, e, args.days, s) for p in POLICIES for s in seeds for e in args.environments]
+    every = [(p, e, args.days, s) for p in args.policies for s in seeds for e in args.environments]
     if site is not None:
         print(f"site profile: {site.name}", flush=True)
     if args.crews is not None:
@@ -625,6 +690,7 @@ def main(argv: list[str] | None = None) -> None:
         if r.days == args.days
         and r.seed in seeds
         and r.environment in args.environments
+        and r.policy in args.policies
         and r.crews == args.crews
         and r.grid == args.grid
         and r.climate == args.climate
@@ -632,7 +698,7 @@ def main(argv: list[str] | None = None) -> None:
     ]
     summary = summarise(wanted)
     for environment, rows in summary.items():
-        for reference in ("calendar_30d", "calendar_60d"):
+        for reference in calendar_policies_in(wanted):
             r = rows.get(reference)
             if r:
                 print(
@@ -640,6 +706,11 @@ def main(argv: list[str] | None = None) -> None:
                     f"range {r['min_gain_usd']:+,.0f} to {r['max_gain_usd']:+,.0f}, "
                     f"won {r['seeds_won']}/{r['seeds']}"
                 )
+        if "best_calendar" in rows:
+            print(f"{environment}: best calendar over {rows['calendar_seeds']} plants: {rows['best_calendar']}")
+        h = rows.get("hindsight")
+        if h:
+            print(f"{environment}: twin - hindsight calendar: mean {h['mean_gain_usd']:+,.0f} USD")
         print(f"{environment}: {rows['verdict']}")
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
 

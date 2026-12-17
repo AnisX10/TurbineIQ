@@ -144,6 +144,13 @@ ROSTERS: dict[str, tuple[Crew, ...] | None] = {
     "day_crew": (Crew("crew A", Shift(7.0, 12.0), absence_probability=0.1),),
     # One day crew shared with other units: free on about half of its working days.
     "shared_crew": (Crew("crew A", Shift(7.0, 12.0), absence_probability=0.5),),
+    # Phase 10 sensitivity: the day crew plus a night crew (19:00 to 07:00, Monday to
+    # Friday nights), each away about one working day in ten. Night washes become possible,
+    # so the planner can use the daily cycle's night-time part load.
+    "day_and_night_crew": (
+        Crew("crew A", Shift(7.0, 12.0), absence_probability=0.1),
+        Crew("crew B", Shift(19.0, 12.0), absence_probability=0.1),
+    ),
 }
 
 

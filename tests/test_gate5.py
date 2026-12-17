@@ -91,3 +91,38 @@ def test_climate_option_runs_and_is_recorded() -> None:
     plain = run_policy("calendar_30d", "constant", days=3, seed=101)
     assert plain.climate is None
     assert result.energy_mwh < plain.energy_mwh  # thinner air at 794 m
+
+
+def test_summary_ranks_calendars_and_compares_with_hindsight() -> None:
+    results = [
+        _result("twin", 1, 100.0),
+        _result("calendar_20d", 1, 80.0),
+        _result("calendar_45d", 1, 95.0),
+        _result("calendar_120d", 1, 70.0),
+        _result("twin", 2, 100.0),
+        _result("calendar_20d", 2, 104.0),
+        _result("calendar_45d", 2, 90.0),
+        _result("calendar_120d", 2, 60.0),
+    ]
+    summary = summarise(results)["constant"]
+    assert summary["calendar_45d"]["gains_usd"] == [5.0, 10.0]
+    # Means: 20 d 92, 45 d 92.5, 120 d 65 -> 45 d is the tuned choice.
+    assert summary["best_calendar"] == "calendar_45d"
+    assert summary["calendar_seeds"] == 2
+    hindsight = summary["hindsight"]
+    assert hindsight["interval_by_seed"] == {"1": "calendar_45d", "2": "calendar_20d"}
+    assert hindsight["gains_usd"] == [5.0, -4.0]
+    assert summary["verdict"] == "FAIL"  # no 30-day calendar: the gate has no reference
+
+
+def test_tie_between_calendars_picks_the_shorter_interval() -> None:
+    results = [_result("calendar_90d", 1, 50.0), _result("calendar_30d", 1, 50.0)]
+    assert summarise(results)["constant"]["best_calendar"] == "calendar_30d"
+
+
+def test_policies_option_knows_every_candidate_interval() -> None:
+    from turbineiq.validation.gate5 import CALENDAR_INTERVALS_D, KNOWN_POLICIES, POLICIES
+
+    assert CALENDAR_INTERVALS_D == (20, 30, 45, 60, 90, 120)
+    assert set(POLICIES) <= set(KNOWN_POLICIES)
+    assert "calendar_120d" in KNOWN_POLICIES
