@@ -249,9 +249,11 @@ class ScenarioRun:
         grid_trip = truth.status == GRID_TRIP
         if grid_trip and not self._was_grid_trip:
             self.timeline.append({"at_h": round(hour, 2), "event": "grid_trip", "what": "trip"})
-        elif self._was_grid_trip and not grid_trip:
+            self._was_grid_trip = True
+        elif self._was_grid_trip and truth.status == RUNNING:
+            # Back on the grid, not a wash started while the line is out.
             self.timeline.append({"at_h": round(hour, 2), "event": "grid_trip", "what": "restart"})
-        self._was_grid_trip = grid_trip
+            self._was_grid_trip = False
         requested = self.dispatch_mw
         if requested is not None:
             self.dispatch.requested_h += step_h
@@ -295,9 +297,11 @@ class ScenarioRun:
             kg_s = truth.true_tags["FUEL_FLOW"]
             power = mw * e.power_price_per_mwh * price
             fuel = kg_s * 3600 * e.fuel_price_per_kg
-            ledger.margin_usd += (power - fuel) * step_h
-            ledger.energy_mwh += mw * step_h
-            ledger.fuel_gj += kg_s * 3600 * step_h * e.fuel_lhv_mj_per_kg / 1000
+            online_h = step_h * truth.online_fraction
+            ledger.offline_h += step_h - online_h
+            ledger.margin_usd += (power - fuel) * online_h
+            ledger.energy_mwh += mw * online_h
+            ledger.fuel_gj += kg_s * 3600 * online_h * e.fuel_lhv_mj_per_kg / 1000
         else:
             ledger.offline_h += step_h
         return tripped

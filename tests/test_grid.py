@@ -151,7 +151,8 @@ def test_high_frequency_lowers_output_by_the_droop():
 def test_a_dip_adds_output_only_where_there_is_headroom():
     base_calm, base_dip = _sim(), _sim()
     base_dip.grid.frequency_offset_hz = -0.4
-    assert base_dip.step()[1].true_tags["DWATT"] == base_calm.step()[1].true_tags["DWATT"]
+    # Equal up to the TESPy solver's own run-to-run noise (about 1e-14 relative).
+    assert base_dip.step()[1].true_tags["DWATT"] == pytest.approx(base_calm.step()[1].true_tags["DWATT"], rel=1e-9)
 
     part_calm, part_dip = _sim(), _sim()
     for sim in (part_calm, part_dip):
@@ -199,6 +200,43 @@ def test_a_wash_is_allowed_during_a_line_outage():
     assert sim.step()[0].status == GRID_TRIP  # wash over, the line is still out
 
 
+@pytest.mark.parametrize("wash_after_h, off_h", [(3.5, 14.0), (4.0, 14.0), (4.5, 14.0), (8.0, 16.0)])
+def test_a_wash_does_not_skip_the_restart(wash_after_h, off_h):
+    """Line out for 12 h: back at the later of the wash's end and the line's return plus 2 h."""
+
+    sim = _sim()
+    sim.step()
+    off = 0.0
+    for k in range(40):
+        sim.grid.line_open = k < 24
+        if k == wash_after_h * 2:
+            assert sim.handle_command({"command": "offline_wash"}).accepted
+        _, truth = sim.step()
+        off += 0.0 if truth.status == RUNNING else 0.5
+    assert off == pytest.approx(off_h)
+
+
+def test_droop_acts_on_what_the_unit_can_make():
+    """A set point above today's base load must not hide the governor's response."""
+
+    calm, high = _sim(), _sim()
+    high.grid.frequency_offset_hz = 0.3
+    for sim in (calm, high):
+        sim.ambient_offset_k = 20.0
+        sim.handle_command({"command": "load_setpoint", "mw": 48.0})
+    drop = high.step()[1].true_tags["DWATT"] - calm.step()[1].true_tags["DWATT"]
+    assert drop == pytest.approx(droop_mw(high.grid.frequency_hz - NOMINAL_HZ), rel=0.02)
+
+
+def test_generator_power_factor_and_mvar_agree_in_cold_weather():
+    sim = _sim()
+    sim.ambient_offset_k = -25.0
+    tags = sim.step()[1].true_tags
+    assert tags["DWATT"] / 0.9 > grid_module.GEN_RATED_MVA
+    assert tags["GEN_PF"] == pytest.approx(sim.grid.power_factor(tags["DWATT"]))
+    assert tags["GEN_PF"] > 0.9
+
+
 # -- training scenarios ------------------------------------------------------------------------
 
 
@@ -217,6 +255,7 @@ def test_grid_disturbance_scenario_loads_with_every_grid_event():
         ({"kind": "voltage_sag", "at_h": 1, "duration_h": 1, "depth_pu": 0.9}, "depth_pu"),
         ({"kind": "line_trip", "at_h": 1}, "duration_h is required"),
         ({"kind": "line_trip", "at_h": 1, "duration_h": 2, "mw": 30}, "unknown"),
+        ({"kind": "line_trip", "at_h": 2.1, "duration_h": 0.25}, "between two steps"),
     ],
 )
 def test_bad_grid_events_are_refused(event, message):
@@ -249,3 +288,14 @@ def test_events_drive_the_grid_and_the_tail_clears_them():
     run.run_tail()
     grid = run.sim.grid
     assert (grid.frequency_offset_hz, grid.voltage_depth_pu, grid.line_open) == (0.0, 0.0, False)
+
+
+def test_a_wash_during_a_line_trip_is_not_logged_as_back_on_the_grid():
+    scenario = parse_scenario({**MINIMAL, "duration_h": 14, "events": [{"kind": "line_trip", "at_h": 1, "duration_h": 4}]})
+    run = ScenarioRun(scenario)
+    while not run.done:
+        if run.elapsed_h == 2.0:
+            assert run.sim.handle_command({"command": "offline_wash"}).accepted
+        run.step()
+    trips = [(e["at_h"], e["what"]) for e in run.timeline if e.get("event") == "grid_trip"]
+    assert trips == [(1.0, "trip"), (10.0, "restart")]

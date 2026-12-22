@@ -25,8 +25,9 @@ cost(s) = L·Δ + D(s) + C
 
 * **L·Δ** is the fouling loss until the slot, at today's rate.
 * **D(s)** is the forecast margin over the hours of the wash, at the load and ambient expected at that hour. A part of
-  the wash that falls inside a known line outage costs nothing: the unit would be off line anyway. If the unit is in a
-  line trip now, the first step of a wash started now is taken as free.
+  the wash that falls inside a known line outage costs nothing: the unit would be off line anyway. During an
+  unplanned line trip only the next 4 h are taken as free: nobody knows when such a trip will end, so the planner is
+  never given its real end.
 * **C** is the same for every slot; it is kept so the plan reports the full cost.
 
 The cheapest allowed slot is booked, the earliest on a tie. Since the difference between two slots,
@@ -44,8 +45,9 @@ cost above has no such drift. Because it ignores that the next cycle also starts
 than the rate rule would, so it waits less often for a cheap slot.
 
 Slots are spaced by the harness step (4 h, at 00:00, 04:00 and so on), over a look-ahead of 96 h by default. If no
-slot within the look-ahead is allowed, the planner books the first allowed one within 14 days. The look-ahead is the
-one planner setting the protocol tunes on the tuning seeds.
+slot within the look-ahead is allowed, the planner books the first allowed one within 14 days. With the
+day crew the look-ahead makes no difference (every weekday 08:00 slot is forecast to cost the same, so the earliest
+wins); it matters only when a line outage is announced ahead. The protocol keeps the default.
 
 **Forecast.** The planner forecasts load and ambient by persistence: what it measured at the same hour of the day on
 its last running sample. Part load is recognised from the IGVs, as in the advisor. It reads telemetry only, never the
@@ -63,7 +65,7 @@ or an unplanned line trip changes the plan.
 `plant.grid.grid_calendar(name, seed, start, days)` draws a calendar from its own random stream (seed, 4), so drawing
 it moves no other random number in the plant. The simulator applies it when `PlantSimulator(grid_calendar=...)` is
 set: the line opens during line outages (the existing `grid_trip` status, with its 2 h restart), and a wash or filter
-change is refused on a no-outage day unless the unit is already off in a line trip. All values are assumptions chosen
+change is refused on a no-outage day unless the line is out at that moment. The restart after a trip does not count. All values are assumptions chosen
 to make the constraint bite, not any grid operator's rules:
 
 | Window | `tight_grid` profile | Known ahead |
@@ -89,6 +91,12 @@ Without `--crews` and `--grid` the planner is off and the advisor keeps its low-
 as before. `tests/test_planner.py` checks that an empty grid calendar leaves the simulator's telemetry and truth
 identical step by step, and that gate 5 only turns the planner on under a constraint.
 
+## Restart at coarse steps
+
+With the 4 h step of gate 5, the 2 h restart after a line outage ends inside a step. That sample is `running` with an
+`online_fraction` of 0.5, and gate 5 counts margin, fuel and offline hours by it. The step in which an unplanned trip
+begins is still counted as fully offline, up to 4 h too much per trip and the same for every policy.
+
 ## Limits
 
 * **Slot grid.** Starts only on the 4 h harness steps. With the day crew (07:00 to 19:00) and an 8 h wash, the only
@@ -108,7 +116,7 @@ Seed 101, daily cycle, UCI 551 site profile, 90 days. Development seed and too s
 | Twin, no constraints (main, low-load hold) | 64 | not rerun here |
 | Twin, day crew, no planner (Phase 9a) | none in 90 days | see FIELD_SERVICE.md |
 | Twin, day crew, planner | 68 | 1,320,358 USD |
-| Twin, day crew and `tight_grid`, planner | 68 (no grid window touched it) | 1,320,358 USD |
+| Twin, day crew and `tight_grid`, planner | 68 (a 90-day calendar draws no line outage at all) | 1,320,358 USD |
 | 30-day calendar, day crew and `tight_grid` | 32, 62 (waits 56 h and 0 h) | 1,310,465 USD |
 
 The deadlock is gone: the wash starts at the first weekday 08:00 slot. Whether planning pays over a year is for the

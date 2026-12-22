@@ -122,9 +122,9 @@ class WashPlanner:
 
     # -- slots ---------------------------------------------------------------------------------
 
-    def allowed(self, start: datetime, now: datetime, in_grid_trip: bool = False) -> bool:
+    def allowed(self, start: datetime, now: datetime) -> bool:
         hours = self.economics.wash_downtime_h
-        if self.grid is not None and not (in_grid_trip and start == now):
+        if self.grid is not None:
             if not self.grid.outage_allowed(start, hours, known_at=now):
                 return False
         if self.crews is not None and self.crews.free_crew(start, hours) is None:
@@ -132,7 +132,7 @@ class WashPlanner:
         return True
 
     def downtime_cost(
-        self, start: datetime, now: datetime, in_grid_trip: bool = False
+        self, start: datetime, now: datetime
     ) -> tuple[float, bool]:
         """Margin forgone by a wash from ``start``, and whether it overlaps a line outage."""
 
@@ -150,8 +150,6 @@ class WashPlanner:
                 lo, hi = max(a, w.start), min(b, w.end)
                 if lo < hi:
                     free += (hi - lo).total_seconds() / 3600
-            if in_grid_trip and a == now:
-                free = length  # the line is out now: assume this step at least
             free = min(free, length)
             overlap = overlap or free > 0
             total += self.margin_per_h(a + timedelta(hours=step)) * (length - free)
@@ -163,7 +161,6 @@ class WashPlanner:
         loss_rate: float,
         hours_since: float = 0.0,
         loss_since: float = 0.0,
-        in_grid_trip: bool = False,
     ) -> WashPlan | None:
         """The cheapest allowed start from ``now`` on, or None if nothing is allowed in 14 days.
 
@@ -178,11 +175,11 @@ class WashPlanner:
         for k in range(int(self.config.horizon_h // step) + 1):
             start = now + timedelta(hours=k * step)
             checked += 1
-            if not self.allowed(start, now, in_grid_trip):
+            if not self.allowed(start, now):
                 continue
             allowed += 1
             waiting = max(loss_rate, 0.0) * k * step
-            downtime, overlap = self.downtime_cost(start, now, in_grid_trip)
+            downtime, overlap = self.downtime_cost(start, now)
             cost = waiting + downtime + direct
             if best is None or cost < best.cost_usd - 1e-9:
                 best = WashPlan(start, cost, downtime, waiting, overlap, 0, 0)
@@ -200,9 +197,9 @@ class WashPlanner:
         k = int(self.config.horizon_h // step) + 1
         while k * step <= SEARCH_HORIZON_H:
             start = now + timedelta(hours=k * step)
-            if self.allowed(start, now, in_grid_trip):
+            if self.allowed(start, now):
                 waiting = max(loss_rate, 0.0) * k * step
-                downtime, overlap = self.downtime_cost(start, now, in_grid_trip)
+                downtime, overlap = self.downtime_cost(start, now)
                 return WashPlan(
                     start, waiting + downtime + direct, downtime, waiting, overlap, 0, checked, True
                 )

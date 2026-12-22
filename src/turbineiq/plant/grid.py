@@ -46,7 +46,7 @@ events every other reading and every seeded result is exactly as before.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -165,6 +165,11 @@ class GridModel:
         ceiling = math.sqrt(max(GEN_RATED_MVA**2 - mw**2, 0.0))
         return min(base + support, ceiling)
 
+    def at_mva_limit(self, mw: float) -> bool:
+        """Is the base power factor out of reach at this output (cold-day base load)?"""
+
+        return mw / BASE_POWER_FACTOR > GEN_RATED_MVA
+
     def power_factor(self, mw: float) -> float:
         mvar = self.generator_mvar(mw)
         return BASE_POWER_FACTOR if mw <= 0 else mw / math.hypot(mw, mvar)
@@ -237,6 +242,8 @@ def droop_mw(deviation_hz: float) -> float:
 # The line is out (planned work on it, or an unplanned trip): the unit is off line anyway, so
 # a wash in this window forgoes no margin.
 LINE_OUTAGE = "line_outage"
+# During an unplanned trip a planner assumes the line stays out this much longer.
+TRIP_OUTLOOK_H = 4.0
 # The grid operator refuses a planned outage of the unit (a tight system day).
 NO_OUTAGE = "no_outage"
 
@@ -272,28 +279,34 @@ class GridCalendar:
     def outage_allowed(self, start: datetime, hours: float, known_at: datetime | None = None) -> bool:
         """May the unit be taken off line for ``hours`` from ``start``?
 
-        With ``known_at``, only the windows announced by then count (what a planner can see).
+        With ``known_at``, only what a planner can see by then counts (see ``known``).
         A job that starts inside a line outage is always allowed: the unit is off line anyway,
         so the grid loses nothing, even on a day it has asked to keep units on.
         """
 
         end = start + timedelta(hours=hours)
-        if any(
-            w.kind == LINE_OUTAGE
-            and w.start <= start < w.end
-            and (known_at is None or w.known_at(known_at))
-            for w in self.windows
-        ):
+        windows = self.windows if known_at is None else self.known(known_at)
+        if any(w.kind == LINE_OUTAGE and w.start <= start < w.end for w in windows):
             return True
-        return not any(
-            w.kind == NO_OUTAGE
-            and w.overlaps(start, end)
-            and (known_at is None or w.known_at(known_at))
-            for w in self.windows
-        )
+        return not any(w.kind == NO_OUTAGE and w.overlaps(start, end) for w in windows)
 
     def known(self, time: datetime) -> tuple[GridWindow, ...]:
-        return tuple(w for w in self.windows if w.known_at(time))
+        """The windows as seen at ``time``.
+
+        Nobody knows how long an unplanned trip will last, so while one is on its end is
+        given as ``TRIP_OUTLOOK_H`` from now, whatever its real end. One that starts at this
+        very moment has not been seen yet.
+        """
+
+        seen = []
+        for w in self.windows:
+            if w.planned or w.kind != LINE_OUTAGE:
+                if w.known_at(time):
+                    seen.append(w)
+            elif w.start < time:
+                ongoing = time < w.end
+                seen.append(replace(w, end=time + timedelta(hours=TRIP_OUTLOOK_H)) if ongoing else w)
+        return tuple(seen)
 
 
 @dataclass(frozen=True)
