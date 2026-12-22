@@ -32,7 +32,10 @@ namespace TurbineIQ
         public Color selectColor = new Color(0.25f, 0.62f, 1f);
 
         public readonly Dictionary<string, SiteAsset> Assets = new Dictionary<string, SiteAsset>();
+        /// <summary>Everything in the asset list, the switchyard included.</summary>
         public Bounds SiteBounds { get; private set; }
+        /// <summary>The generating plant without the switchyard: what the opening view and the walking operator face.</summary>
+        public Bounds PlantBounds { get; private set; }
         public string Selected { get; private set; }
         public string Hovered { get; private set; }
 
@@ -101,7 +104,7 @@ namespace TurbineIQ
             if (terrain != null && ground == null) ground = First(AddColliders(terrain));
 
             bool anyBounds = false;
-            Bounds site = default;
+            Bounds site = default, plant = default;
             foreach (var id in SiteModel.Order)
             {
                 var root = FindDeep(worksite, id);
@@ -116,10 +119,15 @@ namespace TurbineIQ
                 float radius = Mathf.Max(bounds.extents.x, bounds.extents.z) * 1.12f + 1.2f;
                 asset.Ring = RingMarker.Create(transform, $"{id} ring", new Vector3(bounds.center.x, asset.GroundY + 0.06f, bounds.center.z), radius, ringMaterial);
                 Assets[id] = asset;
-                if (!anyBounds) { site = bounds; anyBounds = true; }
-                else site.Encapsulate(bounds);
+                if (!anyBounds) { site = plant = bounds; anyBounds = true; }
+                else
+                {
+                    site.Encapsulate(bounds);
+                    if (id != SiteModel.Switchyard) plant.Encapsulate(bounds);
+                }
             }
             SiteBounds = anyBounds ? site : new Bounds(Vector3.zero, Vector3.one * 60f);
+            PlantBounds = anyBounds ? plant : SiteBounds;
         }
 
         /// <summary>

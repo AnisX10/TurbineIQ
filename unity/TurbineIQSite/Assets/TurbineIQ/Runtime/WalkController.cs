@@ -131,7 +131,7 @@ namespace TurbineIQ
 
         void SpawnPoint(out Vector3 position, out float face)
         {
-            var site = binder.SiteBounds.center;
+            var site = binder.PlantBounds.center;
             float groundY = 0f;
             Vector3 from = site + Vector3.back * 25f;
             float extent = 0f;

@@ -31,6 +31,9 @@ namespace TurbineIQ
 
         UIDocument document;
         VisualElement root, labels, toasts, scrim;
+        VisualElement gridBanner;
+        Label gridBannerTitle, gridBannerText;
+        string bannerEvent;       // id of the grid event on the banner, so a toast marks its end
         VisualElement topbar, kpiRow, assetList, side, bottom; // panels that world labels must not cover
         Label linkChip, unitChip, timeChip, sunChip, assetIdLabel, perfLabel, hint, promptName;
         VisualElement prompt;
@@ -164,6 +167,13 @@ namespace TurbineIQ
             frame.tooltip = "Frame the whole site (F)";
             var gear = MakeButton(chips, "Settings", ToggleSettings, "icon-button");
             gear.tooltip = "Settings";
+
+            // Grid event banner, between the KPI tiles and the right column. A click opens the switchyard.
+            gridBanner = Box(root, "panel", "grid-banner");
+            gridBannerTitle = Text(gridBanner, "", "grid-banner-title");
+            gridBannerText = Text(gridBanner, "", "grid-banner-text");
+            gridBanner.RegisterCallback<ClickEvent>(_ => AssetChosen?.Invoke(SiteModel.Switchyard));
+            gridBanner.style.display = DisplayStyle.None;
 
             // Left column: KPI tiles, then the asset list under them (laid out together so they never overlap).
             var left = Box(root, "left");
@@ -575,6 +585,7 @@ namespace TurbineIQ
                 kv.Value.text = value != null ? $"{SiteModel.Number(value.Value, digits)} {unit}" : "—";
             }
 
+            RenderGridBanner(state);
             RenderHealth(state);
             RenderAlarm(state.LatestHealth);
             RenderRecommendations(state);
@@ -848,6 +859,25 @@ namespace TurbineIQ
             }
         }
 
+        /// <summary>The grid event in progress, with when it began. When it clears, a toast says so.</summary>
+        void RenderGridBanner(TwinState state)
+        {
+            var e = state.ActiveGridEvent;
+            if (e == null)
+            {
+                if (bannerEvent != null) Toast("Grid event cleared.", true);
+                bannerEvent = null;
+                gridBanner.style.display = DisplayStyle.None;
+                return;
+            }
+            bannerEvent = e.Id;
+            gridBannerTitle.text = $"GRID EVENT · {e.Label}";
+            string detail = string.IsNullOrEmpty(e.Detail) ? SiteModel.GridDetail(e.Kind, state.Latest) : e.Detail;
+            gridBannerText.text = $"Since {e.StartedAt:dd MMM HH:mm} sim. {detail}";
+            gridBanner.EnableInClassList("trip", e.Kind == "line_trip");
+            gridBanner.style.display = DisplayStyle.Flex;
+        }
+
         void RenderAlarm(Health health)
         {
             var alarm = health?.Alarm;
@@ -1118,7 +1148,7 @@ namespace TurbineIQ
             detailTitle.text = "Onshore worksite";
             detailRole.text = "Single-shaft gas turbine plant in a hot inland desert (simulated). Click any equipment, a label or a row on the left to inspect it.";
             int watch = views.Values.Count(v => v.Tone == Tone.Watch), alert = views.Values.Count(v => v.Tone == Tone.Alert);
-            detailStatus.text = alert > 0 ? $"{alert} asset(s) strongly degraded" : watch > 0 ? $"{watch} asset(s) degrading" : "All assets within display band";
+            detailStatus.text = alert > 0 ? $"{alert} asset(s) in the alert band" : watch > 0 ? $"{watch} asset(s) in the watch band" : "All assets within display band";
             SetDotTone(detailDot, alert > 0 ? Tone.Alert : watch > 0 ? Tone.Watch : Tone.Nominal);
         }
 
@@ -1246,6 +1276,7 @@ namespace TurbineIQ
             AddBlocker(topbar.worldBound);
             AddBlocker(kpiRow.worldBound);
             AddBlocker(assetList.worldBound);
+            if (gridBanner.resolvedStyle.display != DisplayStyle.None) AddBlocker(gridBanner.worldBound);
             // The right column scrolls: only the part of each panel inside its viewport covers the scene.
             var viewport = side.worldBound;
             foreach (var panel in new[] { alarmPanel, detail, machinePanel, healthPanel, recsPanel })

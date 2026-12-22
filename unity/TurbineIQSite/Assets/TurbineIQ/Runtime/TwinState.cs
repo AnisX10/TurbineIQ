@@ -123,6 +123,15 @@ namespace TurbineIQ
         public bool HasDebrief => Verdict != null;
     }
 
+    /// <summary>A grid event: from the API's own detection when it sends one, otherwise read from the breaker, frequency and voltage tags.</summary>
+    public sealed class GridEvent
+    {
+        public string Id, Kind, Label, Detail;
+        public DateTime StartedAt;
+        public DateTime? EndedAt;
+        public bool Active;
+    }
+
     /// <summary>What the twin currently believes, built from the snapshot plus stream events (same contract as the web page).</summary>
     public sealed class TwinState
     {
@@ -139,6 +148,33 @@ namespace TurbineIQ
         public bool HasSnapshot;
         /// <summary>The training session on this asset (training API only), or null on the live twin.</summary>
         public TrainingView Training;
+        /// <summary>Grid events from the API, newest first; null when this API doesn't send them.</summary>
+        public List<GridEvent> GridEvents;
+
+        /// <summary>
+        /// The grid event to show now, or null. Uses the API's events when it sends them; otherwise the latest sample's
+        /// tags, with the start taken from how far back the same condition runs.
+        /// </summary>
+        public GridEvent ActiveGridEvent
+        {
+            get
+            {
+                if (GridEvents != null)
+                {
+                    GridEvent shown = null;
+                    foreach (var e in GridEvents)
+                        if (e.Active && (shown == null || (e.Kind == "line_trip" && shown.Kind != "line_trip"))) shown = e;
+                    return shown;
+                }
+                string kind = SiteModel.GridCondition(Latest);
+                if (kind == null) return null;
+                int first = Telemetry.Count - 1;
+                while (first > 0 && SiteModel.GridCondition(Telemetry[first - 1]) == kind) first--;
+                var start = Telemetry[first].Time;
+                return new GridEvent { Id = $"{kind}@{start:O}", Kind = kind, Label = SiteModel.GridTitle(kind), StartedAt = start, Active = true };
+            }
+        }
+
         /// <summary>Counts notices as they arrive, so the HUD can toast new ones.</summary>
         public int NoticeCount => Training?.Notices.Count ?? 0;
 
@@ -179,6 +215,9 @@ namespace TurbineIQ
                     LastAck = ParseAck(data);
                     Keep(Acks, LastAck, 50);
                     break;
+                case "grid" when HasSnapshot:
+                    GridEvents = ParseGridEvents(data);
+                    break;
                 case "training" when HasSnapshot:
                     ApplyTraining(data as Dictionary<string, object>);
                     break;
@@ -210,6 +249,7 @@ namespace TurbineIQ
             LastAck = Acks.Count > 0 ? Acks[Acks.Count - 1] : null;
             Operations.Clear();
             foreach (var o in Json.Arr(data, "operations") ?? new List<object>()) Keep(Operations, ParseOperation(o), 50);
+            GridEvents = ParseGridEvents(Json.Obj(data, "grid"));
             Training = null;
             ApplyTraining(Json.Obj(data, "training"));
             HasSnapshot = true;
@@ -244,6 +284,30 @@ namespace TurbineIQ
         {
             var text = Json.Str(o, key);
             return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : DateTime.UtcNow;
+        }
+
+        static DateTime? OptionalTime(object o, string key) => string.IsNullOrEmpty(Json.Str(o, key)) ? (DateTime?)null : Time(o, key);
+
+        static List<GridEvent> ParseGridEvents(object grid)
+        {
+            var events = grid == null ? null : Json.Arr(grid, "events");
+            if (events == null) return null;
+            var parsed = new List<GridEvent>();
+            foreach (var e in events)
+            {
+                string kind = Json.Str(e, "kind", "");
+                parsed.Add(new GridEvent
+                {
+                    Id = Json.Str(e, "id", ""),
+                    Kind = kind,
+                    Label = Json.Str(e, "label") ?? SiteModel.GridTitle(kind),
+                    Detail = Json.Str(e, "detail"),
+                    StartedAt = Time(e, "started_at"),
+                    EndedAt = OptionalTime(e, "ended_at"),
+                    Active = Json.Bool(e, "active"),
+                });
+            }
+            return parsed;
         }
 
         void ApplyTraining(Dictionary<string, object> data)

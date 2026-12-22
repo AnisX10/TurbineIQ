@@ -34,6 +34,7 @@ namespace TurbineIQ
         GasPathFlow gasPath;
         FuelGasFlow fuelFlow;
         GeneratorRotor generatorRotor;
+        BreakerIndicator lineBreaker, generatorBreaker;
         WalkController walker;
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         string selected;
@@ -145,6 +146,8 @@ namespace TurbineIQ
             plume.transform.SetParent(transform, true);
             fuelFlow = FuelGasFlow.Create(transform, plumeMaterial);
             generatorRotor = GeneratorRotor.Create(transform);
+            lineBreaker = BreakerIndicator.Create(transform, "sy_line_bkr", "LINE_BKR");
+            generatorBreaker = BreakerIndicator.Create(transform, "gcb", "GEN_BKR");
         }
 
         void BindParts()
@@ -176,7 +179,7 @@ namespace TurbineIQ
 
         void OpeningShot()
         {
-            var bounds = binder.SiteBounds;
+            var bounds = binder.PlantBounds;
             float fit = orbit.FitDistance(bounds.extents.magnitude, 1.05f);
             var center = new Vector3(bounds.center.x, Mathf.Max(2f, bounds.min.y + 4f), bounds.center.z);
             if (introFlight)
@@ -386,6 +389,20 @@ namespace TurbineIQ
                     float off = Mathf.DeltaAngle(20f, yaw);
                     if (Mathf.Abs(off) > 50f) yaw = 20f + Mathf.Sign(off) * 40f;
                 }
+                // The switchyard is wide and low: come in closer than its size asks for, from the breaker cabinet's side.
+                if (id == SiteModel.Switchyard)
+                {
+                    radius = 15f;
+                    float off = Mathf.DeltaAngle(180f, yaw);
+                    if (Mathf.Abs(off) > 50f) yaw = 180f + Mathf.Sign(off) * 35f;
+                }
+                // The generator breaker's position plate faces away from the turbine (export_switchyard_unity.py).
+                if (id == SiteModel.GeneratorBreaker)
+                {
+                    radius = 4.5f;
+                    float off = Mathf.DeltaAngle(242f, yaw);
+                    if (Mathf.Abs(off) > 40f) yaw = 242f + Mathf.Sign(off) * 30f;
+                }
                 orbit.FlyTo(target, yaw, Mathf.Clamp(orbit.pitch, 14f, 32f), orbit.FitDistance(radius, 1.5f));
             }
         }
@@ -444,6 +461,8 @@ namespace TurbineIQ
                 if (gasPath != null) gasPath.Drive(latest);
                 if (fuelFlow != null) fuelFlow.Drive(latest);
                 if (generatorRotor != null) generatorRotor.Drive(SiteModel.IsRunning(latest));
+                if (lineBreaker != null) lineBreaker.Drive(latest);
+                if (generatorBreaker != null) generatorBreaker.Drive(latest);
                 if (screens != null) screens.Render(link.State, open, link.ActiveMode == LinkMode.Replay);
             }
 

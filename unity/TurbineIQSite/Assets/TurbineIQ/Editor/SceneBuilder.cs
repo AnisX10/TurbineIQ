@@ -27,6 +27,7 @@ namespace TurbineIQ.EditorTools
         const string FilterHousePath = Root + "/Models/filter_house.glb";
         const string SkidPath = Root + "/Models/fuel_gas_skid.glb";
         const string GeneratorPath = Root + "/Models/generator.glb";
+        const string SwitchyardPath = Root + "/Models/switchyard.glb";
         const string ScenePath = Root + "/Scenes/Worksite.unity";
 
         [MenuItem("TurbineIQ/2. Build worksite scene", priority = 2)]
@@ -350,6 +351,23 @@ namespace TurbineIQ.EditorTools
             return building.transform;
         }
 
+        /// <summary>
+        /// Phase 8c: the switchyard, the generator breaker and the outgoing line, which worksite.glb doesn't have. The
+        /// model's roots are named by asset id, so the twin binds to them like any other worksite asset.
+        /// </summary>
+        static void PlaceSwitchyard(Transform worksite)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(SwitchyardPath);
+            if (model == null)
+            {
+                Debug.LogWarning($"TurbineIQ: {SwitchyardPath} is missing; the site ends at the step-up transformer.");
+                return;
+            }
+            var yard = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            yard.name = "switchyard_model"; // not an asset id: "switchyard" is a node inside it
+            yard.transform.SetParent(worksite, false);
+        }
+
         static Material GlassMaterial()
         {
             var material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ControlRoomGlass" };
@@ -404,6 +422,7 @@ namespace TurbineIQ.EditorTools
             // Worksite model, with picking colliders baked at edit time (imported meshes may not be readable in the player).
             var worksite = (GameObject)PrefabUtility.InstantiatePrefab(model);
             worksite.name = "worksite";
+            PlaceSwitchyard(worksite.transform); // before the loops below, so it gets its colliders and shadows with the rest
             foreach (var id in SiteModel.Order.Concat(new[] { "yard" }))
             {
                 var node = FindDeep(worksite.transform, id);
