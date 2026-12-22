@@ -21,7 +21,8 @@ reach the plant simulator only.
 **Approval is for a slot.** An approved job stays `assigned` with `approved: true`, and the API sends the command at
 the first sample at or after the planned start. A person does not press a button at that moment, because at the usual
 900x a 12 h shift lasts 48 seconds. Changing the slot or the crew withdraws the approval. If a slot passes by more than
-an hour without the command going out, the job returns to draft and needs a new approval.
+an hour without the command going out, the job returns to draft and needs a new approval. A late approval is refused
+when the work no longer fits the crew's shift.
 
 ## Rules
 

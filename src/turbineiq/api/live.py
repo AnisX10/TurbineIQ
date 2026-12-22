@@ -208,7 +208,10 @@ class LiveState:
 
     def _publish(self, kind: str, data: Any) -> None:
         for observer in self.observers:
-            observer(kind, data)
+            try:
+                observer(kind, data)
+            except Exception:  # noqa: BLE001 - an extension's fault must not stop the stream
+                _log.exception("a live observer failed on a %s event", kind)
         with self._lock:
             loop, listeners = self._loop, list(self._listeners)
         if loop is None:

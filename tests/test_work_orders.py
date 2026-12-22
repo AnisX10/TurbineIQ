@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -37,7 +38,7 @@ class Plant:
         self.commands: list[dict] = []
         self.inbox: list[dict] = []
         self.answering = True
-        self.board = attach_board(self.state, self.approve, self.operate, path)
+        self.board = attach_board(self.state, self.approve, self.operate, path, lambda job: job())
         self.board.roster.crews = crews
 
     def approve(self, rec_id: int, approved: bool, by: str) -> dict:
@@ -293,6 +294,93 @@ def test_the_board_survives_an_api_restart_but_not_a_new_run(tmp_path) -> None:
     path.write_text("{", encoding="utf-8")
     assert WorkOrderBoard(crews=DAY, path=path).orders == []
     assert path.with_suffix(".unreadable").exists()
+
+
+def test_a_slow_send_does_not_stall_telemetry_or_lose_the_answer() -> None:
+    plant = Plant()
+    entered, release, threads = threading.Event(), threading.Event(), []
+
+    def slow(command: str, mw, by: str) -> dict:
+        entered.set()
+        assert release.wait(10)
+        return {"request_id": "op-slow"}
+
+    def background(job) -> None:
+        threads.append(threading.Thread(target=job, daemon=True))
+        threads[-1].start()
+
+    board = attach_board(plant.state, plant.approve, slow, background=background)
+    board.roster.crews = DAY
+    plant.step(1)
+    board.create("offline_wash", "Mo")
+    board.approve("WO-0001", "Mo")  # for 07:00
+    plant.step(6)
+    assert entered.wait(10)
+    plant.step(3)  # telemetry goes on, longer than the time allowed for an answer
+    order = board.orders_view()[0]
+    assert board.now == MONDAY + timedelta(hours=10) and order["approved"] and order["reason"] is None
+    with pytest.raises(BoardError, match="has been sent"):
+        board.approve("WO-0001", "Mo")
+
+    # The answer comes before the call returns the command's id.
+    command = {"command": "offline_wash", "request_id": "op-slow"}
+    board.on_ack({"command": command, "accepted": True, "time": board.now.isoformat()})
+    assert board.orders_view()[0]["state"] == "assigned"
+    release.set()
+    threads[0].join(10)
+    order = board.orders_view()[0]
+    assert (order["state"], order["request_id"]) == ("in_progress", "op-slow")
+    assert len(threads) == 1 and board.log.entries[0].work_order == "WO-0001"
+
+
+def test_a_slow_cancel_does_not_hold_the_board() -> None:
+    plant = Plant()
+    plant.step(1)
+    plant.recommend(1)
+    seen = []
+
+    def reject(_rec_id: int, _by: str) -> None:
+        # Another thread can use the board while the decision is being recorded.
+        other = threading.Thread(target=lambda: seen.append(plant.board.view()), daemon=True)
+        other.start()
+        other.join(5)
+        with pytest.raises(BoardError, match="being sent or cancelled"):
+            plant.board.approve("WO-0001", "Ana")
+        plant.board.on_recommendation({"id": 2, "kind": "offline_wash", "justification": "New."})
+
+    plant.board.reject = reject
+    assert plant.board.cancel("WO-0001", "Mo", "Not now")["reason"] == "Not now"
+    assert len(seen) == 1
+    # The recommendation that came in meanwhile gets a job of its own.
+    assert (plant.order()["id"], plant.order()["recommendation_id"]) == ("WO-0002", 2)
+
+
+def test_a_late_approval_has_to_fit_the_slot_and_the_shift() -> None:
+    plant = Plant()
+    plant.step(8)
+    board = plant.board
+    board.create("offline_wash", "Mo")
+    board.plan("WO-0001", "Mo", MONDAY + timedelta(hours=11), "Crew A")  # ends with the shift
+    plant.step(4)  # 12:00, an hour late: the crew would have to stay until 20:00
+    with pytest.raises(BoardError, match="Crew A is not free"):
+        board.approve("WO-0001", "Mo")
+    board.orders[0].planned_start = MONDAY + timedelta(hours=9)
+    with pytest.raises(BoardError, match="has passed; plan a new one"):
+        board.approve("WO-0001", "Mo")
+    assert plant.commands == [] and not plant.order()["approved"]
+
+
+def test_a_failing_observer_does_not_stop_the_stream(caplog) -> None:
+    plant = Plant()
+    plant.state.observers.insert(0, lambda _kind, _data: 1 / 0)
+    client = _client(plant)
+    with client.websocket_connect("/api/live/stream") as ws:
+        ws.receive_json()
+        plant.step(1)
+        assert ws.receive_json()["type"] in ("telemetry", "crews")
+    assert plant.board.now is not None and "observer failed" in caplog.text
+    plant.board.on_telemetry({"time": (MONDAY + timedelta(hours=5)).isoformat()})  # no status
+    assert plant.board.now == MONDAY + timedelta(hours=1)
 
 
 # -- routes -------------------------------------------------------------------------------------

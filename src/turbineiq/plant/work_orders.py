@@ -15,9 +15,9 @@ shifts, absences and maintenance log, and adds a board of jobs for the live twin
   log records when the unit is back on line, which is later if the line is out.
 
 The board does no bus or database I/O: it is fed messages and calls ``dispatch`` and
-``reject``. Crews are made up. The crew calendar binds this board only: the live simulator has
-no roster, so a direct unit command still works at any hour. Studies (gate 5, Phase 10) do not
-use this module.
+``reject``, never while it holds its lock, so a slow database cannot stall the telemetry. Crews
+are made up. The crew calendar binds this board only: the live simulator has no roster, so a
+direct unit command still works at any hour. Studies (gate 5, Phase 10) do not use this module.
 """
 
 from __future__ import annotations
@@ -136,12 +136,15 @@ class WorkOrderBoard:
         dispatch: Callable[[Order], str] = _no_dispatch,
         reject: Callable[[int, str], None] = lambda _rec_id, _by: None,
         notify: Callable[[str, object], None] = lambda _kind, _data: None,
+        background: Callable[[Callable[[], None]], None] = lambda job: job(),
     ) -> None:
         self.roster = CrewRoster(crews=crews, seed=seed)
         self.path = path
         # dispatch(order) sends the job's command and returns its request id; reject(id, by)
         # turns an open recommendation down; notify(kind, data) tells the live stream.
+        # background(job) runs a send that telemetry triggered (the API uses a thread).
         self.dispatch, self.reject, self.notify = dispatch, reject, notify
+        self.background = background
         self.orders: list[Order] = []
         self.log = MaintenanceLog()
         self.now: datetime | None = None
@@ -149,6 +152,8 @@ class WorkOrderBoard:
         self._tags: dict[str, float] = {}
         self._absences: dict[tuple[int, date], bool] = {}
         self._crews_sent: list[dict] | None = None
+        # Orders with a dispatch or reject call running, and the events held until it returns.
+        self._busy: dict[str, list[Callable[[], None]]] = {}
         self._lock = threading.RLock()
         if path is not None and path.exists():
             self._load(path)
@@ -257,29 +262,45 @@ class WorkOrderBoard:
             order, now = self._waiting(order_id), self._clock()
             if order.approved:
                 raise BoardError(f"{order_id} is already approved")
+            if order.planned_start is not None and now > order.planned_start + SLOT_GRACE:
+                raise BoardError(
+                    f"the slot at {_text(order.planned_start)} has passed; plan a new one"
+                )
             if order.planned_start is None:
                 slot = self._next_slot(now, order.duration, None, order)
                 if slot is None:
                     raise BoardError(f"no free slot in the next {SEARCH_HORIZON_H // 24} days")
                 order.planned_start, order.crew = slot
-            elif order.crew is None:
+            else:
+                # A late start has to fit the crew's shift as well.
                 start = max(order.planned_start, now)
-                self._check_slot(order, start, None)
-                order.crew = self._free_crews(start, order.duration, order)[0]
+                self._check_slot(order, start, order.crew)
+                order.crew = order.crew or self._free_crews(start, order.duration, order)[0]
             order.state, order.approved = ASSIGNED, True
             order.decided_by, order.reason = by, None
             self._note(order, f"approved for {_text(order.planned_start)}, {order.crew}", by)
-            if order.planned_start <= now:
-                self._send(order)
-            return self._changed(order)
+            due = order.planned_start <= now
+            if due:
+                self._claim(order)
+            view = self._changed(order)
+        return self._deliver(order) if due else view
 
     def cancel(self, order_id: str, by: str, reason: str = "") -> dict:
         with self._lock:
             order = self._waiting(order_id)
+            self._busy[order.id] = []
+        try:
             if order.recommendation_id is not None:
                 self.reject(order.recommendation_id, by)
-            order.decided_by = by
-            return self._close(order, reason.strip() or f"Cancelled by {by}.", by)
+            with self._lock:
+                if order.state == CANCELLED:  # closed meanwhile, by a trip or a new run
+                    return order.to_dict()
+                if order.state not in WAITING:
+                    raise BoardError(f"{order_id} is {order.state.replace('_', ' ')}")
+                order.decided_by = by
+                return self._close(order, reason.strip() or f"Cancelled by {by}.", by)
+        finally:
+            self._release(order)
 
     # -- what the plant and the twin report ------------------------------------------------------
 
@@ -293,7 +314,9 @@ class WorkOrderBoard:
             if any(o.recommendation_id == rec_id and o.justification == text for o in self.orders):
                 return
             order = self._open(kind)
-            if order is None:
+            if order is not None and order.id in self._busy:
+                self._busy[order.id].append(lambda: self.on_recommendation(rec))
+            elif order is None:
                 order = self._add(kind, text, rec_id, rec.get("time"))
                 self._changed(order, f"draft from recommendation {rec_id}")
             elif order.state in WAITING and order.sent_at is None:
@@ -310,17 +333,29 @@ class WorkOrderBoard:
                     order.recommendation_id == decision.get("id")
                     and order.state in WAITING
                     and order.sent_at is None
+                    and order.id not in self._busy
                     and decision.get("status") == "rejected"
                 ):
                     self._close(order, "The recommendation was rejected.")
 
-    def on_ack(self, ack: dict) -> None:
+    def on_ack(self, ack: dict, tags: dict[str, float] | None = None) -> None:
+        """``tags``: the readings when the ack came, if it was held back (default: the latest)."""
+
         command = ack.get("command")
         if not isinstance(command, dict) or command.get("command") not in JOB_KINDS:
             return
         kind, request_id = command["command"], command.get("request_id")
         with self._lock:
+            tags = self._tags if tags is None else tags
             order = self._open(kind)
+            if (
+                order is not None
+                and order.id in self._busy
+                and request_id != f"rec-{order.recommendation_id}"
+            ):
+                # It can be the answer to the command being sent, whose id is not known yet.
+                self._busy[order.id].append(lambda: self.on_ack(ack, tags))
+                return
             if order is not None and (
                 order.state not in WAITING
                 or request_id is None
@@ -345,7 +380,7 @@ class WorkOrderBoard:
                     crew=(order.crew if order else None) or "not assigned",
                     requested_at=order.created_at if order else time,
                     work_order=order.id if order else request_id,
-                    before=readings(self._tags),
+                    before=readings(tags),
                 )
             )
             if order is not None:
@@ -356,8 +391,9 @@ class WorkOrderBoard:
                 self._save()
 
     def on_telemetry(self, message: dict) -> None:
-        time = _time(message.get("time"))
-        if time is None:
+        time, status = _time(message.get("time")), message.get("status")
+        tags = message.get("tags") or {}
+        if time is None or status is None:
             return
         with self._lock:
             if self.now is not None and time < self.now - RESTART_JUMP:
@@ -365,7 +401,7 @@ class WorkOrderBoard:
             if self.now is not None and time <= self.now:
                 return
             self.now = time
-            status, previous = message["status"], self._status
+            previous = self._status
             if status == FILTER_TRIP and previous not in (None, FILTER_TRIP):
                 self._supersede(FILTER_CHANGE, "The filter was changed on a call-out after a trip.")
                 self.log.open(
@@ -379,22 +415,25 @@ class WorkOrderBoard:
                 )
                 self._save()
             if status == "running" and any(e.finished_at is None for e in self.log.entries):
-                self.log.observe(time, status, message["tags"])
+                self.log.observe(time, status, tags)
                 self._save()
-            self._status, self._tags = status, message["tags"]
+            self._status, self._tags = status, tags
             for order in self.orders:
                 # The plant's status is the job's kind while the work lasts. The work can end with
                 # the unit still down (a line trip): the crew is free then, the log entry stays open.
                 if order.state == IN_PROGRESS and status != order.kind:
                     order.state, order.finished_at = DONE, time
                     self._changed(order, "done")
-            for order in self.orders:
-                self._follow_slot(order, time)
+            due = [order for order in self.orders if self._follow_slot(order, time)]
             self._crews_changed()
+        for order in due:
+            self.background(lambda order=order: self._deliver(order))
 
-    def _follow_slot(self, order: Order, now: datetime) -> None:
-        if order.state not in WAITING or order.planned_start is None:
-            return
+    def _follow_slot(self, order: Order, now: datetime) -> bool:
+        """True when the job has to be sent now (the caller does it, without the lock)."""
+
+        if order.state not in WAITING or order.planned_start is None or order.id in self._busy:
+            return False
         if order.sent_at is not None:
             if now - order.sent_at > ACK_TIMEOUT:
                 order.sent_at, order.approved = None, False
@@ -407,8 +446,10 @@ class WorkOrderBoard:
             order.approved, order.decided_by = False, None
             self._changed(order, "slot missed, back to draft")
         elif order.approved and now >= order.planned_start:
-            self._send(order)
+            self._claim(order)
             self._changed(order)
+            return True
+        return False
 
     # -- views ----------------------------------------------------------------------------------
 
@@ -508,6 +549,8 @@ class WorkOrderBoard:
             raise BoardError(f"{order_id} is {order.state.replace('_', ' ')}")
         if order.sent_at is not None:
             raise BoardError(f"{order_id} has been sent to the plant simulator")
+        if order.id in self._busy:
+            raise BoardError(f"{order_id} is being sent or cancelled")
         return order
 
     def _open(self, kind: str) -> Order | None:
@@ -546,16 +589,45 @@ class WorkOrderBoard:
         self.orders.append(order)
         return order
 
-    def _send(self, order: Order) -> None:
+    def _claim(self, order: Order) -> None:
+        """Mark the job as sent before the call, so that nothing can send or change it twice."""
+
+        order.sent_at = self.now
+        self._busy[order.id] = []
+        self._note(order, "sending to the plant simulator")
+
+    def _deliver(self, order: Order) -> dict:
+        """Send a claimed job. Call it without the lock: it can wait for the database."""
+
+        request_id = error = None
         try:
-            order.request_id = self.dispatch(order)
+            request_id = self.dispatch(order)
         except BoardError as exc:
-            order.approved = False
-            order.reason = f"Not sent: {exc}."
-            self._note(order, "could not be sent")
-        else:
-            order.sent_at = self.now
-            self._note(order, "sent to the plant simulator")
+            error = str(exc)
+        except Exception as exc:  # noqa: BLE001 - the job must not stay marked as sent
+            _log.exception("could not send %s", order.id)
+            error = type(exc).__name__
+        with self._lock:
+            # The plant's answer can come first; then the order has already moved on.
+            if order.state in WAITING:
+                if error is None:
+                    order.request_id = request_id
+                    if order.sent_at is not None:
+                        order.sent_at = self.now  # the wait for an answer starts here
+                    self._changed(order)
+                elif order.sent_at is not None:
+                    order.sent_at, order.approved = None, False
+                    order.reason = f"Not sent: {error}."
+                    self._changed(order, "could not be sent")
+            self._release(order)
+            return order.to_dict()
+
+    def _release(self, order: Order) -> None:
+        """The call is over: take the events that came in meanwhile."""
+
+        with self._lock:
+            for event in self._busy.pop(order.id, []):
+                event()
 
     def _supersede(self, kind: str, reason: str) -> None:
         order = self._open(kind)

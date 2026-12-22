@@ -16,6 +16,8 @@ the decision and the command stay linked in the database) or unit command as the
 from __future__ import annotations
 
 import os
+import threading
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -29,10 +31,21 @@ from turbineiq.plant.work_orders import BoardError, Order, WorkOrderBoard
 BOARD_DIR = Path("data/generated/work_orders")
 
 
+def _in_thread(job: Callable[[], None]) -> None:
+    threading.Thread(target=job, name="work-order-send", daemon=True).start()
+
+
 def attach_board(
-    state: LiveState, approver: Approver, operator: Operator, path: Path | None = None
+    state: LiveState,
+    approver: Approver,
+    operator: Operator,
+    path: Path | None = None,
+    background: Callable[[Callable[[], None]], None] = _in_thread,
 ) -> WorkOrderBoard:
-    """A board fed by the live state's events, sending through its approver and operator."""
+    """A board fed by the live state's events, sending through its approver and operator.
+
+    A send that a slot triggers runs in ``background``, off the thread that reads the bus.
+    """
 
     def _open_recommendation(rec_id: int | None) -> bool:
         rec = None if rec_id is None else state.recommendations.get(rec_id)
@@ -61,7 +74,9 @@ def attach_board(
         if _open_recommendation(rec_id):
             _call(approver, rec_id, False, by)
 
-    board = WorkOrderBoard(path=path, dispatch=dispatch, reject=reject, notify=state.publish)
+    board = WorkOrderBoard(
+        path=path, dispatch=dispatch, reject=reject, notify=state.publish, background=background
+    )
     handlers = {
         "telemetry": board.on_telemetry,
         "recommendation": board.on_recommendation,
