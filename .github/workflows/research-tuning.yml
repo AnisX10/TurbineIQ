@@ -1,8 +1,8 @@
 name: Research tuning run
 
 # The tuning half of the research protocol (docs/project/RESEARCH_ROADMAP.md, section 7):
-# on tuning seeds 1001-1010, every candidate calendar interval under C0 and C1, and the
-# wash planner's look-ahead (48, 96, 168 h) under C1. The summary job writes the frozen
+# on tuning seeds 1001-1010, every candidate calendar interval under C0 and C1, over two
+# years and scored on the mean 365-day window. The summary job writes the frozen
 # choices to docs/validation/research/tuning/ and commits them to the branch that ran.
 #
 # Runs by hand (workflow_dispatch, once this file is on the default branch), or on a push
@@ -11,15 +11,23 @@ name: Research tuning run
 on:
   workflow_dispatch:
   push:
-    branches: [claude/project-thread-svxh49]
+    branches: [claude/project-thread-svxh49, claude/project-thread-ct2jas]
 
 permissions:
   contents: write
 
+concurrency:
+  group: research-tuning
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
 jobs:
   calendars:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tuning-run]')
-    name: Calendars ${{ matrix.environment }} ${{ matrix.crews || 'C0' }}
+    name: Calendars ${{ matrix.environment }} ${{ matrix.crews || 'C0' }} ${{ matrix.first_seed }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
@@ -27,6 +35,7 @@ jobs:
       matrix:
         environment: [constant, dust_season, daily_cycle]
         crews: ["", day_crew]
+        first_seed: [1001, 1006]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,9 +43,9 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -e ".[twin]"
-      - name: Six calendar intervals x 10 tuning seeds
+      - name: Six calendar intervals x 5 tuning seeds
         run: >
-          python -W ignore -m turbineiq.validation.gate5 --first-seed 1001 --seeds 10 --workers 4
+          python -W ignore -m turbineiq.validation.gate5 --first-seed ${{ matrix.first_seed }} --seeds 5 --workers 4 --days 730 --rolling-year
           --environments ${{ matrix.environment }}
           --policies calendar_20d calendar_30d calendar_45d calendar_60d calendar_90d calendar_120d
           --site docs/validation/gate5-site/site.json
@@ -45,40 +54,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: calendars-${{ matrix.environment }}-${{ matrix.crews || 'none' }}
-          path: out/runs.jsonl
-
-  planner:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[tuning-run]')
-    name: Planner ${{ matrix.environment }} ${{ matrix.horizon_h }} h
-    runs-on: ubuntu-latest
-    timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        environment: [constant, dust_season, daily_cycle]
-        horizon_h: [48, 96, 168]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-      - run: pip install -e ".[twin]"
-      - name: Twin with the day crew x 10 tuning seeds
-        run: >
-          python -W ignore -m turbineiq.validation.gate5 --first-seed 1001 --seeds 10 --workers 4
-          --environments ${{ matrix.environment }} --policies twin --crews day_crew
-          --planner-horizon-h ${{ matrix.horizon_h }}
-          --site docs/validation/gate5-site/site.json --out out
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: planner-${{ matrix.environment }}-${{ matrix.horizon_h }}
+          name: calendars-${{ matrix.environment }}-${{ matrix.crews || 'none' }}-${{ matrix.first_seed }}
           path: out/runs.jsonl
 
   summary:
-    needs: [calendars, planner]
+    needs: calendars
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -97,8 +77,8 @@ jobs:
           out=docs/validation/research/tuning
           mkdir -p "$out"
           cat parts/*/runs.jsonl > "$out/runs.jsonl"
-          # 6 intervals x 10 seeds x 3 patterns x 2 constraint sets + 3 look-aheads x 10 x 3.
-          test "$(wc -l < "$out/runs.jsonl")" -eq 450 || { echo "expected 450 runs, got $(wc -l < "$out/runs.jsonl")"; exit 1; }
+          # 6 intervals x 10 seeds x 3 patterns x 2 constraint sets.
+          test "$(wc -l < "$out/runs.jsonl")" -eq 360 || { echo "expected 360 runs, got $(wc -l < "$out/runs.jsonl")"; exit 1; }
           python -W ignore -m turbineiq.validation.tuning "$out/runs.jsonl" --out "$out/tuning.json" | tee "$out/choices.txt"
           {
             echo "Research protocol, tuning run (seeds 1001-1010)"
@@ -110,5 +90,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$out"
-          git commit -m "Research tuning run: frozen calendar intervals and planner look-ahead"
+          git commit -m "Research tuning run: frozen calendar intervals"
           git push origin HEAD:${GITHUB_REF_NAME}

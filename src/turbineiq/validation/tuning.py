@@ -8,7 +8,8 @@ Reads gate 5 runs on the tuning seeds (1001 to 1010) and writes, per load patter
   candidate interval with the highest mean net margin (a tie goes to the shorter
   interval). C2 uses the C1 interval (docs/project/RESEARCH_ROADMAP.md);
 * ``planner_horizon_h``: under C1, the planner look-ahead whose twin runs have the
-  highest mean net margin (a tie goes to the default, 96 h, then the shorter).
+  highest mean net margin (a tie goes to the default, 96 h, then the shorter). Only
+  written if such runs are given: the protocol fixes it at 96 h.
 
 Only plants that ran every candidate are compared, so each choice is paired.
 """
@@ -24,6 +25,7 @@ from pathlib import Path
 from .gate5 import CALENDAR_POLICIES, PolicyResult, _interval_days
 
 DEFAULT_HORIZON_H = 96.0
+SCORING = "rolling_year"  # what the protocol's test run is scored on
 
 
 def _paired_best(groups: dict, key_order) -> dict:
@@ -43,10 +45,10 @@ def choose(results: list[PolicyResult]) -> dict:
     for r in results:
         crews = r.crews or "none"
         if r.policy in CALENDAR_POLICIES and r.grid is None:
-            calendars[r.environment, crews][r.policy][r.seed] = r.net_margin_usd
+            calendars[r.environment, crews][r.policy][r.seed] = r.score_usd
         elif r.policy == "twin" and r.planner and crews == "day_crew" and r.grid is None:
             horizon = r.planner_horizon_h or DEFAULT_HORIZON_H
-            horizons[r.environment][horizon][r.seed] = r.net_margin_usd
+            horizons[r.environment][horizon][r.seed] = r.score_usd
     out: dict = {}
     for (environment, crews), groups in sorted(calendars.items()):
         choice = _paired_best(groups, lambda c: (-_interval_days(c),))
@@ -75,8 +77,12 @@ def main(argv: list[str] | None = None) -> None:
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
+    kinds = {(r.days, r.rolling_year_usd is not None) for r in results}
+    if len(kinds) != 1:
+        raise SystemExit(f"runs of different lengths or scores cannot be ranked together: {sorted(kinds)}")
     chosen = choose(results)
-    args.out.write_text(json.dumps(chosen, indent=1), encoding="utf-8")
+    scored = {**chosen, "scoring": SCORING if next(iter(kinds))[1] else "whole_run"}
+    args.out.write_text(json.dumps(scored, indent=1), encoding="utf-8")
     for environment, rows in chosen.items():
         for constraint, choice in rows.get("calendar_tuned", {}).items():
             print(f"{environment} {constraint}: calendar_tuned = {choice['best']}")

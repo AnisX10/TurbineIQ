@@ -72,6 +72,7 @@ as a site would, but not the plant's fouling or wash recovery.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
@@ -91,7 +92,7 @@ from turbineiq.plant.field_service import ROSTERS as ROSTER_NAMES
 from turbineiq.plant.field_service import CrewRoster, roster
 from turbineiq.plant.grid import GRID_CALENDARS, grid_calendar
 from turbineiq.plant.sensors import SensorModel
-from turbineiq.plant.simulator import FILTER_TRIP, GRID_TRIP, RUNNING, PlantSimulator
+from turbineiq.plant.simulator import FILTER_TRIP, RUNNING, PlantSimulator
 from turbineiq.plant.site_climate import SITE_CLIMATES, site_climate
 from turbineiq.twin.advisor import (
     FILTER,
@@ -217,6 +218,43 @@ class PolicyResult:
     climate: str | None = None
     # The planner's look-ahead when the twin planned (None otherwise).
     planner_horizon_h: float | None = None
+    # Which plant assumptions the run used (None = the generic ones), so that a resumed
+    # folder never mixes them: the site profile's name and fingerprint, the stress case.
+    site: str | None = None
+    stress: str | None = None
+    # Mean net margin of every 365-day window of a longer run (see ``rolling_year_margin``).
+    # None: scored on the whole run, as before.
+    rolling_year_usd: float | None = None
+
+    @property
+    def score_usd(self) -> float:
+        """What policies are compared on."""
+
+        return self.net_margin_usd if self.rolling_year_usd is None else self.rolling_year_usd
+
+
+def rolling_year_margin(net_by_day: list[float]) -> float:
+    """Net margin of a year, averaged over every 365-day window of the run.
+
+    ``net_by_day[d]`` is the net margin from the start to the end of day ``d + 1``. A year
+    with one fixed end favours whoever happens not to have washed just before it: 20, 30,
+    45, 60, 90 and 120 day calendars all wash on day 360, five days before the end of a
+    365-day run, and get almost nothing back for it. Over two years there are 366 windows,
+    each with all four seasons, and every one of these calendars is cut at each point of its cycle.
+    """
+
+    total = [0.0, *net_by_day]
+    windows = len(net_by_day) - 365 + 1
+    if windows < 1:
+        raise ValueError(f"a rolling year needs at least 365 days, not {len(net_by_day)}")
+    return statistics.fmean(total[d + 365] - total[d] for d in range(windows))
+
+
+def site_key(site: SiteProfile | None) -> str | None:
+    if site is None:
+        return None
+    digest = hashlib.sha256(json.dumps(asdict(site), sort_keys=True, default=str).encode()).hexdigest()
+    return f"{site.name}#{digest[:10]}"
 
 
 def run_policy(
@@ -231,8 +269,9 @@ def run_policy(
     planner: str = "auto",
     planner_config: PlannerConfig | None = None,
     climate: str | None = None,
+    rolling_year: bool = False,
 ) -> PolicyResult:
-    """One year of one policy on this seed's plant.
+    """One run (a year by default) of one policy on this seed's plant.
 
     With a site profile, the calendar policies change the filter at the
     site's own change limit instead of the generic 20 mbar alarm, and the
@@ -296,6 +335,8 @@ def run_policy(
     margin = energy = fuel = direct = offline = 0.0
     washes = filters = trips = 0
     wash_days: list[int] = []
+    net_by_day: list[float] = []
+    filter_due = False  # a filter change the crews or the grid refused; asked again each step
     last_wash_h = 0.0
     steps = days * 24 // STEP_H
     tripped = False
@@ -326,13 +367,11 @@ def run_policy(
                 else:
                     filters += 1
                     direct += economics.filter_direct_cost
-                if advisor is not None:
-                    estimator.on_maintenance(kind)
-                    advisor.on_maintenance(kind, sim.time)
 
         telemetry, truth = sim.step()
         if truth.status == FILTER_TRIP and not tripped:
             trips += 1
+            filter_due = False
             direct += economics.filter_direct_cost
             if advisor is not None:
                 advisor.on_maintenance(FILTER, sim.time)
@@ -340,9 +379,11 @@ def run_policy(
         if truth.status == RUNNING:
             mw = truth.true_tags["DWATT"]
             kg_s = truth.true_tags["FUEL_FLOW"]
-            margin += economics.margin_per_h(mw, kg_s) * STEP_H
-            energy += mw * STEP_H
-            fuel += kg_s * 3600 * STEP_H * economics.fuel_lhv_mj_per_kg / 1000
+            online_h = STEP_H * truth.online_fraction
+            offline += STEP_H - online_h
+            margin += economics.margin_per_h(mw, kg_s) * online_h
+            energy += mw * online_h
+            fuel += kg_s * 3600 * online_h * economics.fuel_lhv_mj_per_kg / 1000
         else:
             offline += STEP_H
 
@@ -372,12 +413,21 @@ def run_policy(
                         direct += economics.filter_direct_cost
                     estimator.on_maintenance(rec.kind)
                     advisor.on_maintenance(rec.kind, sim.time)
+                    filter_due = filter_due and rec.kind != FILTER
                 else:
                     advisor.on_decision(rec.kind, approved=False)
+                    filter_due = filter_due or rec.kind == FILTER
+            if filter_due and telemetry.status != RUNNING:
+                # Off line, the advisor has no estimate and says nothing. The calendars ask
+                # again at every step, so the twin's refused filter change does too.
+                if sim.handle_command({"command": FILTER}).accepted:
+                    filter_due = False
+                    filters += 1
+                    direct += economics.filter_direct_cost
+                    estimator.on_maintenance(FILTER)
+                    advisor.on_maintenance(FILTER, sim.time)
             if wash_due is not None:
-                plan = wash_planner.plan(
-                    sim.time, *advisor.wash_state(sim.time), in_grid_trip=truth.status == GRID_TRIP
-                )
+                plan = wash_planner.plan(sim.time, *advisor.wash_state(sim.time))
                 if plan is not None and plan.start == sim.time:
                     result = sim.handle_command({"command": WASH})
                     crew_refusals += result.reason.startswith("no crew")
@@ -391,6 +441,8 @@ def run_policy(
                         direct += economics.wash_direct_cost
                         estimator.on_maintenance(WASH)
                         advisor.on_maintenance(WASH, sim.time)
+        if (step + 1) % (24 // STEP_H) == 0:
+            net_by_day.append(margin - direct)
 
     waits = [e.waited_h for e in sim.maintenance_log.entries if e.kind == WASH and e.cause == "planned"]
     if WASH in sim.open_requests:  # still waiting at the end of the run
@@ -425,6 +477,8 @@ def run_policy(
         washes_in_line_outage=washes_in_outage,
         climate=climate,
         planner_horizon_h=(planner_config or PlannerConfig()).horizon_h if use_planner else None,
+        site=site_key(site),
+        rolling_year_usd=round(rolling_year_margin(net_by_day), 0) if rolling_year else None,
     )
 
 
@@ -442,8 +496,8 @@ def _worker_init() -> None:
 
 
 def _run(args: tuple) -> PolicyResult:
-    *job, site, stress, crews, grid, planner, climate, horizon_h = args
-    return run_policy(
+    *job, site, stress, crews, grid, planner, climate, horizon_h, rolling_year = args
+    result = run_policy(
         *job,
         site=site,
         stress=stress,
@@ -452,7 +506,9 @@ def _run(args: tuple) -> PolicyResult:
         planner=planner,
         climate=climate,
         planner_config=None if horizon_h is None else PlannerConfig(horizon_h=horizon_h),
+        rolling_year=rolling_year,
     )
+    return replace(result, stress=next((name for name, s in STRESS.items() if s == stress), None))
 
 
 def _interval_days(policy: str) -> int:
@@ -480,8 +536,8 @@ def summarise(results: list[PolicyResult]) -> dict:
         rows = {}
         for reference in calendars:
             gains = [
-                by_key["twin", environment, s].net_margin_usd
-                - by_key[reference, environment, s].net_margin_usd
+                by_key["twin", environment, s].score_usd
+                - by_key[reference, environment, s].score_usd
                 for s in seeds
                 if ("twin", environment, s) in by_key and (reference, environment, s) in by_key
             ]
@@ -502,7 +558,7 @@ def _calendar_ranking(by_key, environment, seeds, calendars) -> dict:
     if not full:
         return {}
     means = {
-        c: statistics.fmean(by_key[c, environment, s].net_margin_usd for s in full)
+        c: statistics.fmean(by_key[c, environment, s].score_usd for s in full)
         for c in calendars
     }
     best = max(calendars, key=lambda c: (means[c], -_interval_days(c)))  # tie: shorter
@@ -513,12 +569,12 @@ def _calendar_ranking(by_key, environment, seeds, calendars) -> dict:
         "best_calendar": best,
     }
     hindsight = {
-        s: max(calendars, key=lambda c, s=s: by_key[c, environment, s].net_margin_usd)
+        s: max(calendars, key=lambda c, s=s: by_key[c, environment, s].score_usd)
         for s in full
     }
     gains = [
-        by_key["twin", environment, s].net_margin_usd
-        - by_key[hindsight[s], environment, s].net_margin_usd
+        by_key["twin", environment, s].score_usd
+        - by_key[hindsight[s], environment, s].score_usd
         for s in full
         if ("twin", environment, s) in by_key
     ]
@@ -646,7 +702,14 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="site climate: ambient, pressure and dust days of a real place (Phase 11)",
     )
+    parser.add_argument(
+        "--rolling-year",
+        action="store_true",
+        help="score the mean of every 365-day window (the protocol: with --days 730) instead of the whole run",
+    )
     args = parser.parse_args(argv)
+    if args.rolling_year and args.days < 365:
+        parser.error("--rolling-year needs --days 365 or more")
     if args.grid == "none":
         args.grid = None
     if args.climate == "generic":
@@ -662,10 +725,7 @@ def main(argv: list[str] | None = None) -> None:
     done = {
         (r.policy, r.environment, r.days, r.seed)
         for r in results
-        if r.crews == args.crews
-        and r.grid == args.grid
-        and r.climate == args.climate
-        and _planner_matches(r, args)
+        if _same_settings(r, args, site)
     }
     seeds = range(args.first_seed, args.first_seed + args.seeds)
     # Twin runs take about four times longer; start them first.
@@ -695,12 +755,19 @@ def main(argv: list[str] | None = None) -> None:
                     args.planner,
                     args.climate,
                     args.planner_horizon_h,
+                    args.rolling_year,
                 ),
             )
             for job in jobs
         ]
+        failed = 0
         for future in as_completed(futures):
-            result = future.result()
+            try:
+                result = future.result()
+            except Exception as error:  # keep the other runs of a long job
+                failed += 1
+                print(f"FAILED run: {error!r}", flush=True)
+                continue
             results.append(result)
             with log.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(asdict(result)) + "\n")
@@ -717,10 +784,7 @@ def main(argv: list[str] | None = None) -> None:
         and r.seed in seeds
         and r.environment in args.environments
         and r.policy in args.policies
-        and r.crews == args.crews
-        and r.grid == args.grid
-        and r.climate == args.climate
-        and _planner_matches(r, args)
+        and _same_settings(r, args, site)
     ]
     summary = summarise(wanted)
     for environment, rows in summary.items():
@@ -739,6 +803,22 @@ def main(argv: list[str] | None = None) -> None:
             print(f"{environment}: twin - hindsight calendar: mean {h['mean_gain_usd']:+,.0f} USD")
         print(f"{environment}: {rows['verdict']}")
     (args.out / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    if failed:
+        raise SystemExit(f"{failed} of {len(jobs)} runs failed; run the same command again to retry them")
+
+
+def _same_settings(result: PolicyResult, args, site: SiteProfile | None) -> bool:
+    """Was this stored run made with the plant, limits and scoring asked for now?"""
+
+    return (
+        result.crews == args.crews
+        and result.grid == args.grid
+        and result.climate == args.climate
+        and result.stress == args.stress
+        and result.site == site_key(site)
+        and (result.rolling_year_usd is not None) == args.rolling_year
+        and _planner_matches(result, args)
+    )
 
 
 def _planner_matches(result: PolicyResult, args) -> bool:
@@ -750,7 +830,7 @@ def _planner_matches(result: PolicyResult, args) -> bool:
     if result.planner and (result.planner_horizon_h or 96.0) != (wanted_h or 96.0):
         return False
     if args.planner == "auto":
-        return True
+        return result.planner == (args.crews not in (None, "unlimited") or args.grid is not None)
     return result.planner == (args.planner == "on")
 
 

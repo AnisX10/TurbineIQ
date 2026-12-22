@@ -1,4 +1,9 @@
+from dataclasses import replace
+
+import pytest
+
 from turbineiq.plant.degradation import DegradationRates
+from turbineiq.twin.site import SiteProfile
 from turbineiq.validation.gate5 import PolicyResult, plant_rates, summarise
 
 
@@ -150,3 +155,63 @@ def test_tuning_picks_calendar_per_constraint_and_planner_horizon() -> None:
     assert chosen["calendar_tuned"]["C1"]["best"] == "calendar_60d"
     assert chosen["calendar_tuned"]["C2"]["best"] == "calendar_60d"
     assert chosen["planner_horizon_h"]["best"] == 96.0  # tie with 48 h goes to the default
+
+
+def _sawtooth(interval_d: int, days: int, cost: float = 600.0, growth: float = 1.0) -> list[float]:
+    """Cumulative net margin of a calendar: 100 a day, less a loss that grows until each wash."""
+
+    total, out = 0.0, []
+    for day in range(days):
+        age = day % interval_d
+        if day and age == 0:
+            total -= cost
+        total += 100.0 - growth * age
+        out.append(total)
+    return out
+
+
+def test_rolling_year_removes_the_day_360_penalty() -> None:
+    """Every candidate interval divides 360, so a 365-day score ends just after a paid wash."""
+
+    from turbineiq.validation.gate5 import CALENDAR_INTERVALS_D, rolling_year_margin
+
+    fixed, rolling = {}, {}
+    for interval in CALENDAR_INTERVALS_D:
+        steady = 365 * (100.0 - (interval - 1) / 2 - 600.0 / interval)  # whole cycles
+        fixed[interval] = _sawtooth(interval, 365)[-1] - steady
+        rolling[interval] = rolling_year_margin(_sawtooth(interval, 730)) - steady
+    assert max(abs(e) for e in rolling.values()) < 0.1 * 600.0  # a tenth of one wash
+    assert max(abs(e) for e in fixed.values()) > 0.4 * 600.0
+    with pytest.raises(ValueError):
+        rolling_year_margin([1.0] * 364)
+
+
+def test_rolling_year_of_a_single_year_is_its_net_margin() -> None:
+    from turbineiq.validation.gate5 import rolling_year_margin
+
+    daily = _sawtooth(30, 365)
+    assert rolling_year_margin(daily) == pytest.approx(daily[-1])
+    stored = _result("twin", 1, 5.0)
+    assert stored.score_usd == 5.0
+    assert replace(stored, rolling_year_usd=7.0).score_usd == 7.0
+
+
+def test_resume_never_mixes_settings() -> None:
+    from argparse import Namespace
+
+    from turbineiq.validation.gate5 import _same_settings, site_key
+
+    args = Namespace(crews=None, grid=None, climate=None, stress=None, rolling_year=False,
+                     planner="auto", planner_horizon_h=None)
+    site = SiteProfile(name="a site")
+    stored = _result("twin", 1, 0.0)
+    assert _same_settings(stored, args, None)
+    assert not _same_settings(stored, args, site)
+    assert _same_settings(replace(stored, site=site_key(site)), args, site)
+    assert site_key(site) != site_key(SiteProfile(name="a site", filter_change_dp_mbar=site.filter_change_dp_mbar + 1))
+    assert not _same_settings(stored, Namespace(**{**vars(args), "stress": "fast_fouling"}), None)
+    assert not _same_settings(stored, Namespace(**{**vars(args), "rolling_year": True}), None)
+    # A crew-limited twin run without its planner is not the default (auto) run.
+    crewed = Namespace(**{**vars(args), "crews": "day_crew"})
+    assert not _same_settings(replace(stored, crews="day_crew", planner=False), crewed, None)
+    assert _same_settings(replace(stored, crews="day_crew", planner=True, planner_horizon_h=96.0), crewed, None)

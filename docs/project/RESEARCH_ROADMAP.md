@@ -55,6 +55,9 @@ still beat a calendar that faces the same constraints, and what do the constrain
 
 ## Evaluation protocol for RQ2 and RQ3
 
+**Status (22 Dec 2026): changed after an audit, after the first tuning run and before any test run. No test seed has
+been run. See [changes to the protocol](#8-changes-to-the-protocol).**
+
 Fixed on 2026-12-14, before any tuning or test run. Anything below that changes after a test result has been seen is
 reported as a change, with the reason and both results.
 
@@ -72,9 +75,9 @@ crew absences and its grid calendar, so every policy faces the same plant and th
 ### 2. What is fixed before the test run
 
 * **Plant and economics.** The UCI 551 site profile (`docs/validation/gate5-site/site.json`), placeholder prices as on
-  main, 365 days, 4 h steps, load patterns `constant`, `dust_season` and `daily_cycle`.
-* **Advisor.** The settings on main at the frozen commit, with no change after tuning except the two planner
-  settings below.
+  main, 730 days, 4 h steps, load patterns `constant`, `dust_season` and `daily_cycle`.
+* **Advisor and planner.** The settings on main at the frozen commit, with no change after tuning. The planner's
+  look-ahead is 96 h, its default. It is not tuned (section 8, change 2).
 * **Constraint sets.** C0: none. C1: `day_crew` (one crew, Monday to Friday 07:00 to 19:00, away one working day in
   ten). C2: `day_crew` plus the synthetic grid calendar (planned line outages known ahead, days when the grid
   operator refuses an outage, short unplanned line trips; see [GRID_MODEL.md](../physics/GRID_MODEL.md)).
@@ -93,16 +96,16 @@ crew absences and its grid calendar, so every policy faces the same plant and th
 A calendar wash that falls on a blocked slot moves to the next allowed one (the simulator refuses it and the harness
 asks again at the next step). Calendar policies do not use the planner: that would no longer be a calendar.
 
-Planner settings tuned on the tuning seeds, under C1 only, and then frozen: the look-ahead (2, 4 or 7 days) and nothing
-else.
-
-How to run them: `gate5 --policies twin calendar_20d calendar_30d calendar_45d calendar_60d calendar_90d
+How to run them: `gate5 --days 730 --rolling-year --policies twin calendar_20d calendar_30d calendar_45d calendar_60d calendar_90d
 calendar_120d`. With several calendars, `summary.json` gives `calendar_means_usd`, `best_calendar` (on the tuning
 seeds, the interval to freeze as `calendar_tuned`) and `hindsight` (the twin against each plant's best interval).
 
 ### 4. Statistics
 
-* For each plant i, the paired gain d_i = net margin of `twin` minus net margin of the baseline, in USD per year.
+* **Score of a run:** its mean net margin over every 365-day window of the two simulated years (366 windows, `gate5
+  --rolling-year`), in USD per year. Each window has all four seasons, and no policy gains or loses by when its last
+  wash falls.
+* For each plant i, the paired gain d_i = score of `twin` minus score of the baseline.
 * Report the mean gain with a **95 % interval** from the t-distribution (n − 1 degrees of freedom), and alongside it a
   95 % percentile bootstrap interval (10 000 resamples, fixed seed) as a check on skew. Report plants won, the median,
   minimum and maximum. 95 % throughout; the 90 % intervals in the older site runs are not reused.
@@ -140,32 +143,70 @@ Hassi R'Mel, Algeria; [SITE_CLIMATE.md](../physics/SITE_CLIMATE.md)). About 25 m
 
 ### 7. Compute and conduct
 
-Measured on 2026-12-14 (one core, 30 days, seed 101, daily cycle): a twin run takes 189 s and a calendar run 57 s, so
-a simulated year is about 0.64 core-hours for the twin and 0.19 for a calendar.
+Measured on 2026-12-14 (one core, 30 days, seed 101, daily cycle), a simulated year is about 0.64 core-hours for the
+twin and 0.19 for a calendar. Every run is two years. The first tuning run took up to 271 minutes for 60 calendar-years
+on a four-core runner, so jobs hold 5 seeds.
 
-| Part | Runs | Core-hours |
+| Part | Runs (two years each) | Core-hours |
 |---|---|---|
-| Tuning: 6 intervals × 10 seeds × 3 patterns × 2 constraint sets (C0, C1) | 360 calendar | about 70 |
-| Tuning: planner look-ahead, 3 settings × 10 seeds × 3 patterns, C1 | 90 twin | about 60 |
-| Test C0: twin and 6 intervals × 30 seeds × 3 patterns | 90 twin, 540 calendar | about 160 |
-| Test C1 and C2: twin, 30 d, tuned × 30 seeds × 3 patterns × 2 | 180 twin, 360 calendar | about 185 |
-| Sensitivity: 4 cases × 10 seeds × 3 patterns, twin and tuned | 120 twin, 120 calendar | about 100 |
+| Tuning: 6 intervals × 10 seeds × 3 patterns × 2 constraint sets (C0, C1) | 360 calendar | about 140 |
+| Test C0: twin and 6 intervals × 30 seeds × 3 patterns | 90 twin, 540 calendar | about 320 |
+| Test C1 and C2: twin, 30 d, tuned × 30 seeds × 3 patterns × 2 | 180 twin, up to 360 calendar | up to 370 |
+| Sensitivity: 4 stress cases, the site and the night crew × 10 seeds × 3 patterns; twin, 30 d, tuned | 180 twin, up to 360 calendar | up to 370 |
 
-About 475 core-hours for tuning and test, 575 with the sensitivity (the earlier estimate of 360 was too low). On
-GitHub Actions, split by pattern and constraint set, that is a few hours of wall time; on one PC with 8 cores it is
-several nights.
+The number of test runs depends on the tuning choices, because a tuned interval of 30 days is not run twice:
+`python -m turbineiq.validation.research_test plan tuning.json --count` prints it (at most 1,710).
 
-The tuning run is `.github/workflows/research-tuning.yml` (15 jobs: calendars per load pattern and constraint set,
-planner look-ahead per load pattern and setting via `gate5 --planner-horizon-h`). Its summary job writes
+The tuning run is `.github/workflows/research-tuning.yml` (12 jobs). Its summary job writes
 `docs/validation/research/tuning/` with `tuning.json`, the choices made by `python -m turbineiq.validation.tuning`.
 
-The test run is `.github/workflows/research-test.yml`: `python -m turbineiq.validation.research_test plan` turns
-`tuning.json` into 72 jobs (1,710 runs), and its `report` step applies the decision rules of section 5 and writes
-`docs/validation/research/test/` (`decisions.json`, one `summary.json` per group).
+The test run is `.github/workflows/research-test.yml` (144 jobs). `python -m turbineiq.validation.research_test plan`
+turns `tuning.json` into jobs, and refuses choices made with another score. `report` applies the decision rules of
+section 5 and writes `docs/validation/research/test/` (`decisions.json`, one `summary.json` per group). It gives no
+verdict unless every plant is there, and the workflow commits nothing until all runs are in.
 
 Conduct: the tuning run finishes and its choices are written into this file before the test run starts. A crashed
 run is rerun with the same seed. A bug found after the test run is fixed, documented, and all test runs are repeated;
 both results are reported. Raw results are committed as on main: `summary.json`, `runs.jsonl`, `ENV.txt`.
+
+### 8. Changes to the protocol
+
+Made on 2026-12-22 after an audit, with the first tuning results known and no test seed run.
+
+**Change 1: two years and a rolling-year score, instead of the net margin after 365 days.** All six candidate
+intervals divide 360, so every calendar without constraints washed on day 360 (180 of 180 tuning runs), paid for it in
+full and had five days to earn it back. That wash costs about 15,000 USD, as much as the gains being tested, and it
+favoured the twin. Crew delays pushed it out of the year for some intervals and not for others, so it also distorted
+the choice of `calendar_tuned` under C1.
+
+**Change 2: the planner's look-ahead is fixed at 96 h and not tuned.** With 48, 96 and 168 h all 30 tuning plants had
+identical wash days. With the day crew, 08:00 on a weekday is the only possible start and every such slot is forecast to
+cost the same, so the earliest one always wins. Under C1 the planner therefore only books the first allowed slot; it
+optimises only when a line outage is announced (C2).
+
+**Correction: the code now follows section 5.** A pattern counts as above zero only if the t and bootstrap intervals
+agree. The cost of each constraint, the hindsight share and the waits are part of the report. These were in the
+protocol from the start but missing from the code.
+
+**First tuning run (17 Dec, commit 1e28958), superseded.** Kept in `docs/validation/research/tuning-one-year/`. Its
+choices, on the 365-day score, were:
+
+| Load pattern | `calendar_tuned` C0 | `calendar_tuned` C1 and C2 | Look-ahead |
+|---|---|---|---|
+| `constant` | 45 d | 30 d | 96 h (tie) |
+| `dust_season` | 45 d | 30 d | 96 h (tie) |
+| `daily_cycle` | 60 d | 60 d | 96 h (tie) |
+
+The tuning is rerun with the new score, and its choices are written here before the test run starts.
+
+**Known and left as they are:**
+
+* Without constraints a calendar wash starts at midnight, because the run does. On a cycling unit that is the cheapest
+  time. At base load an 08:00 start would earn a calendar roughly 4,000 USD a year more (surrogate model, 10 tuning
+  seeds), which favours the twin there.
+* The advisor can go months without a wash after a dust season: fouling levels off, so its score stops growing just
+  below the cost of a wash (tuning seed 1008: washes on days 54 and 256). This counts against the twin in
+  `dust_season`. Any fix must be made and checked on development seeds before the settings are frozen.
 
 ## Phases mapped to the questions
 

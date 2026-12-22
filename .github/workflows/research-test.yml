@@ -11,10 +11,20 @@ name: Research test run
 on:
   workflow_dispatch:
   push:
-    branches: [claude/project-thread-svxh49]
+    branches: [claude/project-thread-svxh49, claude/project-thread-ct2jas]
 
 permissions:
   contents: write
+
+# One test run at a time, never cancelled by a second one.
+concurrency:
+  group: research-test
+  cancel-in-progress: false
+
+# "shell: bash" turns on pipefail, so a crash before a pipe fails the step.
+defaults:
+  run:
+    shell: bash
 
 jobs:
   plan:
@@ -23,6 +33,7 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       expected: ${{ steps.plan.outputs.expected }}
+      scoring: ${{ steps.plan.outputs.scoring }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -34,8 +45,13 @@ jobs:
         run: |
           tuning=docs/validation/research/tuning/tuning.json
           test -f "$tuning" || { echo "no frozen tuning choices at $tuning: run the tuning first"; exit 1; }
-          echo "matrix=$(python -m turbineiq.validation.research_test plan "$tuning")" >> "$GITHUB_OUTPUT"
-          echo "expected=$(python -m turbineiq.validation.research_test plan "$tuning" --count)" >> "$GITHUB_OUTPUT"
+          test ! -f docs/validation/research/test/decisions.json || {
+            echo "the test run has already been decided; it is run once"; exit 1; }
+          # Assign first: a failure inside echo "$(...)" would be hidden.
+          matrix=$(python -m turbineiq.validation.research_test plan "$tuning")
+          expected=$(python -m turbineiq.validation.research_test plan "$tuning" --count)
+          scoring=$(python -m turbineiq.validation.research_test plan "$tuning" --scoring)
+          { echo "matrix=$matrix"; echo "expected=$expected"; echo "scoring=$scoring"; } >> "$GITHUB_OUTPUT"
 
   run:
     needs: plan
@@ -58,6 +74,7 @@ jobs:
           --first-seed ${{ matrix.first_seed }} --seeds ${{ matrix.seeds }}
           --environments ${{ matrix.environment }}
           --policies ${{ matrix.policies }}
+          ${{ needs.plan.outputs.scoring }}
           --site docs/validation/gate5-site/site.json
           ${{ matrix.crews && format('--crews {0}', matrix.crews) || '' }}
           ${{ matrix.grid && format('--grid {0}', matrix.grid) || '' }}
@@ -78,7 +95,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
+          # The commit that ran, not the branch tip: decisions use the code and choices of the runs.
+          ref: ${{ github.sha }}
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -92,12 +111,16 @@ jobs:
           out=docs/validation/research/test
           got=$(cat parts/*/runs.jsonl | grep -c . || true)
           echo "runs: $got of ${{ needs.plan.outputs.expected }}"
+          # No decision and no commit from an incomplete run: rerun the failed jobs first.
+          test "$got" -eq "${{ needs.plan.outputs.expected }}" || { echo "missing runs: rerun the failed jobs"; exit 1; }
           mkdir -p "$out"
           python -W ignore -m turbineiq.validation.research_test report parts \
             --tuning docs/validation/research/tuning/tuning.json --out "$out" | tee "$out/decisions.txt"
           {
             echo "Research protocol, test run (seeds 2001-2030; sensitivity 2001-2010)"
             echo "commit: $GITHUB_SHA"
+            echo "command: python -m turbineiq.validation.gate5 <job options> ${{ needs.plan.outputs.scoring }} --site docs/validation/gate5-site/site.json"
+            echo "job options: python -m turbineiq.validation.research_test plan docs/validation/research/tuning/tuning.json"
             echo "runs: $got of ${{ needs.plan.outputs.expected }} expected"
             echo "runner: GitHub Actions ubuntu-latest, Python 3.12, 4 workers per job"
             echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
@@ -107,5 +130,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$out"
           git commit -m "Research test run: results and decisions ($got of ${{ needs.plan.outputs.expected }} runs)"
-          git push origin HEAD:${GITHUB_REF_NAME}
-          test "$got" -eq "${{ needs.plan.outputs.expected }}" || { echo "missing runs: rerun the failed jobs"; exit 1; }
+          git fetch origin "$GITHUB_REF_NAME"
+          git rebase FETCH_HEAD
+          git push origin "HEAD:${GITHUB_REF_NAME}"
