@@ -25,7 +25,7 @@ import argparse
 import json
 import statistics
 from collections import defaultdict
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from .gate5 import CALENDAR_POLICIES, ENVIRONMENTS, PolicyResult, paired_intervals, summarise
@@ -230,7 +230,7 @@ def report(parts: Path, out: Path, tuning: dict) -> dict:
             if line.strip():
                 by_group[group].append(PolicyResult(**json.loads(line)))
     for group, runs in by_group.items():
-        if any(r.days != DAYS or r.rolling_year_usd is None for r in runs):
+        if any(r.days != DAYS or None in (r.rolling_year_usd, r.first_year_usd) for r in runs):
             raise ValueError(f"{group}: runs scored another way than the protocol's two years")
         if len(_by_plant(runs)) != len(runs):
             raise ValueError(f"{group}: the same run appears twice")
@@ -251,6 +251,10 @@ def report(parts: Path, out: Path, tuning: dict) -> dict:
             "question": DECISION_GROUPS.get(group, "sensitivity (reported, not decided on)"),
             "runs": len(runs),
             "decision": decide(runs, reference, expected_seeds(group)),
+            # Reported beside the decision, never in place of it (section 8, change 1).
+            "one_year_score": decide(
+                [replace(r, rolling_year_usd=r.first_year_usd) for r in runs], reference, expected_seeds(group)
+            ),
             "waiting": waiting(runs),
         }
     if "C0" in results:
@@ -283,7 +287,10 @@ def main(argv: list[str] | None = None) -> None:
         print(expected_runs(jobs) if args.count else json.dumps({"include": jobs}))
         return
     for group, entry in report(args.parts, args.out, tuning).items():
-        print(f"{group} ({entry['question']}): {entry['decision']['verdict']}, {entry['runs']} runs")
+        print(
+            f"{group} ({entry['question']}): {entry['decision']['verdict']}, {entry['runs']} runs "
+            f"(one-year score, reported only: {entry['one_year_score']['verdict']})"
+        )
 
 
 if __name__ == "__main__":

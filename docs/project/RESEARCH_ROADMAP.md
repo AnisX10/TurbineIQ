@@ -179,6 +179,21 @@ full and had five days to earn it back. That wash costs about 15,000 USD, as muc
 favoured the twin. Crew delays pushed it out of the year for some intervals and not for others, so it also distorted
 the choice of `calendar_tuned` under C1.
 
+*What had been seen when this score was chosen.* The gains had been looked at, so this is not a blind choice:
+
+* The 365-day gains of the twin over `calendar_tuned` on the ten tuning seeds under C1: +8.0k (`constant`), −0.4k
+  (`dust_season`) and +9.6k USD a year (`daily_cycle`). The tuning had no twin runs under C0.
+* Estimates from a fast surrogate (a table of the turbine model, with the true health in place of the estimator) on
+  the same seeds: 359, 365 and 1,095 day runs; two years averaged over the end date; and the rolling year, computed
+  once it was written. The last form was picked because it recovers a calendar's steady cost in a synthetic check,
+  which end-date averaging did not.
+* On that surrogate the rolling year *lowers* the twin's gain over the best calendar: +4.8k, −8.0k and +0.8k USD a year
+  under C0, against about +17k, −2k and +16k on the 365-day score. The change makes RQ2 and RQ3 harder to support.
+
+*Both scores are reported.* The net margin of the first 365 days of the same runs is put through the same rule and
+published beside the decision (`one_year_score` in `decisions.json`), whichever way it goes. The decision is taken on
+the rolling year only. The one-year figures use the calendars tuned on the rolling year.
+
 **Change 2: the planner's look-ahead is fixed at 96 h and not tuned.** With 48, 96 and 168 h all 30 tuning plants had
 identical wash days. With the day crew, 08:00 on a weekday is the only possible start and every such slot is forecast to
 cost the same, so the earliest one always wins. Under C1 the planner therefore only books the first allowed slot; it

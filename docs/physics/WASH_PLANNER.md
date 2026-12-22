@@ -97,6 +97,19 @@ With the 4 h step of gate 5, the 2 h restart after a line outage ends inside a s
 `online_fraction` of 0.5, and gate 5 counts margin, fuel and offline hours by it. The step in which an unplanned trip
 begins is still counted as fully offline, up to 4 h too much per trip and the same for every policy.
 
+## Changes to gate 5 numbers (22 Dec 2026)
+
+Rerunning gate 5 **with a grid calendar** (`--grid tight_grid`) gives different numbers from before, for the twin and
+the calendars:
+
+* the restart after a line outage now counts as hours offline (see above), which lowers every policy's margin;
+* the planner no longer knows when an unplanned trip will end, and a trip that is over no longer lifts a no-outage day;
+* a filter change the twin was refused is asked for again while the unit is off line, as the calendars always did.
+
+Without a grid calendar nothing changes, with or without crews: all three act only around a line outage. Checked on the
+surrogate model with development seeds 101 to 108, twin and 30-day calendar, three load patterns: 96 of 96 runs
+identical without a grid calendar; with it, margins fell by 2,700 to 7,600 USD a year.
+
 ## Limits
 
 * **Slot grid.** Starts only on the 4 h harness steps. With the day crew (07:00 to 19:00) and an 8 h wash, the only

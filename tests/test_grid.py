@@ -216,6 +216,35 @@ def test_a_wash_does_not_skip_the_restart(wash_after_h, off_h):
     assert off == pytest.approx(off_h)
 
 
+@pytest.mark.parametrize("wash", [False, True])
+def test_a_second_outage_during_the_restart_starts_the_restart_again(wash):
+    """Line out 0-2 h, back for 1 h (restart not done), out again 3-5 h: back at 7 h."""
+
+    sim = _sim()
+    sim.step()
+    statuses = []
+    for k in range(20):
+        sim.grid.line_open = k < 4 or 6 <= k < 10
+        if wash and k == 1:  # 0.5 h into the first outage: the 8 h wash outlasts both
+            assert sim.handle_command({"command": "offline_wash"}).accepted
+        _, truth = sim.step()
+        statuses.append(truth.status)
+        assert truth.online_fraction == 1.0
+    first_running = statuses.index(RUNNING) * 0.5
+    assert first_running == (8.5 if wash else 5.0 + RESTART_H)
+    assert set(statuses[: statuses.index(RUNNING)]) == ({GRID_TRIP, OFFLINE_WASH} if wash else {GRID_TRIP})
+
+
+def test_an_outage_right_after_the_restart_is_a_new_trip():
+    sim = _sim()
+    sim.step()
+    statuses = []
+    for k in range(16):
+        sim.grid.line_open = k < 2 or 7 <= k < 9  # restart done at 3 h, second outage at 3.5 h
+        statuses.append(sim.step()[1].status)
+    assert statuses == [GRID_TRIP] * 6 + [RUNNING] + [GRID_TRIP] * 6 + [RUNNING] * 3
+
+
 def test_droop_acts_on_what_the_unit_can_make():
     """A set point above today's base load must not hide the governor's response."""
 

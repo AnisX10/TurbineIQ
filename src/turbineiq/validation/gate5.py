@@ -225,6 +225,8 @@ class PolicyResult:
     # Mean net margin of every 365-day window of a longer run (see ``rolling_year_margin``).
     # None: scored on the whole run, as before.
     rolling_year_usd: float | None = None
+    # With it, the net margin of the first 365 days alone (the protocol's earlier score).
+    first_year_usd: float | None = None
 
     @property
     def score_usd(self) -> float:
@@ -479,6 +481,7 @@ def run_policy(
         planner_horizon_h=(planner_config or PlannerConfig()).horizon_h if use_planner else None,
         site=site_key(site),
         rolling_year_usd=round(rolling_year_margin(net_by_day), 0) if rolling_year else None,
+        first_year_usd=round(net_by_day[364], 0) if rolling_year else None,
     )
 
 

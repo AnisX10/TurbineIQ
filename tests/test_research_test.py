@@ -54,7 +54,7 @@ SEEDS = list(range(2001, 2031))
 TUNED = dict.fromkeys(PATTERNS, "calendar_45d")
 BASE = PolicyResult(
     "twin", "constant", 2001, DAYS, 0, 0, 0, 0, 0, 0, 0, 0, [],
-    rolling_year_usd=0.0,
+    rolling_year_usd=0.0, first_year_usd=0.0,
 )
 
 
@@ -131,6 +131,9 @@ def test_report_writes_decisions_costs_and_hindsight(tmp_path):
     _write(parts, "C1__all__0", _runs(dict.fromkeys(PATTERNS, _spread(12)), "calendar_60d", crews="day_crew"))
     results = report(parts, tmp_path / "out", TUNING)
     assert results["C0"]["decision"]["verdict"] == results["C1"]["decision"]["verdict"] == "supported"
+    # The one-year score is reported beside the decision, from its own numbers (all equal here).
+    assert results["C0"]["one_year_score"]["verdict"] == "inconclusive"
+    assert results["C0"]["one_year_score"]["patterns"]["constant"]["mean_gain_usd"] == 0
     assert results["C1"]["constraint_cost"]["constant"]["mean_cost_usd"] == pytest.approx(8)
     share = results["C0"]["hindsight_share"]["constant"]
     assert (share["twin_gain_usd"], share["hindsight_gain_usd"], share["share"]) == (30, 10, 3.0)
