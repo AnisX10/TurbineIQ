@@ -184,7 +184,17 @@ can also cost: seed 101 lost 11k. Factors of 1.25 and 1.5 gained less in `dust_s
 kept. Against the best of the 30, 45 and 60 day calendars in `dust_season` the twin moves from −2.4k ± 7.6k to
 +3.1k ± 5.8k without constraints, and from −5.6k ± 6.8k to −0.2k ± 5.9k with the day crew: still a tie, not a win.
 
-Not yet checked with the full estimator.
+**With the full twin** (real turbine model and estimator, `dust_season`, no constraints, 260 days, net margin), only on
+the two plants with the largest surrogate gains, so not a fair sample:
+
+| Seed | Wash days, rule off | Wash days, rule on | Gain, USD |
+|---|---|---|---|
+| 304 | 43, 256 | 43, 84, 247 | +4,800 |
+| 306 | 38, 112, 181, 240 | 38, 74, 111, 147, 205 | +6,300 |
+
+The gain is real on both but much smaller than on the surrogate, and seed 304 still went 163 days without a wash. So the
+rule reduces the problem and does not remove it, and the surrogate overstates what it is worth. The settings were
+frozen here rather than tuned further.
 
 ## Also changed
 
