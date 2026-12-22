@@ -65,7 +65,7 @@ reported as a change, with the reason and both results.
 
 | Set | Seeds | Used for |
 |---|---|---|
-| Development | 7, 51, 101 to 108 | Everything on main so far (gate 5, site runs, stress, the advisor fixes). Never used again for a claim |
+| Development | 7, 51, 101 to 108, 301 to 315 | Everything on main so far (gate 5, site runs, stress, the advisor fixes). Never used again for a claim |
 | Tuning | 1001 to 1010 | Choosing the calendar interval and the planner settings (below). Results reported in an appendix only |
 | Test | 2001 to 2030 | The final comparison. Run once, with the settings frozen |
 
@@ -199,6 +199,12 @@ identical wash days. With the day crew, 08:00 on a weekday is the only possible 
 cost the same, so the earliest one always wins. Under C1 the planner therefore only books the first allowed slot; it
 optimises only when a line outage is announced (C2).
 
+**Change 3: the advisor's overdue rule.** The advisor could go months without a wash after a dust season: fouling
+levels off, so its score stopped growing just below the cost of a wash (tuning seed 1008: washes on days 54 and 256). A
+wash is now also due once the unit has run as long as its earlier cycles at a loss that justified washing then
+([MAINTENANCE_ADVISOR.md](../physics/MAINTENANCE_ADVISOR.md)). The flaw was found on a tuning seed; the fix was designed
+and checked on development seeds only, now 7, 51, 101 to 108 and 301 to 315. It favours the twin in `dust_season`.
+
 **Correction: the code now follows section 5.** A pattern counts as above zero only if the t and bootstrap intervals
 agree. The cost of each constraint, the hindsight share and the waits are part of the report. These were in the
 protocol from the start but missing from the code.
@@ -214,14 +220,11 @@ choices, on the 365-day score, were:
 
 The tuning is rerun with the new score, and its choices are written here before the test run starts.
 
-**Known and left as they are:**
+**Known and left as it is:**
 
 * Without constraints a calendar wash starts at midnight, because the run does. On a cycling unit that is the cheapest
   time. At base load an 08:00 start would earn a calendar roughly 4,000 USD a year more (surrogate model, 10 tuning
   seeds), which favours the twin there.
-* The advisor can go months without a wash after a dust season: fouling levels off, so its score stops growing just
-  below the cost of a wash (tuning seed 1008: washes on days 54 and 256). This counts against the twin in
-  `dust_season`. Any fix must be made and checked on development seeds before the settings are frozen.
 
 ## Phases mapped to the questions
 

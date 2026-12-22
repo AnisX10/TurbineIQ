@@ -102,6 +102,11 @@ class AdvisorConfig:
     # margin, if the downtime saved outweighs half a day of fouling loss.
     # 0 turns this off. Base-load units never wait.
     wash_low_load_window_h: float = 24.0
+    # A wash is also due once the unit has run this many times as long as its earlier wash
+    # cycles and still loses at least what justified those washes. Needed after a dusty
+    # period: fouling has levelled off, so the cost rule's score has stopped growing, just
+    # short of the cost, although a wash would last again. 0 turns it off.
+    wash_overdue_factor: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -252,6 +257,9 @@ class MaintenanceAdvisor:
         self._filter_dp_readings: deque = deque()
         self._last_part_load: tuple[datetime, float] | None = None
         self._wash_waiting_since: datetime | None = None
+        # (hours since the last wash, loss rate) at each wash the cost rule asked for.
+        self._wash_cycles: list[tuple[float, float]] = []
+        self._cost_rule_cycle: tuple[float, float] | None = None
         self.outcomes: list[WashOutcome] = []
         self.last_figures: dict = {}
 
@@ -266,6 +274,9 @@ class MaintenanceAdvisor:
             self._pre_wash_rate = self.last_figures.get("wash_loss_rate_usd_h")
             self._pre_wash_health = self._last_health.copy()
             self._wash_done_at = time
+            if self._cost_rule_cycle is not None:
+                self._wash_cycles.append(self._cost_rule_cycle)
+                self._cost_rule_cycle = None
             self._wash.reset(time)
         elif kind == FILTER:
             self._filter_done_at = time
@@ -314,6 +325,18 @@ class MaintenanceAdvisor:
     def on_decision(self, kind: str, approved: bool) -> None:
         if not approved:
             self._pending.discard(kind)
+            if kind == WASH:
+                self._cost_rule_cycle = None
+
+    def _wash_overdue(self, time: datetime, loss_rate: float) -> bool:
+        """Has this cycle outlasted the earlier ones at a loss that justified washing then?"""
+
+        factor = self.config.wash_overdue_factor
+        if factor <= 0 or not self._wash_cycles:
+            return False
+        hours = float(np.median([h for h, _ in self._wash_cycles]))
+        rate = float(np.median([r for _, r in self._wash_cycles]))
+        return self._wash.hours(time) >= factor * hours and loss_rate >= rate
 
     # -- main entry ----------------------------------------------------------
 
@@ -371,14 +394,18 @@ class MaintenanceAdvisor:
         # A wash held for low load is released when part load comes, even if
         # the lower part-load loss rate has dipped the score below the cost.
         released = self._wash_waiting_since is not None and load is not None
-        due = (wash_score >= wash_cost and wash_smooth > 0) or released
+        by_cost = wash_score >= wash_cost and wash_smooth > 0
+        overdue = not by_cost and not released and self._wash_overdue(time, wash_smooth)
+        due = by_cost or released or overdue
         if WASH not in self._pending and due:
             if self._wait_for_low_load(time, load, inlet_c, tags["AMB_P"], wash_smooth):
                 self.last_figures["wash_waiting_for_low_load"] = True
             else:
                 timed = self._wash_waiting_since is not None
                 self._wash_waiting_since = None
-                rec = self._recommend(time, WASH, wash_smooth, wash_score, wash_cost)
+                rec = self._recommend(time, WASH, wash_smooth, wash_score, wash_cost, overdue=overdue)
+                if by_cost:
+                    self._cost_rule_cycle = (self._wash.hours(time), wash_smooth)
                 if timed:
                     rec = replace(
                         rec,
@@ -453,6 +480,7 @@ class MaintenanceAdvisor:
         score: float,
         cost: float,
         limit: bool = False,
+        overdue: bool = False,
     ) -> Recommendation:
         self._pending.add(kind)
         e = self.economics
@@ -480,6 +508,12 @@ class MaintenanceAdvisor:
                 f"The filter pressure drop ({self.last_figures.get('filter_dp_mbar')} mbar) "
                 f"has reached the {self.config.filter_dp_limit_mbar:g} mbar limit set below "
                 "the high-dP protection trip, so a change is due whatever the cost rule says."
+            )
+        elif overdue:
+            justification += (
+                "The unit has run longer than its earlier wash cycles and loses at least what "
+                f"justified those washes. The fouling has levelled off, so the decision score "
+                f"({score:,.0f} USD) will not reach the action cost by waiting."
             )
         else:
             justification += (
