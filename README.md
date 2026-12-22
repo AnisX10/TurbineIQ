@@ -14,9 +14,9 @@
 
 </div>
 
-TurbineIQ estimates the gas-path health of a heavy-duty, single-shaft gas turbine from ordinary plant tags, tells
-the operator when a compressor wash or an inlet filter change pays for itself, and shows the whole onshore site
-live in 3D. A person approves every action; the twin never writes to a control system.
+TurbineIQ estimates the gas-path health of a heavy-duty, single-shaft gas turbine from ordinary plant tags, flags
+when a compressor wash or an inlet filter change may be worth scheduling, and shows the whole onshore site live
+in 3D. A person approves every action; the twin never writes to a control system.
 
 ## Tested on real turbine data
 
@@ -48,7 +48,7 @@ advantage is that it explains *why* and extrapolates when the site's inlet syste
 |---|---|
 | **Gas-path physics** | Real-gas TESPy model of a 6B.03-class unit, calibrated to the public catalog rating, with off-design and load control. |
 | **Health estimation** | Unscented Kalman filter on compressor flow, compressor efficiency and turbine efficiency, with ±2σ uncertainty and sensor-drift detection. |
-| **Maintenance advice** | Prices each health loss in money per hour and recommends a wash or filter change when it pays. A named person approves or rejects it. |
+| **Maintenance advice** | Prices each health loss in money per hour and proposes a wash or filter change for a named person to approve or reject. Experimental: see the scope notes below. |
 | **Live 3D worksite** | Unity URP model of the whole onshore site (filter house, package, generator, fuel gas skid, transformer, control room) bound to live tags. Walk in, open the enclosure, inspect each asset. |
 | **Web console** | React and Three.js: live tags, health trends, recommendations, worksite and turbine views. |
 | **Operator training** | Instructor station with scripted scenarios (sandstorm, drifting filter, price peaks). The debrief prices every trainee decision against the twin's own advice. |
@@ -132,8 +132,11 @@ Every push runs these in GitHub Actions. Validation gates and their results are 
 
 ## Scope and honesty
 
-* **Simulated plant, real physics.** Closed-loop results run on the plant simulator. Maintenance savings are
-  simulated and use placeholder economics (electricity, fuel, wash and filter costs) until a site supplies its own.
+* **Simulated plant, real physics.** Closed-loop results run on the plant simulator with placeholder economics
+  (electricity, fuel, wash and filter costs) until a site supplies its own.
+* **No proven maintenance savings.** With filter-loading rates measured on a real unit, the advisor did not beat
+  fixed 30- or 60-day wash schedules in simulation. The proven part today is the physics prediction and event
+  detection above; the advisor stays experimental until it is tuned and tested on a site's own history.
 * **Advisory only.** No DCS, SCADA or PLC write path exists. Commands reach the simulator only.
 * **Generic geometry.** The 3D site is a simplified onshore layout with class-level proportions from public photos,
   not a site or OEM drawing. "6B.03-class" refers to the public rating used for calibration. TurbineIQ is
