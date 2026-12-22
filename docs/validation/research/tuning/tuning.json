@@ -1,0 +1,99 @@
+{
+ "constant": {
+  "calendar_tuned": {
+   "C1": {
+    "best": "calendar_45d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 5982588.0,
+     "calendar_30d": 6036437.0,
+     "calendar_45d": 6046503.0,
+     "calendar_60d": 6033826.0,
+     "calendar_90d": 6000121.0,
+     "calendar_120d": 5971360.0
+    }
+   },
+   "C0": {
+    "best": "calendar_45d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 5958576.0,
+     "calendar_30d": 6025945.0,
+     "calendar_45d": 6040824.0,
+     "calendar_60d": 6030009.0,
+     "calendar_90d": 5997809.0,
+     "calendar_120d": 5969534.0
+    }
+   },
+   "C2": {
+    "best": "calendar_45d",
+    "note": "C2 uses the C1 interval"
+   }
+  }
+ },
+ "daily_cycle": {
+  "calendar_tuned": {
+   "C1": {
+    "best": "calendar_90d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 4648712.0,
+     "calendar_30d": 4729586.0,
+     "calendar_45d": 4771020.0,
+     "calendar_60d": 4782733.0,
+     "calendar_90d": 4782780.0,
+     "calendar_120d": 4776389.0
+    }
+   },
+   "C0": {
+    "best": "calendar_60d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 4667123.0,
+     "calendar_30d": 4747130.0,
+     "calendar_45d": 4784250.0,
+     "calendar_60d": 4792915.0,
+     "calendar_90d": 4789441.0,
+     "calendar_120d": 4781860.0
+    }
+   },
+   "C2": {
+    "best": "calendar_90d",
+    "note": "C2 uses the C1 interval"
+   }
+  }
+ },
+ "dust_season": {
+  "calendar_tuned": {
+   "C1": {
+    "best": "calendar_45d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 5903481.0,
+     "calendar_30d": 5952590.0,
+     "calendar_45d": 5960896.0,
+     "calendar_60d": 5948967.0,
+     "calendar_90d": 5923007.0,
+     "calendar_120d": 5897527.0
+    }
+   },
+   "C0": {
+    "best": "calendar_45d",
+    "seeds": 10,
+    "means_usd": {
+     "calendar_20d": 5880266.0,
+     "calendar_30d": 5942000.0,
+     "calendar_45d": 5954764.0,
+     "calendar_60d": 5944274.0,
+     "calendar_90d": 5919759.0,
+     "calendar_120d": 5894875.0
+    }
+   },
+   "C2": {
+    "best": "calendar_45d",
+    "note": "C2 uses the C1 interval"
+   }
+  }
+ },
+ "scoring": "rolling_year"
+}

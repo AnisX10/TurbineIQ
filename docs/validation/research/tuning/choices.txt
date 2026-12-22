@@ -1,0 +1,9 @@
+constant C1: calendar_tuned = calendar_45d
+constant C0: calendar_tuned = calendar_45d
+constant C2: calendar_tuned = calendar_45d
+daily_cycle C1: calendar_tuned = calendar_90d
+daily_cycle C0: calendar_tuned = calendar_60d
+daily_cycle C2: calendar_tuned = calendar_90d
+dust_season C1: calendar_tuned = calendar_45d
+dust_season C0: calendar_tuned = calendar_45d
+dust_season C2: calendar_tuned = calendar_45d
