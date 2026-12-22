@@ -19,7 +19,8 @@ TURBINEIQ_LIVE=1 TURBINEIQ_TRAINING=1 TURBINEIQ_ASSET_ID=TIQ-TRAIN-01 uvicorn tu
 
 * **Instructor:** open `http://127.0.0.1:8003/#/instructor` (the built React app, `frontend/dist`). Enter your name,
   pick a scenario, enter the trainee's name and start. During the session: pause, resume, change the speed, bring a
-  scripted event forward, send a notice, end. The page shows what the trainee cannot: the true fouling and filter
+  scripted event forward, start a grid event of their own (frequency dip, high frequency, voltage sag or line trip,
+  up to 72 h), send a notice, end. The page shows what the trainee cannot: the true fouling and filter
   pressure drop, measured against true, faulty instruments, events in force, the shadow advisor's recommendations and
   the cost of waiting, and the trainee's actions as they happen.
 * **Trainee:** start the player with `-tiq-api http://127.0.0.1:8003` (or set the API address in its Settings). A
@@ -50,7 +51,7 @@ The trainee's run is compared with:
 | Best possible (hindsight) | The best single time for the scenario's searched action on a grid, found by trying them all on the true plant. No trainee can know this. |
 
 All references follow dispatcher requests. They depend only on the scenario and its events, so they are computed
-once and cached under `data/generated/training/references/`. When the instructor brings an event forward, the
+once and cached under `data/generated/training/references/`. When the instructor brings an event forward or starts one of their own, the
 session is non-standard and its references are rerun after it ends (minutes).
 
 The debrief also lists trips, refused commands, how much of the time asked the dispatcher's load was held (within
@@ -139,6 +140,11 @@ Grid events and the unit's response are synthetic and quasi-steady: see
 Any event may carry `text`, shown to the trainee when it starts. Events without text are silent: a sensor fault is
 for the trainee to find.
 
+An instructor's own grid event follows the same rules and limits as one in a file and starts at once. One still in
+force at the end stops with the session, as a scripted one does. It is refused if
+it would overlap another event of the same kind, or another frequency event, that is already in the session. Without a
+text of its own the trainee gets a one-line notice.
+
 ## Bus topics
 
 | Topic | Direction | Content |
@@ -147,4 +153,4 @@ for the trainee to find.
 | `turbineiq/<asset>/health` | runner to viewers | the shadow estimator's estimates |
 | `turbineiq/<asset>/training` | runner to viewers | the trainee's view (retained), then the debrief |
 | `turbineiq/<asset>/training/instructor` | runner to the instructor | hidden truth, shadow advisor, replies to controls |
-| `turbineiq/<asset>/instructor` | instructor to runner | start, pause, resume, speed, inject, notice, end |
+| `turbineiq/<asset>/instructor` | instructor to runner | start, pause, resume, speed, inject, grid_event, notice, end |

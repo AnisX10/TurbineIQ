@@ -156,6 +156,39 @@ export function reduceTraining(state: TrainingState, action: TrainingAction): Tr
   return state
 }
 
+export type GridEventKind = 'frequency_dip' | 'high_frequency' | 'voltage_sag' | 'line_trip'
+
+export interface GridEventRequest {
+  kind: GridEventKind
+  duration_h: number
+  offset_hz?: number
+  depth_pu?: number
+  text?: string
+}
+
+// Limits as in plant/grid.py and the training API; the runner has the last word.
+export const MAX_GRID_EVENT_H = 72
+export const GRID_EVENTS: Record<GridEventKind, { label: string; size?: { label: string; max: number; initial: string } }> = {
+  frequency_dip: { label: 'Frequency dip', size: { label: 'Drop, Hz', max: 1.5, initial: '0.4' } },
+  high_frequency: { label: 'High frequency', size: { label: 'Rise, Hz', max: 1.5, initial: '0.3' } },
+  voltage_sag: { label: 'Voltage sag', size: { label: 'Depth, %', max: 50, initial: '12' } },
+  line_trip: { label: 'Line trip' },
+}
+
+/** The request for the instructor's form, or null while a number is missing or out of range. */
+export function gridEventRequest(kind: GridEventKind, duration: string, size: string, text = ''): GridEventRequest | null {
+  const duration_h = duration.trim() ? Number(duration) : NaN
+  if (!(duration_h > 0 && duration_h <= MAX_GRID_EVENT_H)) return null
+  const request: GridEventRequest = { kind, duration_h }
+  if (text.trim()) request.text = text.trim()
+  const spec = GRID_EVENTS[kind].size
+  if (!spec) return request
+  const value = size.trim() ? Number(size) : NaN
+  if (!(value > 0 && value <= spec.max)) return null
+  if (kind === 'voltage_sag') return { ...request, depth_pu: value / 100 }
+  return { ...request, offset_hz: kind === 'frequency_dip' ? -value : value }
+}
+
 export function usd(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '-'
   const sign = value < 0 ? '-' : ''

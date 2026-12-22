@@ -25,6 +25,15 @@ const snapshot = {
   ],
   recommendations: [{ id: 7, kind: 'offline_wash', justification: 'Recoverable loss has reached the wash cost.', status: 'open' }],
   acks: [],
+  grid: {
+    available: true, synthetic: true, time: '2026-03-01T10:00:00Z', unit_status: 'running',
+    breakers: { generator: 'closed', line: 'closed' },
+    frequency_hz: 49.62, hv_bus_kv: 131.8, export_mw: 38.2, export_mvar: 15.9, transformer_oil_c: 74.3,
+    events: [
+      { id: 'frequency_dip-1', kind: 'frequency_dip', label: 'Low grid frequency', detail: '49.62 Hz, nominal 50 Hz.', started_at: '2026-03-01T10:00:00Z', ended_at: null, active: true },
+      { id: 'line_trip-1', kind: 'line_trip', label: 'Line out', detail: 'The outgoing line is open and the unit cannot export.', started_at: '2026-02-28T02:00:00Z', ended_at: '2026-02-28T14:00:00Z', active: false },
+    ],
+  },
   simulator_only: true,
 }
 
@@ -82,6 +91,23 @@ test('live page passes axe in both themes and has no horizontal scroll at 320px'
     expect(overflow).toBeLessThanOrEqual(0)
     await context.close()
   }
+})
+
+test('switchyard panel follows the grid messages on the stream', async ({ page }) => {
+  let push: (data: object) => void = () => {}
+  await page.route('**/api/health', (route) => route.fulfill({ json: { status: 'ok', live_twin: true } }))
+  await page.routeWebSocket(/\/api\/live\/stream$/, (ws) => {
+    push = (data) => ws.send(JSON.stringify({ type: 'grid', data }))
+    ws.send(JSON.stringify({ type: 'snapshot', data: snapshot }))
+  })
+  await page.goto('/#/live')
+  const yard = page.locator('.yard-panel')
+  await expect(yard).toContainText('49.62')
+  await expect(yard.locator('.yard-banner')).toHaveText('Low grid frequency')
+  await expect(yard).toContainText('Synthetic')
+  push({ ...snapshot.grid, breakers: { generator: 'open', line: 'open' }, frequency_hz: null, hv_bus_kv: 0, export_mw: 0, events: [] })
+  await expect(yard.getByRole('img')).toHaveAccessibleName(/line breaker open/)
+  await expect(yard.locator('.yard-banner')).toHaveCount(0)
 })
 
 test('worksite view ties each asset to live values and opens the turbine', async ({ page }) => {
