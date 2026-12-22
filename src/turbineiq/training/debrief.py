@@ -157,7 +157,7 @@ def compare(
 
 
 def build_debrief(session, trainee: RunResult, cache_dir: Path | None = None, workers=None) -> dict:
-    """References for the session's events (rerun if the instructor moved one), then compare."""
+    """References for the session's events (rerun if the instructor moved or added one), then compare."""
 
     events = None if session.standard else tuple(session.run.events)
     refs = references(session.scenario, events, cache_dir=cache_dir or CACHE_DIR, workers=workers)
@@ -189,7 +189,7 @@ def to_markdown(debrief: dict) -> str:
         f"Trainee: {debrief.get('trainee', 'unknown')}  ",
         f"Session: {debrief.get('session_id', '-')}"
         + (
-            "" if debrief.get("standard", True) else " (non-standard: an event was brought forward)"
+            "" if debrief.get("standard", True) else " (non-standard: the instructor changed the events)"
         ),
         "",
         f"**{debrief['verdict']}**",

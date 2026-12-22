@@ -11,7 +11,7 @@ The live twin's API (port 8001, its own asset) is not touched. Routes:
 * ``GET  /api/training/scenarios``  scenario cards
 * ``GET  /api/training/state``      what the trainee sees (and the last debrief)
 * ``GET  /api/training/instructor`` the instructor's view: hidden truth, shadow advisor
-* ``POST /api/training/start|pause|resume|speed|inject|notice|end``  instructor controls,
+* ``POST /api/training/start|pause|resume|speed|inject|grid-event|notice|end``  instructor controls,
   each with the instructor's name, answered by the runner
 * ``GET  /api/training/debrief``    the last debrief
 * ``WS   /api/training/stream``     trainee view and instructor view as they change
@@ -29,11 +29,12 @@ import logging
 import os
 import threading
 import uuid
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
+from turbineiq.plant.grid import MAX_FREQUENCY_OFFSET_HZ, MAX_SAG_DEPTH_PU
 from turbineiq.training.engine import TRAINING_ASSET_PREFIX
 from turbineiq.training.scenario import SCENARIO_DIR, ScenarioError, load_all
 from turbineiq.training.session import (
@@ -49,6 +50,7 @@ REPLY_TIMEOUT_S = 30.0
 # Starting builds the plant model, and a control that lands mid-step waits for the step
 # (the advisor makes one take about a second on a laptop, longer at full CPU).
 START_TIMEOUT_S = 120.0
+MAX_GRID_EVENT_H = 72.0
 
 
 class TrainingState:
@@ -244,6 +246,18 @@ class Inject(Instructor):
     event: str = Field(min_length=1, max_length=80)
 
 
+class GridEvent(Instructor):
+    """A grid event of the instructor's own, starting now (synthetic, simulator only)."""
+
+    kind: Literal["frequency_dip", "high_frequency", "voltage_sag", "line_trip"]
+    duration_h: float = Field(gt=0, le=MAX_GRID_EVENT_H, allow_inf_nan=False)
+    offset_hz: float | None = Field(
+        default=None, ge=-MAX_FREQUENCY_OFFSET_HZ, le=MAX_FREQUENCY_OFFSET_HZ, allow_inf_nan=False
+    )
+    depth_pu: float | None = Field(default=None, gt=0, le=MAX_SAG_DEPTH_PU, allow_inf_nan=False)
+    text: str | None = Field(default=None, max_length=MAX_NOTICE_CHARS)
+
+
 class Notice(Instructor):
     text: str = Field(min_length=1, max_length=MAX_NOTICE_CHARS)
 
@@ -326,6 +340,13 @@ def create_training_router(
         if _blank(body.by):
             raise HTTPException(status_code=422, detail="by must not be blank")
         return _control({"action": "inject", "event": body.event, "by": body.by.strip()})
+
+    @router.post("/grid-event")
+    def grid_event(body: GridEvent) -> dict[str, Any]:
+        if _blank(body.by):
+            raise HTTPException(status_code=422, detail="by must not be blank")
+        control = body.model_dump(exclude_none=True)
+        return _control({"action": "grid_event", **control, "by": body.by.strip()})
 
     @router.post("/notice")
     def notice(body: Notice) -> dict[str, Any]:

@@ -1,8 +1,10 @@
 import { useEffect, useReducer, useState } from 'react'
-import { Eye, GraduationCap, Megaphone, Pause, Play, ShieldCheck, Square, Zap } from 'lucide-react'
+import { Eye, GraduationCap, Megaphone, Pause, Play, ShieldCheck, Square, UtilityPole, Zap } from 'lucide-react'
 import { trainingApi } from './trainingApi'
 import {
+  GRID_EVENTS,
   commandLabel,
+  gridEventRequest,
   hours,
   percentOf,
   progress,
@@ -10,7 +12,7 @@ import {
   signedUsd,
   usd,
 } from './trainingLogic'
-import type { CostOfWaiting, Debrief, InstructorView, ScenarioCard, TraineeView, TrainingEvent } from './trainingLogic'
+import type { CostOfWaiting, Debrief, GridEventKind, InstructorView, ScenarioCard, TraineeView, TrainingEvent } from './trainingLogic'
 import '../overview/Overview.css'
 import '../live/Live.css'
 import './Training.css'
@@ -165,6 +167,35 @@ function CostRows({ cost }: { cost: CostOfWaiting }) {
   )
 }
 
+function GridEventForm({ name }: { name: string }) {
+  const control = useControl(name)
+  const [kind, setKind] = useState<GridEventKind>('frequency_dip')
+  const [duration, setDuration] = useState('1')
+  const [size, setSize] = useState(GRID_EVENTS.frequency_dip.size?.initial ?? '')
+  const [text, setText] = useState('')
+  const spec = GRID_EVENTS[kind].size
+  const request = gridEventRequest(kind, duration, size, text)
+  return (
+    <div className="training-sub">
+      <h3><UtilityPole size={13} aria-hidden="true" /> Start a grid event (synthetic)</h3>
+      <p className="live-note">Starts now, on the simulated grid only. The session becomes non-standard, as when an event is brought forward.</p>
+      <div className="live-rec-actions">
+        <label className="training-inline">Event
+          <select value={kind} onChange={(e) => { const next = e.target.value as GridEventKind; setKind(next); setSize(GRID_EVENTS[next].size?.initial ?? '') }}>
+            {Object.entries(GRID_EVENTS).map(([id, event]) => <option key={id} value={id}>{event.label}</option>)}
+          </select>
+        </label>
+        <label className="training-inline">Duration, h <input value={duration} inputMode="decimal" onChange={(e) => setDuration(e.target.value)} /></label>
+        {spec && <label className="training-inline">{spec.label} <input value={size} inputMode="decimal" onChange={(e) => setSize(e.target.value)} /></label>}
+        <input className="training-notice" value={text} maxLength={500} onChange={(e) => setText(e.target.value)} aria-label="Notice for the trainee" placeholder="Notice for the trainee (optional, a short one is sent otherwise)" />
+        <button type="button" className="live-button" disabled={control.busy || !request} onClick={() => void control.run(async () => { await trainingApi.gridEvent(request!, name.trim()); setText('') })}>Start event</button>
+        {!request && <span className="live-hint">{spec ? `Up to 72 h and up to ${spec.max} ${spec.label.split(', ')[1]}.` : 'Up to 72 h.'}</span>}
+      </div>
+      {control.message && <p className="live-alarm" role="alert">{control.message}</p>}
+    </div>
+  )
+}
+
 function SessionPanel({ view, instructor, name }: { view: TraineeView; instructor: InstructorView | null; name: string }) {
   const control = useControl(name)
   const [speed, setSpeed] = useState('')
@@ -207,6 +238,7 @@ function SessionPanel({ view, instructor, name }: { view: TraineeView; instructo
           </div>
         </div>
       )}
+      {!ended && <GridEventForm name={name} />}
       {!ended && (
         <div className="training-sub">
           <h3><Megaphone size={13} aria-hidden="true" /> Send a notice</h3>
@@ -235,7 +267,7 @@ function HiddenTruth({ instructor }: { instructor: InstructorView }) {
       </div>
       <p className="live-note">
         Faulty instruments: {t.sensor_faults.length ? t.sensor_faults.join(', ') : 'none'} · Events in force: {t.active_events.length ? t.active_events.join(', ') : 'none'}
-        {!instructor.standard && ' · Non-standard session (an event was brought forward)'}
+        {!instructor.standard && ' · Non-standard session (the instructor changed the events)'}
       </p>
       <p className="live-note">Session so far: {usd(instructor.ledger.net_usd)} net, {instructor.ledger.trips} trip(s), {instructor.ledger.offline_h} h offline.</p>
     </section>
