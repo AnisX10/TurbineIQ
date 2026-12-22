@@ -87,7 +87,7 @@ function OrderCard({ order, crews, name, refresh }: { order: WorkOrder; crews: s
       <div className="work-card-head"><strong>{recommendationTitle(order.kind)}</strong><span>{order.id}</span></div>
       <dl>
         {order.started_at
-          ? <><div><dt>Started</dt><dd>{shortTime(order.started_at)}</dd></div>{order.finished_at && <div><dt>Back on line</dt><dd>{shortTime(order.finished_at)}</dd></div>}</>
+          ? <><div><dt>Started</dt><dd>{shortTime(order.started_at)}</dd></div>{order.finished_at && <div><dt>Finished</dt><dd>{shortTime(order.finished_at)}</dd></div>}</>
           : <div><dt>Start</dt><dd>{order.planned_start ? shortTime(order.planned_start) : 'not planned'}</dd></div>}
         <div><dt>Crew</dt><dd>{order.crew ?? 'none yet'}</dd></div>
         <div><dt>Time off line</dt><dd>{order.duration_h} h</dd></div>

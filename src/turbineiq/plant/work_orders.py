@@ -11,7 +11,8 @@ shifts, absences and maintenance log, and adds a board of jobs for the live twin
   board sends the command when simulated time reaches the slot (at 900x a shift lasts under a
   minute, too short to click in).
 * **In progress** and **done** follow what the plant simulator reports, not a click: its
-  acknowledgement starts the job and the first sample back on line ends it.
+  acknowledgement starts the job and the first sample after the work ends it. The maintenance
+  log records when the unit is back on line, which is later if the line is out.
 
 The board does no bus or database I/O: it is fed messages and calls ``dispatch`` and
 ``reject``. Crews are made up. The crew calendar binds this board only: the live simulator has
@@ -380,11 +381,13 @@ class WorkOrderBoard:
             if status == "running" and any(e.finished_at is None for e in self.log.entries):
                 self.log.observe(time, status, message["tags"])
                 self._save()
-                for order in self.orders:
-                    if order.state == IN_PROGRESS:
-                        order.state, order.finished_at = DONE, time
-                        self._changed(order, "done, back on line")
             self._status, self._tags = status, message["tags"]
+            for order in self.orders:
+                # The plant's status is the job's kind while the work lasts. The work can end with
+                # the unit still down (a line trip): the crew is free then, the log entry stays open.
+                if order.state == IN_PROGRESS and status != order.kind:
+                    order.state, order.finished_at = DONE, time
+                    self._changed(order, "done")
             for order in self.orders:
                 self._follow_slot(order, time)
             self._crews_changed()

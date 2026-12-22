@@ -12,8 +12,8 @@ reach the plant simulator only.
 | `draft` | The advisor recommended a wash or filter change, or a person asked for one | A person plans it |
 | `planned` | It has a start time that at least one crew can work | A person assigns a crew |
 | `assigned` | It has a crew that is free for the whole job | A person approves it, then its slot arrives |
-| `in_progress` | The simulator accepted the command | The first sample back on line |
-| `done` | The unit is back on line | |
+| `in_progress` | The simulator accepted the command | The first sample after the work has ended |
+| `done` | The work is over and the crew is free. The unit can still be down if the line is out; the log says when it was back on line | |
 | `cancelled` | Cancelled by a person, or no longer needed. `reason` says which | |
 
 `approve` also works on a draft or a planned job and fills in the next free slot and crew.

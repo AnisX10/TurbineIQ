@@ -154,6 +154,24 @@ def test_absent_crews_are_not_offered() -> None:
     assert {s["status"] for s in board.calendar(7)} == {"absent", "off"}
 
 
+def test_a_wash_that_ends_in_a_line_outage_frees_the_crew_at_once() -> None:
+    plant = Plant()
+    plant.step(7)
+    plant.sim.grid.line_open = True
+    plant.board.create("offline_wash", "Mo")
+    plant.board.approve("WO-0001", "Mo")  # starts at 07:00
+    plant.step(9)
+    order = plant.order()
+    assert plant.sim.status == "grid_trip"
+    assert (order["state"], order["finished_at"]) == ("done", "2026-01-05T16:00:00+00:00")
+    assert plant.board.crews_view()[0]["state"] == "available"
+    assert plant.board.log.entries[0].finished_at is None  # not back on line yet
+    plant.sim.grid.line_open = False
+    plant.step(4)
+    (entry,), (truth,) = plant.board.log.entries, plant.sim.maintenance_log.entries
+    assert entry.finished_at == truth.finished_at and entry.after == truth.after
+
+
 def test_the_calendar_keeps_last_nights_shift_until_it_ends() -> None:
     board = WorkOrderBoard(crews=DAY_NIGHT)
     for hours, first in ((26, "2026-01-05"), (32, "2026-01-06")):  # Tuesday 02:00, then 08:00
