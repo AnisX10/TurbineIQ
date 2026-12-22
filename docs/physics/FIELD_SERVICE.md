@@ -6,6 +6,9 @@ change can start, and a log of every job with readings before and after it. It i
 order board, crew calendar page or Unity view (Phases 9b and 9c). Shift times, absence rates and crew names are
 assumptions, not taken from any operator or service company, and every log entry carries `"synthetic": true`.
 
+Phase 9b adds a work order board, a crew calendar and a log page for the live twin on top of this:
+see [work orders](WORK_ORDERS.md). Studies use only what is on this page.
+
 ## Crews
 
 | Part | Rule | Values (assumed) |

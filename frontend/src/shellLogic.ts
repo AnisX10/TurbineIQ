@@ -1,6 +1,12 @@
 import type { ScenarioDefinition, TwinRunPayload, TwinSnapshot } from './types'
+import type { RoutePage } from './app/router'
 export type { RoutePage, ThemePreference } from './app/router'
 export type EngineStatus = 'checking' | 'connected' | 'offline'
+
+/** Pages about the simulated unit; the others show the synthetic demo. */
+export function onPlantSimulator(page: RoutePage): boolean {
+  return page === 'live' || page === 'work-orders' || page === 'instructor'
+}
 
 export function getBoundaryDetails({
   run,

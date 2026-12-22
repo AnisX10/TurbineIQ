@@ -32,6 +32,7 @@ import os
 import threading
 import uuid
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
@@ -73,6 +74,9 @@ class LiveState:
         self.connected = False
         self._lock = threading.Lock()
         self._listeners: list[asyncio.Queue] = []
+        # Extensions (the work order board): more snapshot keys, and a look at every event.
+        self.views: dict[str, Callable[[], Any]] = {}
+        self.observers: list[Callable[[str, Any], None]] = []
         self._loop: asyncio.AbstractEventLoop | None = None
 
     # -- inputs (bus thread) ----------------------------------------------------
@@ -158,6 +162,7 @@ class LiveState:
     # -- outputs ------------------------------------------------------------------
 
     def snapshot(self) -> dict[str, Any]:
+        extra = {name: view() for name, view in self.views.items()}  # they take their own locks
         with self._lock:
             return {
                 "asset_id": self.asset_id,
@@ -171,7 +176,13 @@ class LiveState:
                 "operations": list(self.operations),
                 "training": self.training,
                 "simulator_only": True,
+                **extra,
             }
+
+    def publish(self, kind: str, data: Any) -> None:
+        """Send one event to everyone on the stream."""
+
+        self._publish(kind, data)
 
     def subscribe(self, loop: asyncio.AbstractEventLoop) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=200)
@@ -185,7 +196,9 @@ class LiveState:
             if queue in self._listeners:
                 self._listeners.remove(queue)
 
-    def _publish(self, kind: str, data: dict) -> None:
+    def _publish(self, kind: str, data: Any) -> None:
+        for observer in self.observers:
+            observer(kind, data)
         with self._lock:
             loop, listeners = self._loop, list(self._listeners)
         if loop is None:

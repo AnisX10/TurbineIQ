@@ -220,6 +220,17 @@ a switchyard panel in the React app.
 **8c.** Unity switchyard: bus, breakers, disconnectors and line bay past the step-up transformer, an inspector,
 breakers that follow the live data, and an event banner. The build runs on the development PC.
 
+## Phase 9: field service
+
+**9a (thin model, done).** Crew rosters and a maintenance log for the wash-planning study. See
+[field service](../physics/FIELD_SERVICE.md).
+
+**9b (work orders, API and web, done).** A recommendation becomes a draft work order that a person plans, assigns and
+approves for a crew slot, and that then follows the plant simulator to done. The web app has a board, a crew calendar
+and a wash and filter log. Crews are synthetic. See [work orders](../physics/WORK_ORDERS.md).
+
+**9c.** Crews and work orders in the Unity worksite, on the same API.
+
 ## Open items, any time
 
 - **Web artifact:** rebuild and republish so the online version has the control room. Unit commands stay off there.
