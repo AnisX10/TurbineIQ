@@ -207,6 +207,9 @@ Orders and crews are synthetic ([field service](../physics/FIELD_SERVICE.md)).
 - **Needs the work order API.** Without `work_orders` in the stream the board says so and the actions are hidden.
   In recorded replay the orders show but can't be changed.
 
+`unity/record_grid_demo.py` records `StreamingAssets/grid-record.jsonl`, the grid disturbance scenario with a wash
+planned for the second morning, using the API's own live state and work order board.
+
 ## Control room
 
 The control room is an enterable building (`models/export_control_room_unity.py`, baked in Blender like the rest of

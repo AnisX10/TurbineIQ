@@ -18,8 +18,9 @@ from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
-from turbineiq.api.live import LiveState
 from turbineiq.api.work_orders import attach_board
+
+from turbineiq.api.live import LiveState
 from turbineiq.training.scenario import load_scenario
 from turbineiq.training.session import RUNNING_STATE, TrainingSession
 
