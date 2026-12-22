@@ -20,6 +20,12 @@ namespace TurbineIQ
                 yield return TrainingShots(GetComponent<WorksiteApp>(), args[training + 1]);
                 yield break;
             }
+            int grid = Array.IndexOf(args, "-tiq-grid-shots");
+            if (grid >= 0 && grid + 1 < args.Length)
+            {
+                yield return GridShots(GetComponent<WorksiteApp>(), args[grid + 1]);
+                yield break;
+            }
             int index = Array.IndexOf(args, "-tiq-shots");
             if (index < 0 || index + 1 >= args.Length) yield break;
             var folder = args[index + 1];
@@ -171,6 +177,119 @@ namespace TurbineIQ
             log.AppendLine($"debrief: {app.link.State.Training?.Verdict ?? "none after 15 min"}");
             yield return new WaitForSecondsRealtime(2f);
             yield return Shot(folder, "t4-debrief", log);
+            File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
+#if UNITY_EDITOR
+            UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
+        }
+
+        /// <summary>
+        /// Switchyard and work order review shots: "TurbineIQ Worksite.exe" -tiq-replay-file grid-record.jsonl
+        /// -tiq-grid-shots C:\path. Waits for each state in the recording (line in, line out, a job in progress), holds
+        /// it there and takes the views, then quits.
+        /// </summary>
+        IEnumerator GridShots(WorksiteApp app, string folder)
+        {
+            Directory.CreateDirectory(folder);
+            var log = new System.Text.StringBuilder();
+            var link = app.link;
+            TwinState State() => link.State;
+            IEnumerator Until(string what, Func<bool> ready, float limit)
+            {
+                link.ReplayPaused = false;
+                float waited = 0f;
+                while (!ready() && waited < limit) { yield return null; waited += Time.unscaledDeltaTime; }
+                link.ReplayPaused = true;
+                log.AppendLine($"{what}: {(ready() ? "reached" : "NOT reached")} after {waited:0.0} s, {State().Latest?.Time:yyyy-MM-dd HH:mm} sim");
+                yield return new WaitForSecondsRealtime(1.5f); // the frames already queued land, the plates finish turning
+            }
+            void Breakers()
+            {
+                foreach (var b in FindObjectsByType<BreakerIndicator>(FindObjectsSortMode.None))
+                    log.AppendLine($"  breaker {b.Tag}: tag {State().Latest?.Tag(b.Tag)?.ToString("0") ?? "none"}, plate shows {SiteModel.BreakerText(b.Shown)}");
+                log.AppendLine($"  event: {State().ActiveGridEvent?.Label ?? "none"}");
+            }
+            // Unity x is Blender -x and Unity z is Blender -y (export_switchyard_unity.py).
+            var linePlate = new Vector3(72f, 2.9f, -10.4f);
+
+            yield return new WaitForSecondsRealtime(6f);
+            link.replayRate = 12f;
+            yield return Until("line in service", () => SiteModel.BreakerClosed(State().Latest, "LINE_BKR") == true && State().ActiveGridEvent == null, 90f);
+            Breakers();
+            app.Select(null, false);
+            app.FrameSite();
+            yield return new WaitForSecondsRealtime(3f);
+            yield return Shot(folder, "g1-site", log);
+            app.Select(SiteModel.Switchyard, true);
+            yield return new WaitForSecondsRealtime(3f);
+            yield return Shot(folder, "g2-switchyard", log);
+            app.orbit.FlyTo(linePlate, 196f, 6f, 9f);
+            yield return new WaitForSecondsRealtime(2.8f);
+            yield return Shot(folder, "g3-line-breaker-closed", log);
+
+            yield return Until("line out", () => SiteModel.BreakerClosed(State().Latest, "LINE_BKR") == false && State().ActiveGridEvent != null, 180f);
+            Breakers();
+            yield return Shot(folder, "g4-line-breaker-open", log);
+            app.Select(SiteModel.Switchyard, true);
+            yield return new WaitForSecondsRealtime(3f);
+            yield return Shot(folder, "g5-line-out", log);
+            app.Select(SiteModel.GeneratorBreaker, true);
+            yield return new WaitForSecondsRealtime(3f);
+            yield return Shot(folder, "g6-generator-breaker", log);
+
+            // On foot inside the switchyard, by the breaker's cabinet.
+            app.SetWalk(true);
+            app.Walker.End();
+            app.Walker.Begin(new Vector3(70.5f, 0.6f, -7.6f), YawOf(new Vector3(0.45f, 0f, -1f)));
+            yield return new WaitForSecondsRealtime(2f);
+            log.AppendLine($"switchyard walk: at {app.Walker.transform.position}, nearby = {app.Walker.Nearby ?? "none"}");
+            yield return Shot(folder, "g7-switchyard-walk", log);
+            app.SetWalk(false);
+
+            if (State().HasWorkOrders)
+            {
+                yield return Until("job in progress", () => State().WorkOrders.Exists(o => o.InProgress), 180f);
+                foreach (var o in State().WorkOrders) log.AppendLine($"  order {o.Id} {o.Kind} {o.State}: {o.Status}, crew {o.Crew ?? "none"}");
+                foreach (var c in State().Crews) log.AppendLine($"  crew {c.Name}: {WorksiteHud.CrewText(c, State())}");
+                app.Select("gt_compressor", true);
+                yield return new WaitForSecondsRealtime(3f);
+                yield return Shot(folder, "w1-order-at-compressor", log);
+                var crews = app.GetComponent<CrewMarkers>();
+                if (crews != null)
+                    foreach (var m in crews.Markers)
+                    {
+                        log.AppendLine($"  marker {m.Name}: visible {m.Visible}, working {m.Working}, at {m.Anchor}");
+                        if (!m.Working) continue;
+                        app.Select(null, false);
+                        app.orbit.FlyTo(m.Anchor + Vector3.down * 1.2f, 160f, 12f, 11f);
+                        yield return new WaitForSecondsRealtime(2.8f);
+                        yield return Shot(folder, "w2-crew-at-work", log);
+                    }
+                app.Select(SiteModel.ControlRoom, true);
+                yield return new WaitForSecondsRealtime(3f);
+                yield return Shot(folder, "w3-control-room-orders", log);
+                if (app.screens != null && app.screens.OrdersBoard != null)
+                {
+                    // On foot in the control room, in front of the board on the wall behind the desk.
+                    var board = app.screens.OrdersBoard.position;
+                    app.Select(null, false);
+                    app.SetWalk(true);
+                    app.Walker.End();
+                    app.Walker.Begin(new Vector3(board.x + 0.9f, app.controlRoom.Stand.y + 0.05f, board.z - 1.5f), YawOf(Vector3.forward));
+                    yield return new WaitForSecondsRealtime(2.2f);
+                    log.AppendLine($"board walk: at {app.Walker.transform.position}, inside = {app.controlRoom.OperatorInside}");
+                    yield return Shot(folder, "w4-order-board", log);
+                    app.SetWalk(false);
+                }
+                yield return Until("job done", () => State().WorkOrders.Exists(o => o.State == "done"), 180f);
+                app.Select(SiteModel.ControlRoom, true);
+                yield return new WaitForSecondsRealtime(3f);
+                yield return Shot(folder, "w5-order-done", log);
+            }
+            else log.AppendLine("work orders: this stream has none");
+
             File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;

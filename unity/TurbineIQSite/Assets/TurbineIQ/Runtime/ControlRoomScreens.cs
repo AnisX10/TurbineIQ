@@ -19,7 +19,10 @@ namespace TurbineIQ
         [Tooltip("Unlit material that samples the panel's render texture (_BaseMap).")]
         public Material screenMaterial;
 
-        public const int Width = 2048, Height = 1024;
+        public const int Width = 2048, Height = 1536;
+
+        /// <summary>The work order board on the wall behind the desk (added by the scene builder, 2:1).</summary>
+        public const string OrdersNode = "cr_screen_orders";
 
         // Page regions in panel pixels (top-left origin), sized to each screen's aspect.
         static readonly (string node, RectInt rect)[] Layout =
@@ -30,6 +33,7 @@ namespace TurbineIQ
             ("cr_screen_desk_0", new RectInt(0, 392, 640, 380)),
             ("cr_screen_desk_1", new RectInt(648, 392, 640, 380)),
             ("cr_screen_console", new RectInt(1296, 392, 720, 256)),
+            (OrdersNode, new RectInt(0, 780, 1480, 740)),
         };
 
         static readonly Color Ink = new Color(0.86f, 0.9f, 0.94f);
@@ -43,11 +47,13 @@ namespace TurbineIQ
         readonly Dictionary<string, Label> unitValues = new Dictionary<string, Label>();
         readonly Dictionary<string, (Label value, Sparkline spark)> trends = new Dictionary<string, (Label, Sparkline)>();
         readonly Dictionary<string, (Label value, Label band, Sparkline spark)> health = new Dictionary<string, (Label, Label, Sparkline)>();
-        VisualElement alarms, commandLog;
+        VisualElement alarms, commandLog, orderCrews, orderRows;
+        string ordersSignature = "";
         string alarmsSignature = "", logSignature = "";
         bool built;
 
         public bool Bound { get; private set; }
+        public Transform OrdersBoard { get; private set; }
 
         public void Bind()
         {
@@ -66,6 +72,7 @@ namespace TurbineIQ
             {
                 var screen = Find(building, node);
                 if (screen == null) continue;
+                if (node == OrdersNode) OrdersBoard = screen;
                 // Render textures put v = 1 at the top row of the panel.
                 var st = new Vector4((float)rect.width / Width, (float)rect.height / Height, (float)rect.x / Width, 1f - (float)(rect.y + rect.height) / Height);
                 foreach (var renderer in screen.GetComponentsInChildren<Renderer>())
@@ -225,6 +232,14 @@ namespace TurbineIQ
             consoleStatus = Text(consoleRow, "", 20, Dim, true);
             consoleDispatch = Text(console, "", 20, Accent);
 
+            // Wall behind the desk: the work order board.
+            var orderPage = NewPage(root, OrdersNode, "WORK ORDERS · SIMULATED TIME · SYNTHETIC CREWS");
+            orderCrews = new VisualElement();
+            orderPage.Add(orderCrews);
+            orderRows = new VisualElement();
+            orderRows.style.marginTop = 14;
+            orderPage.Add(orderRows);
+
             foreach (var element in root.Query<VisualElement>().ToList()) element.pickingMode = PickingMode.Ignore;
         }
 
@@ -298,6 +313,7 @@ namespace TurbineIQ
 
             RenderAlarms(state);
             RenderLog(state);
+            RenderOrders(state);
         }
 
         void Item(VisualElement parent, string title, string detail, Color tone)
@@ -346,6 +362,62 @@ namespace TurbineIQ
                 return;
             }
             foreach (var (title, detail, tone) in items.Take(4)) Item(alarms, title, detail, SiteModel.ToneColor(tone));
+        }
+
+        static Label Cell(VisualElement row, string text, float width, Color color, bool bold = false)
+        {
+            var cell = Text(row, text, 25, color, bold);
+            cell.style.width = Length.Percent(width);
+            cell.style.paddingRight = 12;
+            cell.pickingMode = PickingMode.Ignore;
+            return cell;
+        }
+
+        static Color OrderColor(WorkOrder o) =>
+            o.InProgress ? SiteModel.ToneColor(Tone.Watch) : o.State == "done" ? SiteModel.ToneColor(Tone.Nominal) : o.State == "cancelled" ? Dim : Accent;
+
+        void RenderOrders(TwinState state)
+        {
+            var shown = state.WorkOrders.Where(o => o.Open)
+                .Concat(state.WorkOrders.Where(o => !o.Open).OrderByDescending(o => o.FinishedAt ?? o.CreatedAt)).Take(6).ToList();
+            string signature = $"{state.HasWorkOrders}/" + string.Join("|", shown.Select(o => $"{o.Id}{o.State}{o.Approved}{o.PlannedStart}{o.Crew}{o.Reason}"))
+                + "/" + string.Join("|", state.Crews.Select(c => $"{c.Name}{c.State}{c.WorkOrder}{c.NextStart}"));
+            if (signature == ordersSignature) return;
+            ordersSignature = signature;
+            orderCrews.Clear();
+            orderRows.Clear();
+            if (!state.HasWorkOrders)
+            {
+                Text(orderRows, "This twin does not send work orders.", 26, Dim).pickingMode = PickingMode.Ignore;
+                return;
+            }
+            foreach (var crew in state.Crews.Take(3))
+            {
+                var row = Row(orderCrews, 4);
+                row.pickingMode = PickingMode.Ignore;
+                Text(row, SiteModel.Pretty(crew.Name), 28, Ink, true).pickingMode = PickingMode.Ignore;
+                Text(row, WorksiteHud.CrewText(crew, state), 28, crew.State == "working" ? SiteModel.ToneColor(Tone.Watch) : crew.State == "available" ? SiteModel.ToneColor(Tone.Nominal) : Dim, true)
+                    .pickingMode = PickingMode.Ignore;
+            }
+            if (shown.Count == 0)
+            {
+                Text(orderRows, "No work orders. The advisor's proposals land here as drafts.", 26, Dim).pickingMode = PickingMode.Ignore;
+                return;
+            }
+            foreach (var order in shown)
+            {
+                var row = Row(orderRows);
+                row.pickingMode = PickingMode.Ignore;
+                row.style.justifyContent = Justify.FlexStart;
+                row.style.alignItems = Align.FlexStart;
+                row.style.paddingTop = row.style.paddingBottom = 9;
+                row.style.borderTopWidth = 1;
+                row.style.borderTopColor = Line;
+                Cell(row, order.Id, 13f, Dim);
+                Cell(row, order.Title, 31f, Ink, true);
+                Cell(row, order.Status, 40f, OrderColor(order));
+                Cell(row, string.IsNullOrEmpty(order.Crew) ? "no crew" : SiteModel.Pretty(order.Crew), 16f, Dim);
+            }
         }
 
         void RenderLog(TwinState state)

@@ -35,6 +35,7 @@ namespace TurbineIQ
         FuelGasFlow fuelFlow;
         GeneratorRotor generatorRotor;
         BreakerIndicator lineBreaker, generatorBreaker;
+        CrewMarkers crews;
         WalkController walker;
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         string selected;
@@ -93,6 +94,7 @@ namespace TurbineIQ
             hud.ExplodeChanged += SetExploded;
             hud.GasPathChanged += SetGasPath;
             hud.UnitCommand += OnUnitCommand;
+            hud.OrderAction += OnOrderAction;
             if (controlRoom != null) controlRoom.Bind();
             if (package != null) package.Bind();
             if (filterHouse != null) filterHouse.Bind();
@@ -101,6 +103,7 @@ namespace TurbineIQ
             BindParts();
             if (cutaway != null) cutaway.Bind(binder);
 
+            crews = CrewMarkers.Create(transform, binder, hud);
             walker = WalkController.Create(transform, binder, viewCamera);
             walker.PointerBlocked = hud.IsOverHud;
             walker.KeysBlocked = () => hud.Typing;
@@ -268,6 +271,14 @@ namespace TurbineIQ
                 walker.PlayOperate(compressor.Bounds.center);
             else if (controlRoom != null && controlRoom.Bound)
                 walker.PlayOperate(controlRoom.Console);
+        }
+
+        /// <summary>A work order step confirmed on the board or in an inspector. The API keeps the board; the stream brings the change back.</summary>
+        void OnOrderAction(string action, string target, string decidedBy)
+        {
+            link.WorkOrder(action, target, decidedBy, (ok, message) => hud.OrderDone(ok, message));
+            if (Walking && controlRoom != null && controlRoom.Bound && selected == SiteModel.ControlRoom)
+                walker.PlayOperate(screens != null && screens.OrdersBoard != null ? screens.OrdersBoard.position : controlRoom.Console);
         }
 
         /// <summary>
@@ -463,6 +474,7 @@ namespace TurbineIQ
                 if (generatorRotor != null) generatorRotor.Drive(SiteModel.IsRunning(latest));
                 if (lineBreaker != null) lineBreaker.Drive(latest);
                 if (generatorBreaker != null) generatorBreaker.Drive(latest);
+                if (crews != null) crews.Render(link.State);
                 if (screens != null) screens.Render(link.State, open, link.ActiveMode == LinkMode.Replay);
             }
 

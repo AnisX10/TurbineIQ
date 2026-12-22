@@ -132,6 +132,53 @@ namespace TurbineIQ
         public bool Active;
     }
 
+    /// <summary>
+    /// A maintenance job on the control room board (work order API): draft, planned, assigned, in_progress, done or
+    /// cancelled. Approving it lets the API send its command to the plant simulator at the planned start.
+    /// </summary>
+    public sealed class WorkOrder
+    {
+        public string Id, Kind, State, Crew, DecidedBy, Reason, Justification;
+        public int? RecommendationId;
+        public bool Approved;
+        public DateTime? CreatedAt, PlannedStart, PlannedEnd, StartedAt, FinishedAt;
+        public double? DurationH;
+
+        public bool Open => State != "done" && State != "cancelled";
+        public bool InProgress => State == "in_progress";
+        public bool CanApprove => Open && !InProgress && !Approved;
+        public bool CanCancel => Open && !InProgress;
+        public string Title => Kind == "offline_wash" ? "Offline compressor wash" : Kind == "filter_change" ? "Inlet filter change" : SiteModel.Pretty(Kind);
+
+        static string At(DateTime? t) => t == null ? "—" : t.Value.ToString("ddd dd MMM HH:mm", CultureInfo.InvariantCulture);
+
+        /// <summary>Where the job stands, in words. Times are simulated.</summary>
+        public string Status
+        {
+            get
+            {
+                switch (State)
+                {
+                    case "in_progress": return $"In progress since {At(StartedAt)}" + (PlannedEnd != null ? $", due {At(PlannedEnd)}" : "");
+                    case "done": return $"Done {At(FinishedAt)}";
+                    case "cancelled": return "Cancelled";
+                    default:
+                        if (Approved) return PlannedStart != null ? $"Approved, starts {At(PlannedStart)}" : "Approved, waiting for a crew slot";
+                        return PlannedStart != null ? $"Not approved, slot {At(PlannedStart)}" : "Not approved, no slot yet";
+                }
+            }
+        }
+    }
+
+    /// <summary>A maintenance crew and what it is doing: available, working, off_shift or absent (synthetic roster).</summary>
+    public sealed class CrewStatus
+    {
+        public string Name, State, WorkOrder;
+        public DateTime? NextStart;
+
+        public bool OnSite => State == "available" || State == "working";
+    }
+
     /// <summary>What the twin currently believes, built from the snapshot plus stream events (same contract as the web page).</summary>
     public sealed class TwinState
     {
@@ -148,6 +195,20 @@ namespace TurbineIQ
         public bool HasSnapshot;
         /// <summary>The training session on this asset (training API only), or null on the live twin.</summary>
         public TrainingView Training;
+        /// <summary>True once the API has sent work orders (an older API doesn't have them).</summary>
+        public bool HasWorkOrders;
+        public readonly List<WorkOrder> WorkOrders = new List<WorkOrder>();
+        public readonly List<CrewStatus> Crews = new List<CrewStatus>();
+
+        /// <summary>The open job of a kind ("offline_wash" or "filter_change"), or null.</summary>
+        public WorkOrder OpenOrder(string kind)
+        {
+            foreach (var o in WorkOrders) if (o.Kind == kind && o.Open) return o;
+            return null;
+        }
+
+        public WorkOrder Order(string id) => string.IsNullOrEmpty(id) ? null : WorkOrders.FirstOrDefault(o => o.Id == id);
+
         /// <summary>Grid events from the API, newest first; null when this API doesn't send them.</summary>
         public List<GridEvent> GridEvents;
 
@@ -215,6 +276,15 @@ namespace TurbineIQ
                     LastAck = ParseAck(data);
                     Keep(Acks, LastAck, 50);
                     break;
+                case "work_order" when HasSnapshot:
+                    var order = ParseWorkOrder(data);
+                    int known = WorkOrders.FindIndex(o => o.Id == order.Id);
+                    if (known >= 0) WorkOrders[known] = order; else WorkOrders.Add(order);
+                    HasWorkOrders = true;
+                    break;
+                case "crews" when HasSnapshot:
+                    ReadCrews(data as List<object>);
+                    break;
                 case "grid" when HasSnapshot:
                     GridEvents = ParseGridEvents(data);
                     break;
@@ -250,6 +320,11 @@ namespace TurbineIQ
             Operations.Clear();
             foreach (var o in Json.Arr(data, "operations") ?? new List<object>()) Keep(Operations, ParseOperation(o), 50);
             GridEvents = ParseGridEvents(Json.Obj(data, "grid"));
+            var orders = Json.Arr(data, "work_orders");
+            HasWorkOrders = orders != null;
+            WorkOrders.Clear();
+            foreach (var o in orders ?? new List<object>()) WorkOrders.Add(ParseWorkOrder(o));
+            ReadCrews(Json.Arr(data, "crews"));
             Training = null;
             ApplyTraining(Json.Obj(data, "training"));
             HasSnapshot = true;
@@ -287,6 +362,38 @@ namespace TurbineIQ
         }
 
         static DateTime? OptionalTime(object o, string key) => string.IsNullOrEmpty(Json.Str(o, key)) ? (DateTime?)null : Time(o, key);
+
+        static WorkOrder ParseWorkOrder(object o) => new WorkOrder
+        {
+            Id = Json.Str(o, "id", ""),
+            Kind = Json.Str(o, "kind", ""),
+            State = Json.Str(o, "state", "draft"),
+            Crew = Json.Str(o, "crew"),
+            DecidedBy = Json.Str(o, "decided_by"),
+            Reason = Json.Str(o, "reason"),
+            Justification = Json.Str(o, "justification"),
+            RecommendationId = (int?)Json.Num(o, "recommendation_id"),
+            Approved = Json.Bool(o, "approved"),
+            CreatedAt = OptionalTime(o, "created_at"),
+            PlannedStart = OptionalTime(o, "planned_start"),
+            PlannedEnd = OptionalTime(o, "planned_end"),
+            StartedAt = OptionalTime(o, "started_at"),
+            FinishedAt = OptionalTime(o, "finished_at"),
+            DurationH = Json.Num(o, "duration_h"),
+        };
+
+        void ReadCrews(List<object> crews)
+        {
+            Crews.Clear();
+            foreach (var c in crews ?? new List<object>())
+                Crews.Add(new CrewStatus
+                {
+                    Name = Json.Str(c, "name", "crew"),
+                    State = Json.Str(c, "state", ""),
+                    WorkOrder = Json.Str(c, "work_order"),
+                    NextStart = OptionalTime(c, "next_start"),
+                });
+        }
 
         static List<GridEvent> ParseGridEvents(object grid)
         {

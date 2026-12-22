@@ -16,7 +16,9 @@ gas turbine plant: proportions are class estimates from public photos, not a sit
 | `gas_turbine` | Gas turbine package | health deltas (watch ≤ −1 %, alert ≤ −3 %), `CPD`, `CTD` |
 | `generator` | Generator | `DWATT` |
 | `exhaust_stack` | Exhaust stack (with exhaust haze while running) | `TTXM` |
-| `transformer` | Step-up transformer | `DWATT` |
+| `transformer` | Step-up transformer | `EXPORT_MW`, `EXPORT_MVAR`, `XFMR_OIL_T` (`DWATT` without grid tags) |
+| `gen_breaker` | Generator breaker, on the bus duct | `GEN_BKR` |
+| `switchyard` | 132 kV switchyard and line bay | `LINE_BKR`, `GRID_FREQ`, `HV_BUS_KV`, export |
 | `fuel_gas_skid` | Fuel gas skid | `FUEL_FLOW` |
 | `control_room` | Control room and twin | estimator status, sensor alarm |
 | `met_mast` | Weather mast | `AMB_T`, `AMB_P` |
@@ -167,6 +169,44 @@ swaps it in under the same `filter_house` node, columns, deck and inlet duct inc
   the unit for 4 h and puts the pressure drop back to clean. The operator reaches for the filter ΔP local panel
   while it goes; the ack, the outage and the falling ΔP show in the HUD and on the control room screens.
 
+## Switchyard
+
+Past the step-up transformer the site has a 132 kV yard: landing gantry, transformer bay, a three-phase tubular bus,
+and one line bay with its breaker, disconnectors, instrument transformers and gantry, then two towers of outgoing
+line (`models/export_switchyard_unity.py`, baked to `Assets/TurbineIQ/Models/switchyard.glb`):
+
+    python models/export_switchyard_unity.py --out unity/TurbineIQSite/Assets/TurbineIQ/Models/switchyard.glb
+
+The layout is generic and its clearances are class estimates, not a design. All grid values are synthetic
+([grid model](../physics/GRID_MODEL.md)).
+
+- **Breakers follow the tags.** The generator breaker shows `GEN_BKR` and the line breaker `LINE_BKR`. Each has a
+  position plate (I closed, O open) and two lamps: red for closed, green for open, the usual switchgear convention.
+  Without a reading the plate stands edge-on and both lamps are off. The panels also write the state in words.
+- **Generator breaker position.** It is on the generator side of the transformer, because the grid model keeps the
+  transformer energised from the grid while the unit is off line.
+- **Disconnectors are fixed closed.** The grid model has no signal for them, so they don't move.
+- **Inspector.** The switchyard, generator breaker and transformer show the grid tags. Frequency is flagged beyond
+  0.05 Hz from nominal and voltage beyond 2 %, the same bands as the API.
+- **Event banner.** While a grid event is active (frequency dip, high frequency, voltage sag, line trip) a banner
+  names it. It uses the API's `grid` events, and works them out from the tags when the API sends none.
+
+## Work orders and crews
+
+The control room has a work order board on its south wall and a **WORK ORDERS** panel in the HUD. Both show the live
+orders (planned, assigned, in progress, done, cancelled) with crew and planned start, and the state of each crew.
+Orders and crews are synthetic ([field service](../physics/FIELD_SERVICE.md)).
+
+- **Tied to the equipment.** An offline wash order also shows on the compressor's inspector and a filter change order
+  on the filter house's. Both can be created, approved or cancelled there or in the control room, with a name and a
+  confirmation step. An approved order waits for its planned start; the API then sends the command to the plant
+  simulator.
+- **Crew markers.** Each crew on shift is two figures with a ring and a label. They stand at the control room when
+  available, at the package's cold-end door during a wash, and at the filter house stair during a filter change.
+  Their positions follow the crew state; they are not tracked positions.
+- **Needs the work order API.** Without `work_orders` in the stream the board says so and the actions are hidden.
+  In recorded replay the orders show but can't be changed.
+
 ## Control room
 
 The control room is an enterable building (`models/export_control_room_unity.py`, baked in Blender like the rest of
@@ -213,6 +253,8 @@ Command-line options for the player:
 | --- | --- |
 | `-tiq-api http://host:port` | API address for this run |
 | `-tiq-replay` | start on the recorded stream |
+| `-tiq-replay-file <name>` | replay another recording from `StreamingAssets`, such as `grid-record.jsonl` |
+| `-tiq-grid-shots <folder>` | the same as `-tiq-shots`, for the switchyard, work orders and crews |
 | `-tiq-shots <folder>` | fly through a set of views, save a PNG of each, then quit (for reviews) |
 
 ## Controls

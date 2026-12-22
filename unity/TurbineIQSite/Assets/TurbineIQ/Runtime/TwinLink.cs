@@ -28,6 +28,8 @@ namespace TurbineIQ
         [Tooltip("Recorded events per second in Replay mode.")]
         public float replayRate = 4f;
         public bool fallBackToReplay = true;
+        /// <summary>For the review screenshots: holds the recording where it is.</summary>
+        [NonSerialized] public bool ReplayPaused;
 
         public readonly TwinState State = new TwinState();
         public LinkStatus Status { get; private set; } = LinkStatus.Connecting;
@@ -48,6 +50,9 @@ namespace TurbineIQ
             int api = Array.IndexOf(args, "-tiq-api");
             if (api >= 0 && api + 1 < args.Length) apiBase = args[api + 1].TrimEnd('/');
             if (Array.IndexOf(args, "-tiq-replay") >= 0) mode = LinkMode.Replay;
+            // -tiq-replay-file <name>: another recording in StreamingAssets, such as grid-record.jsonl (switchyard and work orders).
+            int file = Array.IndexOf(args, "-tiq-replay-file");
+            if (file >= 0 && file + 1 < args.Length) { replayFile = Path.GetFileName(args[file + 1]); mode = LinkMode.Replay; }
         }
 
         void OnEnable() => Restart(mode);
@@ -212,6 +217,7 @@ namespace TurbineIQ
                 foreach (var line in lines)
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
+                    while (ReplayPaused) yield return null;
                     inbox.Enqueue(line);
                     // Snapshots land instantly; events are paced so motion and trends read naturally.
                     if (!line.Contains("\"snapshot\"")) yield return new WaitForSeconds(1f / Mathf.Max(0.5f, replayRate));
@@ -244,6 +250,44 @@ namespace TurbineIQ
                 return;
             }
             StartCoroutine(PostOperation(command, mw, decidedBy, done));
+        }
+
+        /// <summary>
+        /// A work order step: "create" (target is the job kind), "approve" or "cancel" (target is the order id). The API
+        /// keeps the board and sends an approved job's command to the plant simulator at its planned start.
+        /// </summary>
+        public void WorkOrder(string action, string target, string decidedBy, Action<bool, string> done)
+        {
+            if (ActiveMode == LinkMode.Replay || !LiveSupported)
+            {
+                done?.Invoke(false, "Replay mode: work orders need the live twin.");
+                return;
+            }
+            bool create = action == "create";
+            if (!create && action != "approve" && action != "cancel") { done?.Invoke(false, $"{action} is not a work order step."); return; }
+            var url = $"{apiBase}/api/live/work-orders" + (create ? "" : $"/{UnityWebRequest.EscapeURL(target)}/{action}");
+            var json = "{\"decided_by\":" + Quote(decidedBy) + (create ? ",\"kind\":" + Quote(target) : "") + "}";
+            string success = create ? "Work order added to the board." : action == "approve" ? $"{target} approved." : $"{target} cancelled.";
+            StartCoroutine(PostWorkOrder(url, json, success, done));
+        }
+
+        static IEnumerator PostWorkOrder(string url, string json, string success, Action<bool, string> done)
+        {
+            using (var request = new UnityWebRequest(url, "POST"))
+            {
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.SetRequestHeader("Content-Type", "application/json");
+                yield return request.SendWebRequest();
+                bool ok = request.result == UnityWebRequest.Result.Success;
+                string detail = null;
+                if (!ok)
+                {
+                    try { detail = Json.Str(Json.Parse(request.downloadHandler.text), "detail"); } catch (Exception) { }
+                    if (string.IsNullOrEmpty(detail)) detail = request.error;
+                }
+                done?.Invoke(ok, ok ? success : $"Not done ({request.responseCode}): {detail}");
+            }
         }
 
         static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";

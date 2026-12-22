@@ -298,3 +298,9 @@ Slider { margin: 4px 0 0 0; }
 .grid-banner-title { -unity-font-style: bold; font-size: 14px; white-space: normal; color: rgb(250, 208, 110); }
 .grid-banner.trip .grid-banner-title { color: rgb(255, 150, 146); }
 .grid-banner-text { white-space: normal; margin-top: 3px; }
+
+/* ---------- work orders and crews ---------- */
+.orders .kv-value { flex-shrink: 1; white-space: normal; -unity-text-align: middle-right; }
+.order-status { white-space: normal; margin-top: 3px; -unity-font-style: bold; }
+.order-new { align-self: flex-start; margin-left: 0; margin-top: 8px; margin-bottom: 4px; }
+.crew-pin { border-color: rgba(240, 130, 40, 0.8); }

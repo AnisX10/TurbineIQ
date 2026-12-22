@@ -54,10 +54,10 @@ namespace TurbineIQ
         public const string Switchyard = "switchyard";
         public const string GeneratorBreaker = "gen_breaker";
 
-        // Display bands for the grid readings. The frequency band is the governor deadband in plant/grid.py; the voltage
-        // band is wide of the model's normal wander (0.4 %).
+        // Display bands for the grid readings. The frequency band is the governor deadband in plant/grid.py; both
+        // match the event detection in the API (api/grid.py).
         public const double NominalHz = 50.0, GridBandHz = 0.05;
-        public const double NominalHvKv = 132.0, VoltageBandPu = 0.05;
+        public const double NominalHvKv = 132.0, VoltageBandPu = 0.02;
 
         public static bool IsSection(string id) => id != null && id.StartsWith("gt_");
 
@@ -131,7 +131,7 @@ namespace TurbineIQ
         public static string BreakerText(bool? closed) => closed == null ? "not reported" : closed.Value ? "Closed" : "Open";
 
         /// <summary>
-        /// What the grid is doing in one sample, from its measured tags: a line trip, a frequency excursion or a voltage
+        /// What the grid is doing in one sample, from its measured tags: a line outage, a frequency excursion or a voltage
         /// sag, or null. An open line outranks the rest (its bus readings mean nothing).
         /// </summary>
         public static string GridCondition(Telemetry t)
@@ -147,7 +147,7 @@ namespace TurbineIQ
         {
             switch (kind)
             {
-                case "line_trip": return "Line trip";
+                case "line_trip": return "Line out"; // a trip and a planned outage look the same from here
                 case "frequency_dip": return "Low grid frequency";
                 case "high_frequency": return "High grid frequency";
                 case "voltage_sag": return "Voltage sag";

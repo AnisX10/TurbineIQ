@@ -217,8 +217,16 @@ Without grid events every existing result is unchanged. See [the grid model](../
 **8b (next).** A grid status API route (breakers, frequency, active events), instructor injection of grid events, and
 a switchyard panel in the React app.
 
-**8c.** Unity switchyard: bus, breakers, disconnectors and line bay past the step-up transformer, an inspector,
-breakers that follow the live data, and an event banner. The build runs on the development PC.
+**8c (Unity switchyard).** A 132 kV yard past the step-up transformer (bus, line bay with breaker and disconnectors),
+the generator breaker on the bus duct, inspectors, breakers that follow `GEN_BKR` and `LINE_BKR`, and an event banner.
+Disconnectors don't move, because the grid model has no signal for them. See
+[the Unity worksite](../worksite/UNITY_WORKSITE.md#switchyard).
+
+## Phase 9: field service
+
+**9c (Unity work orders).** A work order board in the control room, create, approve and cancel from the control room
+or the equipment a job is on (offline wash, filter change), and crew markers placed by crew state. See
+[the Unity worksite](../worksite/UNITY_WORKSITE.md#work-orders-and-crews).
 
 ## Open items, any time
 
