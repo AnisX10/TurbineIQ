@@ -398,7 +398,11 @@ def _event(raw: dict, index: int, duration_h: float) -> Event:
 
 
 def grid_event(raw: dict, scenario: Scenario, at_h: float) -> Event:
-    """An instructor's own grid event, checked by the same rules as one in a file."""
+    """An instructor's own grid event, checked by the same rules as one in a file.
+
+    As there, only the start has to be within the session. An event still in force at the end
+    stops with the session (``ScenarioRun.run_tail`` starts on a healthy grid).
+    """
 
     if raw.get("kind") not in GRID_EVENT_KINDS:
         raise ScenarioError(f"kind must be one of {GRID_EVENT_KINDS}")

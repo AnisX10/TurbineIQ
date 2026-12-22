@@ -66,7 +66,8 @@ class GridWatch:
         self._ended: deque[dict] = deque(maxlen=RECENT_EVENTS)
 
     def update(self, message: dict) -> bool:
-        """Take one telemetry message. False when it carries no grid tags or is a repeat."""
+        """Take one telemetry message. True when the status now shows it, False when it carries
+        no grid tags or is a repeat."""
 
         tags = message["tags"]
         if not any(tag in tags for tag in GRID_TAGS):
@@ -75,7 +76,8 @@ class GridWatch:
         if self._time is not None and time <= self._time:
             if time == self._time:
                 return False
-            # Simulated time went back: the simulator was restarted.
+            # Simulated time went back: the simulator was restarted. Drop the old run's
+            # events and carry on with this message as the first of the new run.
             self._active.clear()
             self._ended.clear()
         found = detect(tags)

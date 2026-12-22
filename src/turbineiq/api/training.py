@@ -34,6 +34,7 @@ from typing import Any, Literal, Protocol
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
+from turbineiq.plant.grid import MAX_FREQUENCY_OFFSET_HZ, MAX_SAG_DEPTH_PU
 from turbineiq.training.engine import TRAINING_ASSET_PREFIX
 from turbineiq.training.scenario import SCENARIO_DIR, ScenarioError, load_all
 from turbineiq.training.session import (
@@ -250,8 +251,10 @@ class GridEvent(Instructor):
 
     kind: Literal["frequency_dip", "high_frequency", "voltage_sag", "line_trip"]
     duration_h: float = Field(gt=0, le=MAX_GRID_EVENT_H, allow_inf_nan=False)
-    offset_hz: float | None = Field(default=None, allow_inf_nan=False)
-    depth_pu: float | None = Field(default=None, allow_inf_nan=False)
+    offset_hz: float | None = Field(
+        default=None, ge=-MAX_FREQUENCY_OFFSET_HZ, le=MAX_FREQUENCY_OFFSET_HZ, allow_inf_nan=False
+    )
+    depth_pu: float | None = Field(default=None, gt=0, le=MAX_SAG_DEPTH_PU, allow_inf_nan=False)
     text: str | None = Field(default=None, max_length=MAX_NOTICE_CHARS)
 
 

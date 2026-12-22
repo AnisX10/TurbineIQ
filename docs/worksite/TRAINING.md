@@ -140,7 +140,8 @@ Grid events and the unit's response are synthetic and quasi-steady: see
 Any event may carry `text`, shown to the trainee when it starts. Events without text are silent: a sensor fault is
 for the trainee to find.
 
-An instructor's own grid event follows the same rules and limits as one in a file and starts at once. It is refused if
+An instructor's own grid event follows the same rules and limits as one in a file and starts at once. One still in
+force at the end stops with the session, as a scripted one does. It is refused if
 it would overlap another event of the same kind, or another frequency event, that is already in the session. Without a
 text of its own the trainee gets a one-line notice.
 

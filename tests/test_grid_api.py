@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -158,6 +160,9 @@ def test_a_rerun_with_the_added_event_sees_the_same_plant() -> None:
         ({"kind": "frequency_dip", "duration_h": 1}, "offset_hz is required"),
         ({"kind": "frequency_dip", "duration_h": 1, "offset_hz": 0.4}, "below 0"),
         ({"kind": "voltage_sag", "duration_h": 1, "depth_pu": 0.9}, "at most 0.5"),
+        ({"kind": "voltage_sag", "duration_h": 1, "depth_pu": 0}, "above 0"),
+        ({"kind": "frequency_dip", "duration_h": 1, "offset_hz": -1.6}, "at least -1.5"),
+        ({"kind": "high_frequency", "duration_h": 1, "offset_hz": 1.6}, "at most 1.5"),
         ({"kind": "line_trip", "duration_h": 0}, "must be positive"),
         ({"kind": "line_trip", "duration_h": 1, "depth_pu": 0.1}, "unknown"),
         # The scenario's own line trip starts at 24 h.
@@ -169,6 +174,22 @@ def test_bad_grid_events_are_refused_and_leave_the_session_standard(event, match
     with pytest.raises(InstructorError, match=match):
         session.instructor({"action": "grid_event", **event})
     assert session.standard and len(session.run.events) == len(session.scenario.events)
+
+
+def test_an_event_past_the_end_stops_with_the_session() -> None:
+    scenario = load_all()["leave-it-alone"]
+    scenario = replace(
+        scenario, duration_h=scenario.step_minutes / 30, debrief=replace(scenario.debrief, tail_days=1)
+    )
+    session = TrainingSession(scenario, "Ana")
+    session.start()
+    session.step()
+    session.instructor({"action": "grid_event", "kind": "line_trip", "duration_h": 48})
+    session.step()
+    assert session.state == "ended" and session.run.sim.grid.line_open
+    tail = session.run.run_tail()
+    assert not session.run.sim.grid.disturbed
+    assert session.run.sim.status == "running" and tail.offline_h <= 4  # restart, one 4 h step
 
 
 def test_two_frequency_events_cannot_run_at_once() -> None:
@@ -196,6 +217,7 @@ def test_grid_event_route_forwards_only_what_was_given() -> None:
     body = {"by": " Mo ", "kind": "frequency_dip", "duration_h": 1, "offset_hz": -0.4}
     assert client.post("/api/training/grid-event", json=body).status_code == 200
     assert calls == [{**body, "by": "Mo", "action": "grid_event"}]
-    for bad in ({"kind": "dust_storm"}, {"duration_h": 0}, {"duration_h": 100}, {"by": " "}):
+    for bad in ({"kind": "dust_storm"}, {"duration_h": 0}, {"duration_h": 100}, {"by": " "},
+                {"offset_hz": -1.6}, {"offset_hz": 1.6}, {"depth_pu": 0}, {"depth_pu": 0.6}):
         assert client.post("/api/training/grid-event", json={**body, **bad}).status_code == 422
     assert len(calls) == 1
