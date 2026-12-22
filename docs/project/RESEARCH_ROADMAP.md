@@ -203,7 +203,9 @@ optimises only when a line outage is announced (C2).
 levels off, so its score stopped growing just below the cost of a wash (tuning seed 1008: washes on days 54 and 256). A
 wash is now also due once the unit has run as long as its earlier cycles at a loss that justified washing then
 ([MAINTENANCE_ADVISOR.md](../physics/MAINTENANCE_ADVISOR.md)). The flaw was found on a tuning seed; the fix was designed
-and checked on development seeds only, now 7, 51, 101 to 108 and 301 to 315. It favours the twin in `dust_season`.
+and checked on development seeds only: 7, 51, 101 to 108, and 301 to 315, which were added to the development set on
+2026-12-22 for this check. Its one setting, the factor on the usual cycle length, was picked from 1, 1.25 and 1.5 for
+the largest gain in `dust_season` on those seeds (in the surrogate). It favours the twin in that pattern.
 
 **Correction: the code now follows section 5.** A pattern counts as above zero only if the t and bootstrap intervals
 agree. The cost of each constraint, the hindsight share and the waits are part of the report. These were in the
@@ -220,11 +222,14 @@ choices, on the 365-day score, were:
 
 The tuning is rerun with the new score, and its choices are written here before the test run starts.
 
-**Known and left as it is:**
+**Settings frozen.** With this change the advisor and planner settings are final. Only the calendar intervals are still
+to be tuned, on the new score. No other setting changes before the test run.
+
+**Known asymmetry, not fixed before the run:**
 
 * Without constraints a calendar wash starts at midnight, because the run does. On a cycling unit that is the cheapest
   time. At base load an 08:00 start would earn a calendar roughly 4,000 USD a year more (surrogate model, 10 tuning
-  seeds), which favours the twin there.
+  seeds), which favours the twin there. This is to be stated with the results.
 
 ## Phases mapped to the questions
 
