@@ -226,12 +226,6 @@ Disconnectors don't move, because the grid model has no signal for them. See
 
 ## Phase 9: field service
 
-**9c (Unity work orders).** A work order board in the control room, create, approve and cancel from the control room
-or the equipment a job is on (offline wash, filter change), and crew markers placed by crew state. See
-[the Unity worksite](../worksite/UNITY_WORKSITE.md#work-orders-and-crews).
-
-## Phase 9: field service
-
 **9a (thin model, done).** Crew rosters and a maintenance log for the wash-planning study. See
 [field service](../physics/FIELD_SERVICE.md).
 
@@ -239,7 +233,9 @@ or the equipment a job is on (offline wash, filter change), and crew markers pla
 approves for a crew slot, and that then follows the plant simulator to done. The web app has a board, a crew calendar
 and a wash and filter log. Crews are synthetic. See [work orders](../physics/WORK_ORDERS.md).
 
-**9c.** Crews and work orders in the Unity worksite, on the same API.
+**9c (Unity work orders).** A work order board in the control room, create, approve and cancel from the control room
+or the equipment a job is on (offline wash, filter change), and crew markers placed by crew state. See
+[the Unity worksite](../worksite/UNITY_WORKSITE.md#work-orders-and-crews).
 
 ## Open items, any time
 
