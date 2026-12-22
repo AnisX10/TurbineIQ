@@ -38,6 +38,7 @@ from typing import Any, Protocol
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
+from turbineiq.api.grid import GridWatch
 from turbineiq.plant.bus import (
     ContractError,
     ack_topic,
@@ -71,6 +72,7 @@ class LiveState:
         self.operations: deque[dict] = deque(maxlen=50)
         self.training: dict | None = None  # a training session's trainee view (training API only)
         self.connected = False
+        self._grid = GridWatch()  # switchyard and grid events, read from the telemetry
         self._lock = threading.Lock()
         self._listeners: list[asyncio.Queue] = []
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -86,7 +88,10 @@ class LiveState:
             return
         with self._lock:
             self.telemetry.append(message)
+            grid = self._grid.status() if self._grid.update(message) else None
         self._publish("telemetry", message)
+        if grid is not None:
+            self._publish("grid", grid)
 
     def on_health(self, payload: bytes) -> None:
         estimate = _json_object(payload)
@@ -170,8 +175,13 @@ class LiveState:
                 "acks": list(self.acks),
                 "operations": list(self.operations),
                 "training": self.training,
+                "grid": self._grid.status(),
                 "simulator_only": True,
             }
+
+    def grid_status(self) -> dict[str, Any]:
+        with self._lock:
+            return self._grid.status()
 
     def subscribe(self, loop: asyncio.AbstractEventLoop) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=200)
@@ -334,6 +344,12 @@ def create_router(
     @router.get("/state")
     def live_state() -> dict[str, Any]:
         return state.snapshot()
+
+    @router.get("/grid")
+    def grid_status() -> dict[str, Any]:
+        """Breakers, frequency and grid events (synthetic), from the latest telemetry."""
+
+        return state.grid_status()
 
     def _decide(rec_id: int, approved: bool, body: Decision) -> dict[str, Any]:
         if approver is None:

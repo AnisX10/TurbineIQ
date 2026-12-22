@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commandLabel, hours, progress, reduceTraining, signedUsd, usd } from './trainingLogic'
+import { commandLabel, gridEventRequest, hours, progress, reduceTraining, signedUsd, usd } from './trainingLogic'
 import type { Debrief, TraineeView, TrainingState } from './trainingLogic'
 
 const view = (session_id: string, elapsed_h = 1): TraineeView => ({
@@ -54,5 +54,22 @@ describe('formatting', () => {
     expect(commandLabel('offline_wash')).toBe('Offline wash')
     expect(progress(view('a', 1))).toBe(0.25)
     expect(progress(null)).toBe(0)
+  })
+})
+
+describe('gridEventRequest', () => {
+  it('turns the form into signed, per-unit values', () => {
+    expect(gridEventRequest('frequency_dip', '1', '0.4')).toEqual({ kind: 'frequency_dip', duration_h: 1, offset_hz: -0.4 })
+    expect(gridEventRequest('high_frequency', '0.5', '0.3', ' Watch it ')).toEqual({ kind: 'high_frequency', duration_h: 0.5, offset_hz: 0.3, text: 'Watch it' })
+    expect(gridEventRequest('voltage_sag', '1', '12')).toEqual({ kind: 'voltage_sag', duration_h: 1, depth_pu: 0.12 })
+    expect(gridEventRequest('line_trip', '12', '')).toEqual({ kind: 'line_trip', duration_h: 12 })
+  })
+
+  it('refuses missing and out-of-range numbers', () => {
+    expect(gridEventRequest('line_trip', '', '')).toBeNull()
+    expect(gridEventRequest('line_trip', '73', '')).toBeNull()
+    expect(gridEventRequest('frequency_dip', '1', '-0.4')).toBeNull()
+    expect(gridEventRequest('frequency_dip', '1', '1.6')).toBeNull()
+    expect(gridEventRequest('voltage_sag', '1', 'deep')).toBeNull()
   })
 })

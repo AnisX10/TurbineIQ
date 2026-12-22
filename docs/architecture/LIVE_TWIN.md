@@ -93,6 +93,7 @@ The API endpoints:
 |---|---|---|
 | GET | `/api/live/state` | Latest state and a bounded history (500 samples) |
 | WS | `/api/live/stream` | A snapshot, then telemetry, health, recommendation, decision and ack events |
+| GET | `/api/live/grid` | Breakers, grid readings and grid events (synthetic); also `grid` in the state and on the stream |
 | POST | `/api/live/recommendations/{id}/approve` | Body `{"decided_by": "name"}` |
 | POST | `/api/live/recommendations/{id}/reject` | Same body |
 

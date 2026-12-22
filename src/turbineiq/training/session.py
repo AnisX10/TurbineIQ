@@ -13,7 +13,7 @@ with a scripted list of actions (tests, checks). ``serve`` puts it on the bus:
 * ``turbineiq/<asset>/training/instructor``  the instructor's view: hidden truth, the
   shadow advisor, the trainee's actions, pending events, replies to controls
 * ``turbineiq/<asset>/instructor``  controls in: start, pause, resume, speed, inject,
-  notice, end
+  grid_event, notice, end
 
 The runner only starts for asset ids beginning ``TIQ-TRAIN-``. Unit commands
 keep the simulator's own allowlist; nothing here reaches a real control system.
@@ -56,7 +56,8 @@ _log = logging.getLogger(__name__)
 
 SESSION_DIR = Path("data/generated/training/sessions")
 READY, RUNNING_STATE, PAUSED, ENDED = "ready", "running", "paused", "ended"
-INSTRUCTOR_ACTIONS = ("start", "pause", "resume", "speed", "inject", "notice", "end")
+INSTRUCTOR_ACTIONS = ("start", "pause", "resume", "speed", "inject", "grid_event", "notice", "end")
+GRID_EVENT_FIELDS = ("kind", "duration_h", "offset_hz", "depth_pu", "text")
 MAX_SPEED = 100_000.0
 MAX_NOTICE_CHARS = 500
 
@@ -85,6 +86,17 @@ def _check_asset(asset_id: str) -> None:
 def _dispatch_text(event: Event) -> str:
     until = "" if event.duration_h is None else f" for about {event.duration_h:g} h"
     return f"Dispatcher: please hold {event.mw:g} MW{until}."
+
+
+def _grid_text(raw: dict) -> str:
+    """The notice for an instructor's grid event that came without one: what the unit sees."""
+
+    return {
+        "frequency_dip": "Grid frequency is low.",
+        "high_frequency": "Grid frequency is high.",
+        "voltage_sag": "HV bus voltage has dropped.",
+        "line_trip": "The outgoing line has tripped and both breakers are open.",
+    }.get(raw.get("kind"), "")
 
 
 class TrainingSession:
@@ -122,7 +134,7 @@ class TrainingSession:
 
     @property
     def standard(self) -> bool:
-        """False once the instructor has brought an event forward (references must be rerun)."""
+        """False once the instructor has moved or added an event (references must be rerun)."""
 
         return not self.run.injected
 
@@ -143,7 +155,7 @@ class TrainingSession:
         return ack
 
     def instructor(self, message: dict) -> dict:
-        """pause, resume, speed, inject, notice or end. Raises InstructorError when refused."""
+        """pause, resume, speed, inject, grid_event, notice or end. Raises InstructorError when refused."""
 
         if not isinstance(message, dict):
             raise InstructorError("a control must be a JSON object")
@@ -177,6 +189,18 @@ class TrainingSession:
             except ValueError as exc:
                 raise InstructorError(str(exc)) from exc
             detail["event"] = event.id
+            self._events_changed(*self.run.update_events())  # its notice shows at once
+        elif action == "grid_event":
+            raw = {k: v for k, v in message.items() if k in GRID_EVENT_FIELDS and v is not None}
+            text = " ".join(str(raw.pop("text", "")).split())
+            if len(text) > MAX_NOTICE_CHARS:
+                raise InstructorError(f"a notice is at most {MAX_NOTICE_CHARS} characters")
+            raw["text"] = text or _grid_text(raw)
+            try:
+                event = self.run.add_grid_event(raw, by=by)
+            except ValueError as exc:
+                raise InstructorError(str(exc)) from exc
+            detail.update(event=event.id, **{k: v for k, v in raw.items() if k != "text"})
             self._events_changed(*self.run.update_events())  # its notice shows at once
         elif action == "notice":
             text = " ".join(str(message.get("text") or "").split())

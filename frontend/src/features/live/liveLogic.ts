@@ -68,6 +68,8 @@ export function reduceLive(state: LiveState, action: LiveAction): LiveState {
       }
     case 'ack':
       return { ...state, snapshot: { ...snap, acks: [...snap.acks, event.data].slice(-50) } }
+    case 'grid':
+      return { ...state, snapshot: { ...snap, grid: event.data } }
     default:
       return state
   }
