@@ -6,6 +6,7 @@ import {
   Bot,
   BookOpenText,
   Box,
+  ClipboardList,
   Check,
   CircleCheck,
   CircleX,
@@ -20,12 +21,14 @@ import {
   X,
 } from 'lucide-react'
 import type { EngineStatus, RoutePage, ThemePreference } from './shellLogic'
+import { onPlantSimulator } from './shellLogic'
 import { parseRoute, routeHash } from './app/router'
 import { PUBLISHED_6B03_REFERENCE } from './lib/publishedReference'
 import { Sheet } from './components/ui/Sheet'
 
 const NAV_ITEMS: Array<{ page: RoutePage; label: string; mobileLabel: string; icon: LucideIcon }> = [
   { page: 'live', label: 'Live twin', mobileLabel: 'Live', icon: Radio },
+  { page: 'work-orders', label: 'Work orders', mobileLabel: 'Jobs', icon: ClipboardList },
   { page: 'instructor', label: 'Instructor', mobileLabel: 'Train', icon: GraduationCap },
   { page: 'overview', label: 'Synthetic demo', mobileLabel: 'Demo', icon: Gauge },
   { page: 'components', label: 'Components', mobileLabel: 'Parts', icon: Box },
@@ -199,11 +202,11 @@ function DesktopNav({ page, selectedComponentId }: { page: RoutePage; selectedCo
 
   return (
     <nav className="rail-nav" aria-label="Primary navigation">
-      <div className="rail-nav-group">{NAV_ITEMS.slice(0, 1).map(renderItem)}</div>
+      <div className="rail-nav-group">{NAV_ITEMS.slice(0, 2).map(renderItem)}</div>
       <span className="rail-separator" aria-hidden="true" />
-      <div className="rail-nav-group">{NAV_ITEMS.slice(1, 3).map(renderItem)}</div>
+      <div className="rail-nav-group">{NAV_ITEMS.slice(2, 4).map(renderItem)}</div>
       <span className="rail-separator" aria-hidden="true" />
-      <div className="rail-nav-group">{NAV_ITEMS.slice(3).map(renderItem)}</div>
+      <div className="rail-nav-group">{NAV_ITEMS.slice(4).map(renderItem)}</div>
     </nav>
   )
 }
@@ -283,6 +286,7 @@ export function PageHeader({
   useDismissOnOutside(overflowOpen, close, root)
   const titles: Record<RoutePage, string> = {
     live: 'Live twin',
+    'work-orders': 'Work orders',
     instructor: 'Instructor station',
     overview: 'Synthetic demo',
     components: 'Turbine components',
@@ -293,7 +297,7 @@ export function PageHeader({
   return (
     <header className="page-header">
       <div className="page-heading-copy">
-        <div className="page-context">{page === 'live' ? 'GE 6B.03 twin · plant simulator' : page === 'instructor' ? 'Training · plant simulator' : 'GE 6B.03 reference · Synthetic'}</div>
+        <div className="page-context">{page === 'live' ? 'GE 6B.03 twin · plant simulator' : page === 'work-orders' ? 'Field service · synthetic crews' : page === 'instructor' ? 'Training · plant simulator' : 'GE 6B.03 reference · Synthetic'}</div>
         <h1>{titles[page]}</h1>
       </div>
       <div className="page-header-actions">
@@ -301,13 +305,13 @@ export function PageHeader({
         <button
           className="boundary-chip"
           type="button"
-          aria-label={`${page === 'live' || page === 'instructor' ? 'Plant simulator' : `Synthetic · seed ${seed}`}; open model boundary`}
+          aria-label={`${onPlantSimulator(page) ? 'Plant simulator' : `Synthetic · seed ${seed}`}; open model boundary`}
           aria-haspopup="dialog"
           aria-expanded={boundaryOpen}
           aria-controls="boundary-sheet"
           onClick={onBoundary}
         >
-          {page === 'live' || page === 'instructor' ? 'Plant simulator' : `Synthetic · seed ${seed}`}
+          {onPlantSimulator(page) ? 'Plant simulator' : `Synthetic · seed ${seed}`}
         </button>
         <div className="header-overflow-anchor" ref={root}>
           <button

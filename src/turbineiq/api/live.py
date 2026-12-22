@@ -32,6 +32,7 @@ import os
 import threading
 import uuid
 from collections import deque
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
@@ -75,6 +76,9 @@ class LiveState:
         self._grid = GridWatch()  # switchyard and grid events, read from the telemetry
         self._lock = threading.Lock()
         self._listeners: list[asyncio.Queue] = []
+        # Extensions (the work order board): more snapshot keys, and a look at every event.
+        self.views: dict[str, Callable[[], Any]] = {}
+        self.observers: list[Callable[[str, Any], None]] = []
         self._loop: asyncio.AbstractEventLoop | None = None
 
     # -- inputs (bus thread) ----------------------------------------------------
@@ -163,6 +167,7 @@ class LiveState:
     # -- outputs ------------------------------------------------------------------
 
     def snapshot(self) -> dict[str, Any]:
+        extra = {name: view() for name, view in self.views.items()}  # they take their own locks
         with self._lock:
             return {
                 "asset_id": self.asset_id,
@@ -177,6 +182,7 @@ class LiveState:
                 "training": self.training,
                 "grid": self._grid.status(),
                 "simulator_only": True,
+                **extra,
             }
 
     def grid_status(self) -> dict[str, Any]:
@@ -195,7 +201,17 @@ class LiveState:
             if queue in self._listeners:
                 self._listeners.remove(queue)
 
-    def _publish(self, kind: str, data: dict) -> None:
+    def publish(self, kind: str, data: Any) -> None:
+        """Send one event to everyone on the stream."""
+
+        self._publish(kind, data)
+
+    def _publish(self, kind: str, data: Any) -> None:
+        for observer in self.observers:
+            try:
+                observer(kind, data)
+            except Exception:  # noqa: BLE001 - an extension's fault must not stop the stream
+                _log.exception("a live observer failed on a %s event", kind)
         with self._lock:
             loop, listeners = self._loop, list(self._listeners)
         if loop is None:

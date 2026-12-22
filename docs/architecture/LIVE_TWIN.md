@@ -96,6 +96,8 @@ The API endpoints:
 | GET | `/api/live/grid` | Breakers, grid readings and grid events (synthetic); also `grid` in the state and on the stream |
 | POST | `/api/live/recommendations/{id}/approve` | Body `{"decided_by": "name"}` |
 | POST | `/api/live/recommendations/{id}/reject` | Same body |
+| GET, POST | `/api/live/work-orders` | The work order board, or a new job; also `work_orders` and `crews` in the state and on the stream. See [work orders](../physics/WORK_ORDERS.md) |
+| POST | `/api/live/work-orders/{id}/plan`, `/assign`, `/approve`, `/cancel` | A person's step on a job, with `decided_by` |
 
 A decision needs a non-blank name, which is stored with the time in the
 `recommendation` table. A recommendation can be decided once: a second
