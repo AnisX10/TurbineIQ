@@ -179,11 +179,6 @@ class LiveState:
                 **extra,
             }
 
-    def publish(self, kind: str, data: Any) -> None:
-        """Send one event to everyone on the stream."""
-
-        self._publish(kind, data)
-
     def subscribe(self, loop: asyncio.AbstractEventLoop) -> asyncio.Queue:
         queue: asyncio.Queue = asyncio.Queue(maxsize=200)
         with self._lock:
@@ -195,6 +190,11 @@ class LiveState:
         with self._lock:
             if queue in self._listeners:
                 self._listeners.remove(queue)
+
+    def publish(self, kind: str, data: Any) -> None:
+        """Send one event to everyone on the stream."""
+
+        self._publish(kind, data)
 
     def _publish(self, kind: str, data: Any) -> None:
         for observer in self.observers:
