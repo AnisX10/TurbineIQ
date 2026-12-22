@@ -1,0 +1,36 @@
+.yard-panel { margin-top: 12px; }
+.yard-banner { margin: 0; padding: 9px 15px; color: var(--pill-warning-ink); background: var(--pill-warning-bg); font-size: 13px; font-weight: 600; }
+.yard-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: center; gap: 12px; padding: 14px 15px 10px; }
+.yard-diagram { display: block; width: 100%; height: auto; }
+.yard-diagram text { fill: var(--muted); font: 11px var(--sans); text-anchor: middle; }
+.yard-diagram .yard-symbol { fill: var(--text); font-size: 14px; font-weight: 600; }
+.yard-diagram .yard-state { fill: var(--text); font-weight: 600; }
+.yard-wire, .yard-bus { fill: none; stroke: var(--control-strong); stroke-width: 2; stroke-dasharray: 4 4; }
+.yard-bus { stroke-width: 5; stroke-dasharray: none; stroke: var(--control); }
+.yard-wire.is-live { stroke: var(--text); stroke-dasharray: none; }
+.yard-bus.is-live { stroke: var(--text); }
+.yard-part { fill: none; stroke: var(--text); stroke-width: 2; }
+.yard-breaker rect { fill: var(--surface); stroke: var(--text); stroke-width: 2; }
+.yard-breaker.is-closed rect { fill: var(--text); }
+.yard-breaker.is-open rect { stroke: var(--negative); }
+.yard-diagram .yard-breaker.is-open .yard-state { fill: var(--negative); }
+.yard-breaker.is-unknown rect { stroke-dasharray: 3 3; }
+.yard-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 12px; margin: 0; }
+.yard-values > div { display: grid; gap: 2px; }
+.yard-values dt { color: var(--muted); font-size: 11px; }
+.yard-values dd { margin: 0; font: 500 17px/1.25 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.yard-values .unit { font-size: 12px; }
+.yard-events { margin: 0; padding: 4px 15px 0; list-style: none; border-top: 1px solid var(--rule); font-size: 12px; line-height: 1.45; }
+.yard-events li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 7px 0; border-bottom: 1px solid var(--rule); }
+.yard-events strong { font-weight: 600; }
+.yard-when { margin-left: auto; color: var(--muted); font: 11px var(--mono); }
+.yard-note { padding: 0 15px 12px; }
+
+@media (max-width: 1023px) {
+  .yard-body { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 620px) {
+  .yard-scroll { overflow-x: auto; }
+  .yard-diagram { width: 520px; }
+  .yard-when { margin-left: 0; }
+}

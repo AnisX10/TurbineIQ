@@ -10,6 +10,7 @@ import { WorksiteCard } from '../site/WorksiteCard'
 import { setPartPickerHost } from '../overview/partPickerHost'
 import { HealthTrend } from './HealthTrend'
 import { SitePanel } from './SitePanel'
+import { SwitchyardPanel } from './SwitchyardPanel'
 import { HEALTH_LABELS, TAG_TILES, healthTone, liveComponents, percent, recommendationTitle } from './liveLogic'
 import { useLiveStream } from './useLiveStream'
 import '../overview/Overview.css'
@@ -193,6 +194,8 @@ export default function LiveTwin() {
         <SitePanel telemetry={snapshot?.telemetry ?? []} />
         </div>
       </div>
+
+      <SwitchyardPanel grid={snapshot?.grid} />
 
       <div className="live-lower">
         <section className="live-panel" aria-labelledby="live-trend-title">

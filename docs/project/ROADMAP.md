@@ -214,8 +214,10 @@ breakers), a governor droop response, and line trips that take the unit off line
 restart. Frequency dips, high frequency, voltage sags and line trips are training event kinds, with one new scenario.
 Without grid events every existing result is unchanged. See [the grid model](../physics/GRID_MODEL.md).
 
-**8b (next).** A grid status API route (breakers, frequency, active events), instructor injection of grid events, and
-a switchyard panel in the React app.
+**8b (API and web, done).** `GET /api/live/grid` and a `grid` message on the live stream give the breakers, the grid
+readings and the grid events in force, read from the telemetry. The instructor can start a grid event of their own
+(`POST /api/training/grid-event`). The live page has a switchyard panel with a one-line diagram. All of it is
+synthetic. See [the grid model](../physics/GRID_MODEL.md#status-api-and-web-panel-phase-8b).
 
 **8c.** Unity switchyard: bus, breakers, disconnectors and line bay past the step-up transformer, an inspector,
 breakers that follow the live data, and an event banner. The build runs on the development PC.
