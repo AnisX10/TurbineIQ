@@ -55,8 +55,8 @@ still beat a calendar that faces the same constraints, and what do the constrain
 
 ## Evaluation protocol for RQ2 and RQ3
 
-**Status (22 Dec 2026): changed after an audit, after the first tuning run and before any test run. No test seed has
-been run. See [changes to the protocol](#8-changes-to-the-protocol).**
+**Status (23 Dec 2026): tuning finished, everything frozen, test run not started. The protocol was changed on 22 Dec
+after an audit, after the first tuning run. No test seed has been run. See [changes to the protocol](#8-changes-to-the-protocol).**
 
 Fixed on 2026-12-14, before any tuning or test run. Anything below that changes after a test result has been seen is
 reported as a change, with the reason and both results.
@@ -154,8 +154,9 @@ on a four-core runner, so jobs hold 5 seeds.
 | Test C1 and C2: twin, 30 d, tuned × 30 seeds × 3 patterns × 2 | 180 twin, up to 360 calendar | up to 370 |
 | Sensitivity: 4 stress cases, the site and the night crew × 10 seeds × 3 patterns; twin, 30 d, tuned | 180 twin, up to 360 calendar | up to 370 |
 
-The number of test runs depends on the tuning choices, because a tuned interval of 30 days is not run twice:
-`python -m turbineiq.validation.research_test plan tuning.json --count` prints it (at most 1,710).
+The number of test runs depends on the tuning choices, because a tuned interval of 30 days is not run twice. With the
+frozen choices no tuned interval is 30 days, so it is the full 1,710
+(`python -m turbineiq.validation.research_test plan docs/validation/research/tuning/tuning.json --count`).
 
 The tuning run is `.github/workflows/research-tuning.yml` (12 jobs). Its summary job writes
 `docs/validation/research/tuning/` with `tuning.json`, the choices made by `python -m turbineiq.validation.tuning`.
@@ -220,10 +221,22 @@ choices, on the 365-day score, were:
 | `dust_season` | 45 d | 30 d | 96 h (tie) |
 | `daily_cycle` | 60 d | 60 d | 96 h (tie) |
 
-The tuning is rerun with the new score, and its choices are written here before the test run starts.
+**Second tuning run (22 Dec, commit 04a6d5e), the one in force.** All 360 two-year runs finished
+(`docs/validation/research/tuning/`). The frozen choices, on the rolling-year score, with the lead over the runner-up
+(mean and standard error of the paired difference over the 10 tuning seeds, USD a year):
 
-**Settings frozen.** With this change the advisor and planner settings are final. Only the calendar intervals are still
-to be tuned, on the new score. No other setting changes before the test run.
+| Load pattern | `calendar_tuned` C0 | Lead C0 | `calendar_tuned` C1 and C2 | Lead C1 |
+|---|---|---|---|---|
+| `constant` | 45 d | 10.8k ± 3.2k over 60 d | 45 d | 10.1k ± 4.7k over 30 d |
+| `dust_season` | 45 d | 10.5k ± 3.3k over 60 d | 45 d | 8.3k ± 4.1k over 30 d |
+| `daily_cycle` | 60 d | 3.5k ± 2.5k over 90 d | 90 d | 0.05k ± 2.4k over 60 d |
+
+Under C1, 60 and 90 days are a tie in `daily_cycle`; the rule (highest mean) picks 90 and is applied as written. The
+30-day choices of the first run came from the 365-day score: on the first year of these same runs, 30 days is again
+first under C1 in `constant` and `dust_season`.
+
+**Settings frozen.** With this change the advisor and planner settings are final. The calendar
+intervals were tuned last, on the new score. No setting changes before the test run.
 
 **Known asymmetry, not fixed before the run:**
 
