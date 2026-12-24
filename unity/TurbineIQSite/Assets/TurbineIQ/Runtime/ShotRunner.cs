@@ -269,7 +269,7 @@ namespace TurbineIQ
                         log.AppendLine($"  marker {m.Name}: visible {m.Visible}, working {m.Working}, at {m.Anchor}");
                         if (!m.Working) continue;
                         app.Select(null, false);
-                        app.orbit.FlyTo(m.Anchor + Vector3.down * 1.2f, SouthEast, 10f, 9f);
+                        app.orbit.FlyTo(m.Anchor + Vector3.down * 1.2f, 245f, 10f, 7f); // past the column in front of the door
                         yield return new WaitForSecondsRealtime(2.8f);
                         yield return Shot(folder, "w2-crew-at-work", log);
                     }
@@ -282,10 +282,10 @@ namespace TurbineIQ
                     app.Select(null, false);
                     app.SetWalk(true);
                     app.Walker.End();
-                    app.Walker.Begin(new Vector3(board.x + 1.6f, app.controlRoom.Stand.y + 0.05f, board.z - 1.1f), -30f);
+                    app.Walker.Begin(new Vector3(board.x + 1.45f, app.controlRoom.Stand.y + 0.05f, board.z - 0.6f), -50f);
                     yield return new WaitForSecondsRealtime(2.2f);
                     app.Walker.enabled = false; // it would move the camera back behind the operator
-                    app.orbit.transform.SetPositionAndRotation(new Vector3(board.x + 0.3f, board.y, board.z - 2.9f), Quaternion.identity);
+                    app.orbit.transform.SetPositionAndRotation(new Vector3(board.x + 0.35f, board.y, board.z - 2.9f), Quaternion.identity);
                     app.hud.SetShown(false);
                     log.AppendLine($"board walk: at {app.Walker.transform.position}, inside = {app.controlRoom.OperatorInside}");
                     yield return Shot(folder, "w4-order-board", log);
