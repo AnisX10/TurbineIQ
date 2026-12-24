@@ -599,7 +599,7 @@ namespace TurbineIQ
                 yield return null; // the HUD panel repaints into its texture at the end of the frame
                 yield return null;
                 SaveOffscreen(path);
-                log.AppendLine($"{name}: {viewTexture.width}x{viewTexture.height}, offscreen");
+                log.AppendLine($"{name}: {viewTexture.width}x{viewTexture.height}, offscreen, screen {Screen.width}x{Screen.height}");
                 yield break;
             }
 #endif

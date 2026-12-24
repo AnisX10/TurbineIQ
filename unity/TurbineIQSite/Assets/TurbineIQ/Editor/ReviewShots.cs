@@ -15,6 +15,8 @@ namespace TurbineIQ.EditorTools
         public static void Run()
         {
             EditorSceneManager.OpenScene(SceneBuilder.ScenePath);
+            // The labels are placed from Screen.height, so it has to match the textures ShotRunner draws into.
+            PlayModeWindow.SetCustomRenderingResolution(1600, 900, "Review shots");
             EditorApplication.EnterPlaymode();
         }
     }
