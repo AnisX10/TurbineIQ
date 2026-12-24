@@ -14,6 +14,9 @@ namespace TurbineIQ
         IEnumerator Start()
         {
             var args = Environment.GetCommandLineArgs();
+#if UNITY_EDITOR
+            if (Application.isBatchMode) StartOffscreen();
+#endif
             int training = Array.IndexOf(args, "-tiq-training-shots");
             if (training >= 0 && training + 1 < args.Length)
             {
@@ -127,12 +130,7 @@ namespace TurbineIQ
             yield return Shot(folder, "08-settings", log);
 
             File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-            UnityEditor.EditorApplication.delayCall += () => UnityEditor.EditorApplication.Exit(0);
-#else
-            Application.Quit();
-#endif
+            Finish();
         }
 
         /// <summary>
@@ -178,11 +176,7 @@ namespace TurbineIQ
             yield return new WaitForSecondsRealtime(2f);
             yield return Shot(folder, "t4-debrief", log);
             File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-#else
-            Application.Quit();
-#endif
+            Finish();
         }
 
         /// <summary>
@@ -291,11 +285,7 @@ namespace TurbineIQ
             else log.AppendLine("work orders: this stream has none");
 
             File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-#else
-            Application.Quit();
-#endif
+            Finish();
         }
 
         static float YawOf(Vector3 direction) => Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
@@ -538,10 +528,82 @@ namespace TurbineIQ
                 log.AppendLine($"rotor {rotors[i].name}: turned {Quaternion.Angle(before[i], rotors[i].localRotation):0.0} deg in 0.5 s");
         }
 
+        static void Finish()
+        {
+#if UNITY_EDITOR
+            if (Application.isBatchMode) UnityEditor.EditorApplication.Exit(0);
+            else UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit();
+#endif
+        }
+
+#if UNITY_EDITOR
+        // Batch mode has no game view, so the camera and the HUD draw into textures that are put together here
+        // (TurbineIQ.EditorTools.ReviewShots).
+        static RenderTexture viewTexture, hudTexture;
+        static Camera viewCamera;
+
+        void StartOffscreen()
+        {
+            RenderTexture Target(string name) =>
+                new RenderTexture(1600, 900, 24, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB) { name = name };
+            var app = GetComponent<WorksiteApp>();
+            viewCamera = app.orbit.GetComponent<Camera>();
+            viewCamera.targetTexture = viewTexture = Target("Review view");
+            var panel = app.hud.GetComponent<UnityEngine.UIElements.UIDocument>().panelSettings;
+            panel.targetTexture = hudTexture = Target("Review HUD");
+            panel.clearColor = true;
+            panel.colorClearValue = Color.clear;
+        }
+
+        static Color32[] Pixels(RenderTexture source, Texture2D copy)
+        {
+            var previous = RenderTexture.active;
+            RenderTexture.active = source;
+            copy.ReadPixels(new Rect(0, 0, source.width, source.height), 0, 0);
+            RenderTexture.active = previous;
+            return copy.GetPixels32();
+        }
+
+        static void SaveOffscreen(string path)
+        {
+            viewCamera.Render();
+            var image = new Texture2D(viewTexture.width, viewTexture.height, TextureFormat.RGBA32, false);
+            var view = Pixels(viewTexture, image);
+            var hud = Pixels(hudTexture, image);
+            // The HUD texture holds colour already multiplied by its alpha, blended in linear light like the player does.
+            var linear = new float[256];
+            for (int i = 0; i < 256; i++) linear[i] = Mathf.GammaToLinearSpace(i / 255f);
+            byte Over(byte top, byte bottom, float show) =>
+                (byte)Mathf.RoundToInt(255f * Mathf.LinearToGammaSpace(Mathf.Clamp01(linear[top] + linear[bottom] * show)));
+            for (int i = 0; i < view.Length; i++)
+            {
+                float show = 1f - hud[i].a / 255f;
+                view[i] = show >= 1f
+                    ? new Color32(view[i].r, view[i].g, view[i].b, 255)
+                    : new Color32(Over(hud[i].r, view[i].r, show), Over(hud[i].g, view[i].g, show), Over(hud[i].b, view[i].b, show), 255);
+            }
+            image.SetPixels32(view);
+            File.WriteAllBytes(path, image.EncodeToPNG());
+            Destroy(image);
+        }
+#endif
+
         static IEnumerator Shot(string folder, string name, System.Text.StringBuilder log)
         {
-            yield return new WaitForEndOfFrame();
             var path = Path.Combine(folder, name + ".png");
+#if UNITY_EDITOR
+            if (Application.isBatchMode)
+            {
+                yield return null; // the HUD panel repaints into its texture at the end of the frame
+                yield return null;
+                SaveOffscreen(path);
+                log.AppendLine($"{name}: {viewTexture.width}x{viewTexture.height}, offscreen");
+                yield break;
+            }
+#endif
+            yield return new WaitForEndOfFrame();
             ScreenCapture.CaptureScreenshot(path);
             log.AppendLine($"{name}: {Screen.width}x{Screen.height}, {1f / Mathf.Max(Time.smoothDeltaTime, 1e-4f):0} fps");
             yield return new WaitForSecondsRealtime(0.4f);

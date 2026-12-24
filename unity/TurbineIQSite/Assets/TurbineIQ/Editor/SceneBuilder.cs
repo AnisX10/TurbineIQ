@@ -28,7 +28,7 @@ namespace TurbineIQ.EditorTools
         const string SkidPath = Root + "/Models/fuel_gas_skid.glb";
         const string GeneratorPath = Root + "/Models/generator.glb";
         const string SwitchyardPath = Root + "/Models/switchyard.glb";
-        const string ScenePath = Root + "/Scenes/Worksite.unity";
+        internal const string ScenePath = Root + "/Scenes/Worksite.unity";
 
         [MenuItem("TurbineIQ/2. Build worksite scene", priority = 2)]
         public static void Build()

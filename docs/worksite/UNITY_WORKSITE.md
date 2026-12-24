@@ -260,6 +260,11 @@ Command-line options for the player:
 | `-tiq-grid-shots <folder>` | the same as `-tiq-shots`, for the switchyard, work orders and crews |
 | `-tiq-shots <folder>` | fly through a set of views, save a PNG of each, then quit (for reviews) |
 
+The review screenshots also work without a player build. This plays the scene in the editor in batch mode and draws the
+same views into textures (no `-quit`: it exits when done):
+
+    Unity.exe -batchmode -projectPath . -executeMethod TurbineIQ.EditorTools.ReviewShots.Run -tiq-replay-file grid-record.jsonl -tiq-grid-shots <folder> -logFile shots.log
+
 ## Controls
 
 Left-drag orbits (with momentum), right- or middle-drag pans, the scroll wheel zooms toward the cursor,
