@@ -1516,7 +1516,7 @@ namespace TurbineIQ
             if (gridBanner.resolvedStyle.display != DisplayStyle.None) AddBlocker(gridBanner.worldBound);
             // The right column scrolls: only the part of each panel inside its viewport covers the scene.
             var viewport = side.worldBound;
-            foreach (var panel in new[] { alarmPanel, detail, machinePanel, healthPanel, recsPanel })
+            foreach (var panel in sideScroll.contentContainer.Children())
                 if (panel.resolvedStyle.display != DisplayStyle.None) AddBlocker(Clip(panel.worldBound, viewport));
             foreach (var child in bottom.Children()) AddBlocker(child.worldBound);
             foreach (var child in toasts.Children()) AddBlocker(child.worldBound);

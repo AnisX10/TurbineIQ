@@ -269,7 +269,7 @@ namespace TurbineIQ
                         log.AppendLine($"  marker {m.Name}: visible {m.Visible}, working {m.Working}, at {m.Anchor}");
                         if (!m.Working) continue;
                         app.Select(null, false);
-                        app.orbit.FlyTo(m.Anchor + Vector3.down * 1.2f, 245f, 10f, 7f); // past the column in front of the door
+                        app.orbit.FlyTo(m.Anchor + Vector3.down * 0.7f, 245f, 10f, 7f); // past the column in front of the door
                         yield return new WaitForSecondsRealtime(2.8f);
                         yield return Shot(folder, "w2-crew-at-work", log);
                     }
