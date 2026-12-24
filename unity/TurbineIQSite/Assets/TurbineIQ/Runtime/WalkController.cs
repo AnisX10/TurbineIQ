@@ -89,7 +89,7 @@ namespace TurbineIQ
         // ------------------------------------------------------------------ enter / leave
 
         /// <summary>Starts walking. With no position given, starts beside the control room facing the plant.</summary>
-        public void Begin(Vector3? at = null, float? facing = null)
+        public void Begin(Vector3? at = null, float? facing = null, float lookDown = 10f)
         {
             Vector3 position;
             float face;
@@ -99,7 +99,7 @@ namespace TurbineIQ
             Teleport(position);
             transform.rotation = Quaternion.Euler(0f, face, 0f);
             yaw = face;
-            pitch = 10f;
+            pitch = lookDown;
             goalDistance = cameraDistance = 4.2f;
             planar = Vector3.zero;
             verticalSpeed = 0f;

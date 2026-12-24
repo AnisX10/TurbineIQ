@@ -109,7 +109,7 @@ On foot the package is a compartment you can enter (`models/export_package_unity
   combustors, TTXM and output with turbine efficiency at the turbine.
 - **Offline wash:** the compressor's inspector has **Offline wash**, on the operator's own call, besides any open
   recommendation. It asks for confirmation and the name it is recorded under, like the control room's unit control,
-  and is offered only while the unit runs (the simulator refuses a wash while it is offline). The API
+  and is offered while the unit runs or the line is out (the simulator refuses it during another job). The API
   (`POST /api/live/unit/offline-wash`) forwards it to the plant simulator's command topic. The unit then stops for an
   8 h simulated outage and compressor efficiency and flow recover most of their loss. The ack, the outage (unit
   status) and the recovery show in the HUD and on the control room screens. The operator reaches for the wash panel
@@ -164,8 +164,8 @@ swaps it in under the same `filter_house` node, columns, deck and inlet duct inc
 - **Readings:** walking in selects the filter house: `FILTER_DP` with its bands (watch 12, alert 20 mbar), `CTIM`, and
   the ΔP trend in the top bar.
 - **Filter change:** the filter house's inspector (and the inlet section's) has **Change filters**, on the operator's
-  own call, besides any open recommendation. Same confirmation step and name as the control room, and offered only
-  while the unit runs. The API (`POST /api/live/unit/filter-change`) forwards it to the plant simulator, which stops
+  own call, besides any open recommendation. Same confirmation step and name as the control room, and offered
+  while the unit runs or the line is out. The API (`POST /api/live/unit/filter-change`) forwards it to the plant simulator, which stops
   the unit for 4 h and puts the pressure drop back to clean. The operator reaches for the filter ΔP local panel
   while it goes; the ack, the outage and the falling ΔP show in the HUD and on the control room screens.
 
@@ -182,7 +182,7 @@ The layout is generic and its clearances are class estimates, not a design. All 
 
 - **Breakers follow the tags.** The generator breaker shows `GEN_BKR` and the line breaker `LINE_BKR`. Each has a
   position plate (I closed, O open) and two lamps: red for closed, green for open, the usual switchgear convention.
-  Without a reading the plate stands edge-on and both lamps are off. The panels also write the state in words.
+  Without a reading there is no plate and both lamps are off. The panels also write the state in words.
 - **Generator breaker position.** It is on the generator side of the transformer, because the grid model keeps the
   transformer energised from the grid while the unit is off line.
 - **Disconnectors are fixed closed.** The grid model has no signal for them, so they don't move.

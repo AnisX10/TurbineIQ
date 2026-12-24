@@ -112,11 +112,11 @@ namespace TurbineIQ
             }
             else if (place == "offline_wash" && binder.Assets.TryGetValue(SiteModel.Package, out var package))
             {
-                // Outside the cold-end door, clear of its swing.
+                // Outside the cold-end door, clear of its swing and of the stair tower's columns.
                 var door = GameObject.Find("gt_door_0");
                 var leaf = door != null ? door.GetComponentInChildren<Renderer>().bounds.center : package.Bounds.center + Vector3.forward * package.Bounds.extents.z;
                 var outward = new Vector3(0f, 0f, Mathf.Sign(leaf.z - package.Bounds.center.z));
-                spot = leaf + outward * 2.2f + Vector3.right * 1.6f;
+                spot = leaf + outward * 2.2f + Vector3.left * 1.8f;
                 face = -outward;
             }
             else

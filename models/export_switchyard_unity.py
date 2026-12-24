@@ -515,8 +515,8 @@ def indicator(prefix: str, base: Vector, yaw: float, m, col: str) -> None:
     for state, x, colour in (("closed", -0.25, RED), ("open", 0.25, GREEN)):
         mat = bpy.data.materials.get(f"Lamp {state}") or plain(f"Lamp {state}", colour, 6.0)
         name = f"{prefix}_lamp_{state}"
-        # A dome through the box's faces, so it shows from both sides and from above.
-        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.1, location=p(x, 0, 0.2), segments=16, ring_count=8)
+        # A globe standing on the box, so it shows from every side.
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=0.08, location=p(x, 0, 0.27), segments=16, ring_count=8)
         lamp = ws._place(bpy.context.active_object, "SY lamps", mat)
         lamp.name = lamp.data.name = name
         DRIVEN[name] = lamp

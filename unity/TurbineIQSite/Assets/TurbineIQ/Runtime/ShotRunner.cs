@@ -205,6 +205,15 @@ namespace TurbineIQ
                     log.AppendLine($"  breaker {b.Tag}: tag {State().Latest?.Tag(b.Tag)?.ToString("0") ?? "none"}, plate shows {SiteModel.BreakerText(b.Shown)}");
                 log.AppendLine($"  event: {State().ActiveGridEvent?.Label ?? "none"}");
             }
+            IEnumerator ControlRoomOrders()
+            {
+                app.Select(SiteModel.ControlRoom, true);
+                if (app.binder.Assets.TryGetValue(SiteModel.ControlRoom, out var room)) app.orbit.FlyTo(room.Bounds.center, 196f, 24f, 30f);
+                yield return new WaitForSecondsRealtime(3f);
+                app.hud.ShowOrders();
+                yield return new WaitForSecondsRealtime(0.5f);
+            }
+            const float SouthEast = 222f; // camera yaw between the stair tower and the generator, toward the cold end
             // Unity x is Blender -x and Unity z is Blender -y (export_switchyard_unity.py).
             var linePlate = new Vector3(72f, 2.9f, -10.4f);
 
@@ -224,6 +233,7 @@ namespace TurbineIQ
             yield return Shot(folder, "g3-line-breaker-closed", log);
 
             yield return Until("line out", () => SiteModel.BreakerClosed(State().Latest, "LINE_BKR") == false && State().ActiveGridEvent != null, 180f);
+            yield return new WaitForSecondsRealtime(5f); // the toast about the event before it goes away
             Breakers();
             yield return Shot(folder, "g4-line-breaker-open", log);
             app.Select(SiteModel.Switchyard, true);
@@ -234,9 +244,10 @@ namespace TurbineIQ
             yield return Shot(folder, "g6-generator-breaker", log);
 
             // On foot inside the switchyard, by the breaker's cabinet.
+            app.Select(SiteModel.Switchyard, false);
             app.SetWalk(true);
             app.Walker.End();
-            app.Walker.Begin(new Vector3(70.5f, 0.6f, -7.6f), YawOf(new Vector3(0.45f, 0f, -1f)));
+            app.Walker.Begin(new Vector3(71.5f, 0.6f, -7.4f), 150f, -3f); // looking slightly up at the plate
             yield return new WaitForSecondsRealtime(2f);
             log.AppendLine($"switchyard walk: at {app.Walker.transform.position}, nearby = {app.Walker.Nearby ?? "none"}");
             yield return Shot(folder, "g7-switchyard-walk", log);
@@ -244,10 +255,11 @@ namespace TurbineIQ
 
             if (State().HasWorkOrders)
             {
-                yield return Until("job in progress", () => State().WorkOrders.Exists(o => o.InProgress), 180f);
+                yield return Until("job in progress", () => State().Crews.Exists(c => c.State == "working"), 180f); // sent just after the order itself
                 foreach (var o in State().WorkOrders) log.AppendLine($"  order {o.Id} {o.Kind} {o.State}: {o.Status}, crew {o.Crew ?? "none"}");
                 foreach (var c in State().Crews) log.AppendLine($"  crew {c.Name}: {WorksiteHud.CrewText(c, State())}");
                 app.Select("gt_compressor", true);
+                if (app.binder.Assets.TryGetValue("gt_compressor", out var compressor)) app.orbit.FlyTo(compressor.Bounds.center, SouthEast, 8f, 12f);
                 yield return new WaitForSecondsRealtime(3f);
                 yield return Shot(folder, "w1-order-at-compressor", log);
                 var crews = app.GetComponent<CrewMarkers>();
@@ -257,29 +269,32 @@ namespace TurbineIQ
                         log.AppendLine($"  marker {m.Name}: visible {m.Visible}, working {m.Working}, at {m.Anchor}");
                         if (!m.Working) continue;
                         app.Select(null, false);
-                        app.orbit.FlyTo(m.Anchor + Vector3.down * 1.2f, 160f, 12f, 11f);
+                        app.orbit.FlyTo(m.Anchor + Vector3.down * 1.2f, SouthEast, 10f, 9f);
                         yield return new WaitForSecondsRealtime(2.8f);
                         yield return Shot(folder, "w2-crew-at-work", log);
                     }
-                app.Select(SiteModel.ControlRoom, true);
-                yield return new WaitForSecondsRealtime(3f);
+                yield return ControlRoomOrders();
                 yield return Shot(folder, "w3-control-room-orders", log);
                 if (app.screens != null && app.screens.OrdersBoard != null)
                 {
-                    // On foot in the control room, in front of the board on the wall behind the desk.
+                    // The operator in front of the board, seen from the middle of the room without the HUD over it.
                     var board = app.screens.OrdersBoard.position;
                     app.Select(null, false);
                     app.SetWalk(true);
                     app.Walker.End();
-                    app.Walker.Begin(new Vector3(board.x + 0.9f, app.controlRoom.Stand.y + 0.05f, board.z - 1.5f), YawOf(Vector3.forward));
+                    app.Walker.Begin(new Vector3(board.x + 1.6f, app.controlRoom.Stand.y + 0.05f, board.z - 1.1f), -30f);
                     yield return new WaitForSecondsRealtime(2.2f);
+                    app.Walker.enabled = false; // it would move the camera back behind the operator
+                    app.orbit.transform.SetPositionAndRotation(new Vector3(board.x + 0.3f, board.y, board.z - 2.9f), Quaternion.identity);
+                    app.hud.SetShown(false);
                     log.AppendLine($"board walk: at {app.Walker.transform.position}, inside = {app.controlRoom.OperatorInside}");
                     yield return Shot(folder, "w4-order-board", log);
+                    app.hud.SetShown(true);
+                    app.Walker.enabled = true;
                     app.SetWalk(false);
                 }
-                yield return Until("job done", () => State().WorkOrders.Exists(o => o.State == "done"), 180f);
-                app.Select(SiteModel.ControlRoom, true);
-                yield return new WaitForSecondsRealtime(3f);
+                yield return Until("job done", () => State().WorkOrders.Exists(o => o.State == "done") && !State().Crews.Exists(c => c.State == "working"), 180f);
+                yield return ControlRoomOrders();
                 yield return Shot(folder, "w5-order-done", log);
             }
             else log.AppendLine("work orders: this stream has none");

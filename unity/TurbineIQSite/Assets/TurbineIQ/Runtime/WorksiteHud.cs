@@ -34,7 +34,7 @@ namespace TurbineIQ
         VisualElement root, labels, toasts, scrim;
         VisualElement gridBanner;
         Label gridBannerTitle, gridBannerText;
-        string bannerEvent;       // id of the grid event on the banner, so a toast marks its end
+        string bannerEvent;       // label of the grid event on the banner, so a toast marks its end
         VisualElement topbar, kpiRow, assetList, side, bottom; // panels that world labels must not cover
         Label linkChip, unitChip, timeChip, sunChip, assetIdLabel, perfLabel, hint, promptName;
         VisualElement prompt;
@@ -560,6 +560,12 @@ namespace TurbineIQ
                     targetKpi[tag] = value.Value;
                     if (!shownKpi.ContainsKey(tag)) shownKpi[tag] = value.Value;
                 }
+                else if (targetKpi.Remove(tag))
+                {
+                    // Not measured now (the unit is off line): a dash, not the last value.
+                    shownKpi.Remove(tag);
+                    kpis[tag].value.text = "—";
+                }
                 var tile = kpis[tag];
                 var series = new List<float>();
                 for (int i = from; i < state.Telemetry.Count; i++)
@@ -637,7 +643,7 @@ namespace TurbineIQ
                 Text(detailOps, $"No {title.ToLowerInvariant()} proposed right now. The advisor proposes one when it pays.", "faint").style.whiteSpace = WhiteSpace.Normal;
             else
                 RenderRecommendationOps(rec);
-            RenderOwnCall(kind);
+            if (order == null || !order.InProgress) RenderOwnCall(kind);
             Text(detailOps, "Goes to the plant simulator only, recorded with your name.", "faint").style.whiteSpace = WhiteSpace.Normal;
         }
 
@@ -773,14 +779,15 @@ namespace TurbineIQ
 
         /// <summary>
         /// At the compressor, an offline wash; at the filter house or the inlet, a filter change: on the operator's own
-        /// call, with the same confirmation step and name as the control room. Only offered while the unit runs; the
-        /// simulator refuses either while the unit is offline.
+        /// call, with the same confirmation step and name as the control room. Offered while the unit runs or the line is
+        /// out; the simulator refuses either during another job, a filter trip or a solver fault.
         /// </summary>
         void RenderOwnCall(string kind)
         {
             bool wash = kind == "offline_wash";
             string what = wash ? "a wash" : "a filter change";
-            bool running = SiteModel.IsRunning(lastState?.Latest);
+            bool lineOut = lastState?.Latest?.Status == "grid_trip";
+            bool possible = lineOut || SiteModel.IsRunning(lastState?.Latest);
             var box = Box(detailOps, "rec", "first", "wash");
             Text(box, wash ? "Wash now, on your call" : "Change filters now, on your call", "rec-title");
             if (ownCallConfirm != kind)
@@ -790,10 +797,12 @@ namespace TurbineIQ
                     : "Stops the unit for 4 h on the simulator while the filters are changed. The pressure drop falls back to clean.", "rec-why");
                 var actions = Box(box, "rec-actions");
                 var start = MakeButton(actions, unitPending ? "Sending…" : wash ? "Offline wash" : "Change filters", () => RequestOwnCall(kind), "btn");
-                start.SetEnabled(running && !unitPending && !replay);
+                start.SetEnabled(possible && !unitPending && !replay);
                 start.tooltip = replay ? "Replay mode: unit commands need the live twin."
-                    : !running ? $"The unit is not running. The simulator takes {what} only while it runs." : "Asks for confirmation before anything is sent";
-                if (!running && lastState?.Latest != null)
+                    : !possible ? $"The unit is down for another reason. The simulator takes {what} once it runs again." : "Asks for confirmation before anything is sent";
+                if (lineOut)
+                    Text(box, $"The line is out and the unit is already down, so {what} can be done now.", "faint").style.whiteSpace = WhiteSpace.Normal;
+                else if (!possible && lastState?.Latest != null)
                     Text(box, $"Unit {SiteModel.Pretty(lastState.Latest.Status)}: {what} can start once it runs again.", "faint").style.whiteSpace = WhiteSpace.Normal;
             }
             else
@@ -877,12 +886,12 @@ namespace TurbineIQ
             var e = state.ActiveGridEvent;
             if (e == null)
             {
-                if (bannerEvent != null) Toast("Grid event cleared.", true);
+                if (bannerEvent != null) Toast($"Grid event over: {bannerEvent}.", true);
                 bannerEvent = null;
                 gridBanner.style.display = DisplayStyle.None;
                 return;
             }
-            bannerEvent = e.Id;
+            bannerEvent = e.Label;
             gridBannerTitle.text = $"GRID EVENT · {e.Label}";
             string detail = string.IsNullOrEmpty(e.Detail) ? SiteModel.GridDetail(e.Kind, state.Latest) : e.Detail;
             gridBannerText.text = $"Since {e.StartedAt:dd MMM HH:mm} sim. {detail}";
@@ -1131,6 +1140,12 @@ namespace TurbineIQ
             ordersList = Box(ordersPanel);
             ordersPanel.style.display = DisplayStyle.None;
         }
+
+        /// <summary>Scrolls the side column to the work orders (review shots).</summary>
+        public void ShowOrders() => sideScroll?.ScrollTo(ordersPanel);
+
+        /// <summary>Hides or shows the whole HUD (review shots of a wall board).</summary>
+        public void SetShown(bool on) => document.rootVisualElement.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
 
         string OrderKey(WorkOrder o) => o == null ? "" : $"{o.Id}:{o.State}:{o.Approved}:{o.PlannedStart}:{o.Crew}:{o.Reason}:{orderConfirm}:{orderPending}:{replay}";
 

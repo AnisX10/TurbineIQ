@@ -5,7 +5,7 @@ namespace TurbineIQ
     /// <summary>
     /// A breaker's position plate and lamps in switchyard.glb, driven by its live tag. The plate turns to show "I"
     /// (closed) or "O" (open), with a red lamp for closed and a green one for open, the usual switchgear convention.
-    /// With no reading the plate stands edge on and both lamps are off, so a missing tag never looks like a position.
+    /// With no reading the plate is taken away and both lamps are off, so a missing tag never looks like a position.
     /// </summary>
     public sealed class BreakerIndicator : MonoBehaviour
     {
@@ -14,8 +14,8 @@ namespace TurbineIQ
 
         Transform plate;
         Quaternion closedRotation;
-        Renderer[] closedLamp, openLamp;
-        float angle = 90f, target = 90f;
+        Renderer[] plateFaces, closedLamp, openLamp;
+        float angle, target;
 
         public string Tag { get; private set; }
         /// <summary>What the plate shows: true closed, false open, null no reading.</summary>
@@ -34,6 +34,7 @@ namespace TurbineIQ
             indicator.Tag = tag;
             indicator.plate = plate.transform;
             indicator.closedRotation = plate.transform.rotation;
+            indicator.plateFaces = plate.GetComponentsInChildren<Renderer>();
             indicator.closedLamp = Lamp(prefix + "_lamp_closed");
             indicator.openLamp = Lamp(prefix + "_lamp_open");
             indicator.Apply();
@@ -50,13 +51,18 @@ namespace TurbineIQ
         {
             var closed = SiteModel.BreakerClosed(latest, Tag);
             if (closed == Shown) return;
+            bool first = Shown == null;
             Shown = closed;
             Apply();
+            if (!first) return;
+            angle = target; // a reading that comes back shows at once: it isn't a breaker operation
+            Turn();
         }
 
         void Apply()
         {
-            target = Shown == null ? 90f : Shown.Value ? 0f : 180f;
+            foreach (var r in plateFaces) r.enabled = Shown != null;
+            if (Shown != null) target = Shown.Value ? 0f : 180f;
             foreach (var r in closedLamp) r.enabled = Shown == true;
             foreach (var r in openLamp) r.enabled = Shown == false;
             Turn();
