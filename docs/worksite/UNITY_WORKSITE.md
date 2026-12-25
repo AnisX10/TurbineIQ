@@ -266,11 +266,11 @@ Command-line options for the player:
 | Option | Effect |
 | --- | --- |
 | `-tiq-api http://host:port` | API address for this run |
-| `-tiq-replay` | start on the recorded stream |
+| `-tiq-replay` | start on the recording last chosen in Settings (at first `grid-record.jsonl`) |
 | `-tiq-replay-file <name>` | replay this recording from `StreamingAssets`: `grid-record.jsonl` or `live-record.jsonl` |
 | `-tiq-grid-shots <folder>` | the same as `-tiq-shots`, for the switchyard, work orders and crews |
 | `-tiq-order-check <folder>` | press the work order buttons against a live API and write what came back, then quit |
-| `-tiq-shots <folder>` | fly through a set of views, save a PNG of each, then quit (for reviews) |
+| `-tiq-shots <folder>` | fly through a set of views, save a PNG of each, then quit (for reviews). Add `-tiq-replay-file live-record.jsonl`, or the views depend on the recording chosen in Settings |
 
 The review screenshots also work without a player build. This plays the scene in the editor in batch mode and draws the
 same views into textures (no `-quit`: it exits when done):
