@@ -87,6 +87,7 @@
 .tone-ok { background-color: var(--ok); }
 .tone-watch { background-color: var(--watch); }
 .tone-alert { background-color: var(--alert); }
+.tone-unknown { background-color: var(--faint); }
 .text-ok { color: var(--ok); }
 .text-watch { color: var(--watch); }
 .text-alert { color: var(--alert); }
@@ -192,6 +193,7 @@ TextField > .unity-text-field__input, .unity-base-text-field__input {
 /* Later rules win at equal weight, so the dot's own colour above would hide the tone. */
 .pin-dot.tone-watch { background-color: var(--watch); }
 .pin-dot.tone-alert { background-color: var(--alert); }
+.pin-dot.tone-unknown { background-color: var(--faint); }
 .pin-text { font-size: 12px; -unity-font-style: bold; }
 .pin-value { font-size: 12px; color: rgb(190, 205, 222); margin-left: 7px; }
 .pin.selected .pin-value { color: rgb(225, 238, 252); }

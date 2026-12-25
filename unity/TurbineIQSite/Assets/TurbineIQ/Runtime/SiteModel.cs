@@ -5,7 +5,8 @@ using UnityEngine;
 
 namespace TurbineIQ
 {
-    public enum Tone { Nominal, Watch, Alert }
+    /// <summary>Unknown: this stream has no reading for it.</summary>
+    public enum Tone { Nominal, Watch, Alert, Unknown }
 
     public readonly struct SiteValue
     {
@@ -87,10 +88,11 @@ namespace TurbineIQ
 
         public static string ToneLabel(Tone tone) => tone == Tone.Alert ? "Strongly degraded" : tone == Tone.Watch ? "Degrading" : "Within display band";
 
-        public static string ToneClass(Tone tone) => tone == Tone.Alert ? "tone-alert" : tone == Tone.Watch ? "tone-watch" : "tone-ok";
+        public static string ToneClass(Tone tone) => tone == Tone.Alert ? "tone-alert" : tone == Tone.Watch ? "tone-watch" : tone == Tone.Unknown ? "tone-unknown" : "tone-ok";
 
         public static Color ToneColor(Tone tone) =>
-            tone == Tone.Alert ? new Color(0.94f, 0.33f, 0.31f) : tone == Tone.Watch ? new Color(0.96f, 0.69f, 0.20f) : new Color(0.16f, 0.78f, 0.55f);
+            tone == Tone.Alert ? new Color(0.94f, 0.33f, 0.31f) : tone == Tone.Watch ? new Color(0.96f, 0.69f, 0.20f)
+            : tone == Tone.Unknown ? new Color(0.50f, 0.55f, 0.61f) : new Color(0.16f, 0.78f, 0.55f);
 
         public static string Percent(double value, int digits = 2)
         {
@@ -261,7 +263,7 @@ namespace TurbineIQ
             bool gridTags = lineClosed != null;
 
             var gcb = Make(GeneratorBreaker, "Generator breaker", "Connects the generator to the step-up transformer. With it open and the line in, the transformer stays energised from the grid. Its position is synthetic.",
-                genClosed == false ? Tone.Watch : Tone.Nominal,
+                genClosed == null ? Tone.Unknown : genClosed.Value ? Tone.Nominal : Tone.Watch,
                 genClosed == null ? "Position not reported" : genClosed.Value ? "Closed, unit on the grid" : "Open, unit off the grid");
             gcb.Values.Add(new SiteValue("Position", BreakerText(genClosed)));
             AddTag(gcb, latest, "DWATT", 2, "MW");
@@ -279,7 +281,7 @@ namespace TurbineIQ
             // The switchyard's own condition, from the same tags as the event banner.
             var condition = GridCondition(latest);
             var yard = Make(Switchyard, "Switchyard", "132 kV bus, disconnectors, line breaker and the outgoing line. Readings are synthetic. The disconnectors have no position signal and are drawn closed.",
-                condition == "line_trip" ? Tone.Alert : condition != null ? Tone.Watch : Tone.Nominal,
+                condition == "line_trip" ? Tone.Alert : condition != null ? Tone.Watch : gridTags ? Tone.Nominal : Tone.Unknown,
                 !gridTags ? "No grid readings" : condition != null ? GridTitle(condition) : "Line in service");
             yard.Values.Add(new SiteValue("Line breaker", BreakerText(lineClosed)));
             if (gridTags)

@@ -305,6 +305,10 @@ files) with the part list, and prints the files to publish. The part names carry
 keep the parts: after publishing a new build, remove the old parts. Size: about 102 MB for a 73 MB build, in two publish calls
 under the 64 MB per-call limit.
 
+A browser gives Unity no system fonts, so the HUD's font is included: Liberation Sans
+(`Assets/TurbineIQ/Resources/Fonts`, SIL Open Font License), set in `TurbineIQTheme.tss`. Unity's own default font has no
+minus sign, Δ or σ: without it, a loss of 2 % reads as a gain online.
+
 On a PC where process launches during the build sometimes fail with "Access is denied", set `BEE_BUILD_THREADS=2`
 before the batch-mode build: fewer build jobs at once avoided the failures here. The build includes the Mixamo operator, so it is published privately and never committed to this public
 repository.

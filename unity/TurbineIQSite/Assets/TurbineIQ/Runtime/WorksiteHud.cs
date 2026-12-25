@@ -862,6 +862,7 @@ namespace TurbineIQ
             dot.EnableInClassList("tone-ok", tone == Tone.Nominal);
             dot.EnableInClassList("tone-watch", tone == Tone.Watch);
             dot.EnableInClassList("tone-alert", tone == Tone.Alert);
+            dot.EnableInClassList("tone-unknown", tone == Tone.Unknown);
         }
 
         void RenderHealth(TwinState state)
@@ -1489,7 +1490,7 @@ namespace TurbineIQ
                 views.TryGetValue(kv.Key, out var view);
                 var tone = view?.Tone ?? Tone.Nominal;
                 // From far away the assets crowd together: show only the ones that need attention, and the selection.
-                bool crowded = distance > 330f && kv.Key != selected && kv.Key != binder.Hovered && tone == Tone.Nominal;
+                bool crowded = distance > 330f && kv.Key != selected && kv.Key != binder.Hovered && (tone == Tone.Nominal || tone == Tone.Unknown);
                 if (!onScreen || crowded) { SetPinShown(kv.Key, pin, false); continue; }
 
                 var p = RuntimePanelUtils.CameraTransformWorldToPanel(labels.panel, asset.Anchor, viewCamera);
