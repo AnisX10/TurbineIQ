@@ -34,6 +34,8 @@ namespace TurbineIQ
         GasPathFlow gasPath;
         FuelGasFlow fuelFlow;
         GeneratorRotor generatorRotor;
+        BreakerIndicator lineBreaker, generatorBreaker;
+        CrewMarkers crews;
         WalkController walker;
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         string selected;
@@ -92,6 +94,7 @@ namespace TurbineIQ
             hud.ExplodeChanged += SetExploded;
             hud.GasPathChanged += SetGasPath;
             hud.UnitCommand += OnUnitCommand;
+            hud.OrderAction += OnOrderAction;
             if (controlRoom != null) controlRoom.Bind();
             if (package != null) package.Bind();
             if (filterHouse != null) filterHouse.Bind();
@@ -100,6 +103,7 @@ namespace TurbineIQ
             BindParts();
             if (cutaway != null) cutaway.Bind(binder);
 
+            crews = CrewMarkers.Create(transform, binder, hud);
             walker = WalkController.Create(transform, binder, viewCamera);
             walker.PointerBlocked = hud.IsOverHud;
             walker.KeysBlocked = () => hud.Typing;
@@ -145,6 +149,8 @@ namespace TurbineIQ
             plume.transform.SetParent(transform, true);
             fuelFlow = FuelGasFlow.Create(transform, plumeMaterial);
             generatorRotor = GeneratorRotor.Create(transform);
+            lineBreaker = BreakerIndicator.Create(transform, "sy_line_bkr", "LINE_BKR");
+            generatorBreaker = BreakerIndicator.Create(transform, "gcb", "GEN_BKR");
         }
 
         void BindParts()
@@ -176,7 +182,7 @@ namespace TurbineIQ
 
         void OpeningShot()
         {
-            var bounds = binder.SiteBounds;
+            var bounds = binder.PlantBounds;
             float fit = orbit.FitDistance(bounds.extents.magnitude, 1.05f);
             var center = new Vector3(bounds.center.x, Mathf.Max(2f, bounds.min.y + 4f), bounds.center.z);
             if (introFlight)
@@ -265,6 +271,14 @@ namespace TurbineIQ
                 walker.PlayOperate(compressor.Bounds.center);
             else if (controlRoom != null && controlRoom.Bound)
                 walker.PlayOperate(controlRoom.Console);
+        }
+
+        /// <summary>A work order step confirmed on the board or in an inspector. The API keeps the board; the stream brings the change back.</summary>
+        void OnOrderAction(string action, string target, string decidedBy)
+        {
+            link.WorkOrder(action, target, decidedBy, (ok, message) => hud.OrderDone(ok, message));
+            if (Walking && controlRoom != null && controlRoom.Bound && selected == SiteModel.ControlRoom)
+                walker.PlayOperate(screens != null && screens.OrdersBoard != null ? screens.OrdersBoard.position : controlRoom.Console);
         }
 
         /// <summary>
@@ -386,6 +400,20 @@ namespace TurbineIQ
                     float off = Mathf.DeltaAngle(20f, yaw);
                     if (Mathf.Abs(off) > 50f) yaw = 20f + Mathf.Sign(off) * 40f;
                 }
+                // The switchyard is wide and low: come in closer than its size asks for, from the breaker cabinet's side.
+                if (id == SiteModel.Switchyard)
+                {
+                    radius = 15f;
+                    float off = Mathf.DeltaAngle(180f, yaw);
+                    if (Mathf.Abs(off) > 50f) yaw = 180f + Mathf.Sign(off) * 35f;
+                }
+                // The generator breaker's position plate faces away from the turbine (export_switchyard_unity.py).
+                if (id == SiteModel.GeneratorBreaker)
+                {
+                    radius = 4.5f;
+                    float off = Mathf.DeltaAngle(242f, yaw);
+                    if (Mathf.Abs(off) > 40f) yaw = 242f + Mathf.Sign(off) * 30f;
+                }
                 orbit.FlyTo(target, yaw, Mathf.Clamp(orbit.pitch, 14f, 32f), orbit.FitDistance(radius, 1.5f));
             }
         }
@@ -444,6 +472,9 @@ namespace TurbineIQ
                 if (gasPath != null) gasPath.Drive(latest);
                 if (fuelFlow != null) fuelFlow.Drive(latest);
                 if (generatorRotor != null) generatorRotor.Drive(SiteModel.IsRunning(latest));
+                if (lineBreaker != null) lineBreaker.Drive(latest);
+                if (generatorBreaker != null) generatorBreaker.Drive(latest);
+                if (crews != null) crews.Render(link.State);
                 if (screens != null) screens.Render(link.State, open, link.ActiveMode == LinkMode.Replay);
             }
 

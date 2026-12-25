@@ -123,6 +123,66 @@ namespace TurbineIQ
         public bool HasDebrief => Verdict != null;
     }
 
+    /// <summary>A grid event: from the API's own detection when it sends one, otherwise read from the breaker, frequency and voltage tags.</summary>
+    public sealed class GridEvent
+    {
+        public string Id, Kind, Label, Detail;
+        public DateTime StartedAt;
+        public DateTime? EndedAt;
+        public bool Active;
+    }
+
+    /// <summary>
+    /// A maintenance job on the control room board (work order API): draft, planned, assigned, in_progress, done or
+    /// cancelled. Approving it lets the API send its command to the plant simulator at the planned start.
+    /// </summary>
+    public sealed class WorkOrder
+    {
+        public string Id, Kind, State, Crew, DecidedBy, Reason, Justification;
+        public int? RecommendationId;
+        public bool Approved;
+        /// <summary>SentAt: sent to the plant simulator and not answered yet.</summary>
+        public DateTime? CreatedAt, PlannedStart, PlannedEnd, SentAt, StartedAt, FinishedAt;
+        public double? DurationH;
+
+        public bool Open => State != "done" && State != "cancelled";
+        public bool InProgress => State == "in_progress";
+        /// <summary>A person can still change it: not started, and no command on its way to the simulator.</summary>
+        public bool Waiting => Open && !InProgress && SentAt == null;
+        public bool CanApprove => Waiting && !Approved;
+        public bool CanCancel => Waiting;
+        public string Title => Kind == "offline_wash" ? "Offline compressor wash" : Kind == "filter_change" ? "Inlet filter change" : SiteModel.Pretty(Kind);
+
+        static string At(DateTime? t) => t == null ? "—" : t.Value.ToString("ddd dd MMM HH:mm", CultureInfo.InvariantCulture);
+
+        /// <summary>Where the job stands, in words. Times are simulated.</summary>
+        public string Status
+        {
+            get
+            {
+                switch (State)
+                {
+                    case "in_progress": return $"In progress since {At(StartedAt)}" + (PlannedEnd != null ? $", due {At(PlannedEnd)}" : "");
+                    case "done": return $"Done {At(FinishedAt)}";
+                    case "cancelled": return "Cancelled";
+                    default:
+                        if (SentAt != null) return "Sent, waiting for the plant simulator's answer";
+                        if (Approved) return PlannedStart != null ? $"Approved, starts {At(PlannedStart)}" : "Approved, waiting for a crew slot";
+                        return PlannedStart != null ? $"Not approved, slot {At(PlannedStart)}" : "Not approved, no slot yet";
+                }
+            }
+        }
+    }
+
+    /// <summary>A maintenance crew and what it is doing: available, working, off_shift or absent (synthetic roster).</summary>
+    public sealed class CrewStatus
+    {
+        public string Name, State, WorkOrder;
+        public DateTime? NextStart;
+
+        public bool OnSite => State == "available" || State == "working";
+    }
+
     /// <summary>What the twin currently believes, built from the snapshot plus stream events (same contract as the web page).</summary>
     public sealed class TwinState
     {
@@ -139,6 +199,47 @@ namespace TurbineIQ
         public bool HasSnapshot;
         /// <summary>The training session on this asset (training API only), or null on the live twin.</summary>
         public TrainingView Training;
+        /// <summary>True once the API has sent work orders (an older API doesn't have them).</summary>
+        public bool HasWorkOrders;
+        public readonly List<WorkOrder> WorkOrders = new List<WorkOrder>();
+        public readonly List<CrewStatus> Crews = new List<CrewStatus>();
+
+        /// <summary>The open job of a kind ("offline_wash" or "filter_change"), or null.</summary>
+        public WorkOrder OpenOrder(string kind)
+        {
+            foreach (var o in WorkOrders) if (o.Kind == kind && o.Open) return o;
+            return null;
+        }
+
+        public WorkOrder Order(string id) => string.IsNullOrEmpty(id) ? null : WorkOrders.FirstOrDefault(o => o.Id == id);
+
+        /// <summary>Grid events from the API, newest first; null when this API doesn't send them.</summary>
+        public List<GridEvent> GridEvents;
+
+        /// <summary>
+        /// The grid event to show now, or null. Uses the API's events when it sends them; otherwise the latest sample's
+        /// tags, with the start taken from how far back the same condition runs.
+        /// </summary>
+        public GridEvent ActiveGridEvent
+        {
+            get
+            {
+                if (GridEvents != null)
+                {
+                    GridEvent shown = null;
+                    foreach (var e in GridEvents)
+                        if (e.Active && (shown == null || (e.Kind == "line_trip" && shown.Kind != "line_trip"))) shown = e;
+                    return shown;
+                }
+                string kind = SiteModel.GridCondition(Latest);
+                if (kind == null) return null;
+                int first = Telemetry.Count - 1;
+                while (first > 0 && SiteModel.GridCondition(Telemetry[first - 1]) == kind) first--;
+                var start = Telemetry[first].Time;
+                return new GridEvent { Id = $"{kind}@{start:O}", Kind = kind, Label = SiteModel.GridTitle(kind), StartedAt = start, Active = true };
+            }
+        }
+
         /// <summary>Counts notices as they arrive, so the HUD can toast new ones.</summary>
         public int NoticeCount => Training?.Notices.Count ?? 0;
 
@@ -179,6 +280,18 @@ namespace TurbineIQ
                     LastAck = ParseAck(data);
                     Keep(Acks, LastAck, 50);
                     break;
+                case "work_order" when HasSnapshot:
+                    var order = ParseWorkOrder(data);
+                    int known = WorkOrders.FindIndex(o => o.Id == order.Id);
+                    if (known >= 0) WorkOrders[known] = order; else WorkOrders.Add(order);
+                    HasWorkOrders = true;
+                    break;
+                case "crews" when HasSnapshot:
+                    ReadCrews(data as List<object>);
+                    break;
+                case "grid" when HasSnapshot:
+                    GridEvents = ParseGridEvents(data);
+                    break;
                 case "training" when HasSnapshot:
                     ApplyTraining(data as Dictionary<string, object>);
                     break;
@@ -210,6 +323,12 @@ namespace TurbineIQ
             LastAck = Acks.Count > 0 ? Acks[Acks.Count - 1] : null;
             Operations.Clear();
             foreach (var o in Json.Arr(data, "operations") ?? new List<object>()) Keep(Operations, ParseOperation(o), 50);
+            GridEvents = ParseGridEvents(Json.Obj(data, "grid"));
+            var orders = Json.Arr(data, "work_orders");
+            HasWorkOrders = orders != null;
+            WorkOrders.Clear();
+            foreach (var o in orders ?? new List<object>()) WorkOrders.Add(ParseWorkOrder(o));
+            ReadCrews(Json.Arr(data, "crews"));
             Training = null;
             ApplyTraining(Json.Obj(data, "training"));
             HasSnapshot = true;
@@ -244,6 +363,63 @@ namespace TurbineIQ
         {
             var text = Json.Str(o, key);
             return DateTime.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t) ? t : DateTime.UtcNow;
+        }
+
+        static DateTime? OptionalTime(object o, string key) => string.IsNullOrEmpty(Json.Str(o, key)) ? (DateTime?)null : Time(o, key);
+
+        public static WorkOrder ParseWorkOrder(object o) => new WorkOrder
+        {
+            Id = Json.Str(o, "id", ""),
+            Kind = Json.Str(o, "kind", ""),
+            State = Json.Str(o, "state", "draft"),
+            Crew = Json.Str(o, "crew"),
+            DecidedBy = Json.Str(o, "decided_by"),
+            Reason = Json.Str(o, "reason"),
+            Justification = Json.Str(o, "justification"),
+            RecommendationId = (int?)Json.Num(o, "recommendation_id"),
+            Approved = Json.Bool(o, "approved"),
+            CreatedAt = OptionalTime(o, "created_at"),
+            PlannedStart = OptionalTime(o, "planned_start"),
+            PlannedEnd = OptionalTime(o, "planned_end"),
+            SentAt = OptionalTime(o, "sent_at"),
+            StartedAt = OptionalTime(o, "started_at"),
+            FinishedAt = OptionalTime(o, "finished_at"),
+            DurationH = Json.Num(o, "duration_h"),
+        };
+
+        void ReadCrews(List<object> crews)
+        {
+            Crews.Clear();
+            foreach (var c in crews ?? new List<object>())
+                Crews.Add(new CrewStatus
+                {
+                    Name = Json.Str(c, "name", "crew"),
+                    State = Json.Str(c, "state", ""),
+                    WorkOrder = Json.Str(c, "work_order"),
+                    NextStart = OptionalTime(c, "next_start"),
+                });
+        }
+
+        static List<GridEvent> ParseGridEvents(object grid)
+        {
+            var events = grid == null ? null : Json.Arr(grid, "events");
+            if (events == null) return null;
+            var parsed = new List<GridEvent>();
+            foreach (var e in events)
+            {
+                string kind = Json.Str(e, "kind", "");
+                parsed.Add(new GridEvent
+                {
+                    Id = Json.Str(e, "id", ""),
+                    Kind = kind,
+                    Label = Json.Str(e, "label") ?? SiteModel.GridTitle(kind),
+                    Detail = Json.Str(e, "detail"),
+                    StartedAt = Time(e, "started_at"),
+                    EndedAt = OptionalTime(e, "ended_at"),
+                    Active = Json.Bool(e, "active"),
+                });
+            }
+            return parsed;
         }
 
         void ApplyTraining(Dictionary<string, object> data)

@@ -9,15 +9,30 @@ namespace TurbineIQ
     /// Review screenshots from a built player: "TurbineIQ Worksite.exe" -tiq-replay -tiq-shots C:\path\to\folder
     /// Flies through a fixed set of views, saves a PNG of each (HUD included), then quits. Does nothing otherwise.
     /// </summary>
-    public sealed class ShotRunner : MonoBehaviour
+    public sealed partial class ShotRunner : MonoBehaviour
     {
         IEnumerator Start()
         {
             var args = Environment.GetCommandLineArgs();
+#if UNITY_EDITOR
+            if (Application.isBatchMode) StartOffscreen();
+#endif
             int training = Array.IndexOf(args, "-tiq-training-shots");
             if (training >= 0 && training + 1 < args.Length)
             {
                 yield return TrainingShots(GetComponent<WorksiteApp>(), args[training + 1]);
+                yield break;
+            }
+            int orders = Array.IndexOf(args, "-tiq-order-check");
+            if (orders >= 0 && orders + 1 < args.Length)
+            {
+                yield return OrderCheck(GetComponent<WorksiteApp>(), args[orders + 1]);
+                yield break;
+            }
+            int grid = Array.IndexOf(args, "-tiq-grid-shots");
+            if (grid >= 0 && grid + 1 < args.Length)
+            {
+                yield return GridShots(GetComponent<WorksiteApp>(), args[grid + 1]);
                 yield break;
             }
             int index = Array.IndexOf(args, "-tiq-shots");
@@ -121,12 +136,7 @@ namespace TurbineIQ
             yield return Shot(folder, "08-settings", log);
 
             File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-            UnityEditor.EditorApplication.delayCall += () => UnityEditor.EditorApplication.Exit(0);
-#else
-            Application.Quit();
-#endif
+            Finish();
         }
 
         /// <summary>
@@ -172,11 +182,131 @@ namespace TurbineIQ
             yield return new WaitForSecondsRealtime(2f);
             yield return Shot(folder, "t4-debrief", log);
             File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
-#if UNITY_EDITOR
-            UnityEditor.EditorApplication.isPlaying = false;
-#else
-            Application.Quit();
-#endif
+            Finish();
+        }
+
+        /// <summary>
+        /// Switchyard and work order review shots: "TurbineIQ Worksite.exe" -tiq-replay-file grid-record.jsonl
+        /// -tiq-grid-shots C:\path. Waits for each state in the recording (line in, line out, a job in progress), holds
+        /// it there and takes the views, then quits.
+        /// </summary>
+        IEnumerator GridShots(WorksiteApp app, string folder)
+        {
+            Directory.CreateDirectory(folder);
+            var log = new System.Text.StringBuilder();
+            var link = app.link;
+            TwinState State() => link.State;
+            IEnumerator Until(string what, Func<bool> ready, float limit)
+            {
+                link.ReplayPaused = false;
+                float waited = 0f;
+                while (!ready() && waited < limit) { yield return null; waited += Time.unscaledDeltaTime; }
+                link.ReplayPaused = true;
+                log.AppendLine($"{what}: {(ready() ? "reached" : "NOT reached")} after {waited:0.0} s, {State().Latest?.Time:yyyy-MM-dd HH:mm} sim");
+                yield return new WaitForSecondsRealtime(1.5f); // the frames already queued land, the plates finish turning
+            }
+            void Breakers()
+            {
+                foreach (var b in FindObjectsByType<BreakerIndicator>(FindObjectsSortMode.None))
+                    log.AppendLine($"  breaker {b.Tag}: tag {State().Latest?.Tag(b.Tag)?.ToString("0") ?? "none"}, plate shows {SiteModel.BreakerText(b.Shown)}");
+                log.AppendLine($"  event: {State().ActiveGridEvent?.Label ?? "none"}");
+            }
+            IEnumerator ControlRoomOrders()
+            {
+                app.Select(SiteModel.ControlRoom, true);
+                if (app.binder.Assets.TryGetValue(SiteModel.ControlRoom, out var room)) app.orbit.FlyTo(room.Bounds.center, 196f, 24f, 30f);
+                yield return new WaitForSecondsRealtime(3f);
+                app.hud.ShowOrders();
+                yield return new WaitForSecondsRealtime(0.5f);
+            }
+            const float SouthEast = 222f; // camera yaw between the stair tower and the generator, toward the cold end
+            // Unity x is Blender -x and Unity z is Blender -y (export_switchyard_unity.py).
+            var linePlate = new Vector3(72f, 2.9f, -10.4f);
+
+            yield return new WaitForSecondsRealtime(6f);
+            link.replayRate = 12f;
+            yield return Until("line in service", () => SiteModel.BreakerClosed(State().Latest, "LINE_BKR") == true && State().ActiveGridEvent == null, 90f);
+            Breakers();
+            app.Select(null, false);
+            app.FrameSite();
+            yield return new WaitForSecondsRealtime(3f);
+            yield return Shot(folder, "g1-site", log);
+            app.Select(SiteModel.Switchyard, true);
+            yield return new WaitForSecondsRealtime(3f);
+            yield return Shot(folder, "g2-switchyard", log);
+            app.orbit.FlyTo(linePlate, 196f, 6f, 9f);
+            yield return new WaitForSecondsRealtime(2.8f);
+            yield return Shot(folder, "g3-line-breaker-closed", log);
+
+            yield return Until("line out", () => SiteModel.BreakerClosed(State().Latest, "LINE_BKR") == false && State().ActiveGridEvent != null, 180f);
+            yield return new WaitForSecondsRealtime(5f); // the toast about the event before it goes away
+            Breakers();
+            yield return Shot(folder, "g4-line-breaker-open", log);
+            app.Select(SiteModel.Switchyard, true);
+            yield return new WaitForSecondsRealtime(3f);
+            yield return Shot(folder, "g5-line-out", log);
+            app.Select(SiteModel.GeneratorBreaker, true);
+            yield return new WaitForSecondsRealtime(3f);
+            yield return Shot(folder, "g6-generator-breaker", log);
+
+            // On foot inside the switchyard, by the breaker's cabinet.
+            app.Select(SiteModel.Switchyard, false);
+            app.SetWalk(true);
+            app.Walker.End();
+            app.Walker.Begin(new Vector3(71.5f, 0.6f, -7.4f), 150f, -3f); // looking slightly up at the plate
+            yield return new WaitForSecondsRealtime(2f);
+            log.AppendLine($"switchyard walk: at {app.Walker.transform.position}, nearby = {app.Walker.Nearby ?? "none"}");
+            yield return Shot(folder, "g7-switchyard-walk", log);
+            app.SetWalk(false);
+
+            if (State().HasWorkOrders)
+            {
+                yield return Until("job in progress", () => State().Crews.Exists(c => c.State == "working"), 180f); // sent just after the order itself
+                foreach (var o in State().WorkOrders) log.AppendLine($"  order {o.Id} {o.Kind} {o.State}: {o.Status}, crew {o.Crew ?? "none"}");
+                foreach (var c in State().Crews) log.AppendLine($"  crew {c.Name}: {WorksiteHud.CrewText(c, State())}");
+                app.Select("gt_compressor", true);
+                if (app.binder.Assets.TryGetValue("gt_compressor", out var compressor)) app.orbit.FlyTo(compressor.Bounds.center, SouthEast, 8f, 12f);
+                yield return new WaitForSecondsRealtime(3f);
+                yield return Shot(folder, "w1-order-at-compressor", log);
+                var crews = app.GetComponent<CrewMarkers>();
+                if (crews != null)
+                    foreach (var m in crews.Markers)
+                    {
+                        log.AppendLine($"  marker {m.Name}: visible {m.Visible}, working {m.Working}, at {m.Anchor}");
+                        if (!m.Working) continue;
+                        app.Select(null, false);
+                        app.orbit.FlyTo(m.Anchor + Vector3.down * 0.7f, 245f, 10f, 7f); // past the column in front of the door
+                        yield return new WaitForSecondsRealtime(2.8f);
+                        yield return Shot(folder, "w2-crew-at-work", log);
+                    }
+                yield return ControlRoomOrders();
+                yield return Shot(folder, "w3-control-room-orders", log);
+                if (app.screens != null && app.screens.OrdersBoard != null)
+                {
+                    // The operator in front of the board, seen from the middle of the room without the HUD over it.
+                    var board = app.screens.OrdersBoard.position;
+                    app.Select(null, false);
+                    app.SetWalk(true);
+                    app.Walker.End();
+                    app.Walker.Begin(new Vector3(board.x + 1.45f, app.controlRoom.Stand.y + 0.05f, board.z - 0.6f), -50f);
+                    yield return new WaitForSecondsRealtime(2.2f);
+                    app.Walker.enabled = false; // it would move the camera back behind the operator
+                    app.orbit.transform.SetPositionAndRotation(new Vector3(board.x + 0.35f, board.y, board.z - 2.9f), Quaternion.identity);
+                    app.hud.SetShown(false);
+                    log.AppendLine($"board walk: at {app.Walker.transform.position}, inside = {app.controlRoom.OperatorInside}");
+                    yield return Shot(folder, "w4-order-board", log);
+                    app.hud.SetShown(true);
+                    app.Walker.enabled = true;
+                    app.SetWalk(false);
+                }
+                yield return Until("job done", () => State().WorkOrders.Exists(o => o.State == "done") && !State().Crews.Exists(c => c.State == "working"), 180f);
+                yield return ControlRoomOrders();
+                yield return Shot(folder, "w5-order-done", log);
+            }
+            else log.AppendLine("work orders: this stream has none");
+
+            File.WriteAllText(Path.Combine(folder, "shots.txt"), log.ToString());
+            Finish();
         }
 
         static float YawOf(Vector3 direction) => Mathf.Atan2(direction.x, direction.z) * Mathf.Rad2Deg;
@@ -419,10 +549,82 @@ namespace TurbineIQ
                 log.AppendLine($"rotor {rotors[i].name}: turned {Quaternion.Angle(before[i], rotors[i].localRotation):0.0} deg in 0.5 s");
         }
 
+        static void Finish(int exitCode = 0)
+        {
+#if UNITY_EDITOR
+            if (Application.isBatchMode) UnityEditor.EditorApplication.Exit(exitCode);
+            else UnityEditor.EditorApplication.isPlaying = false;
+#else
+            Application.Quit(exitCode);
+#endif
+        }
+
+#if UNITY_EDITOR
+        // Batch mode has no game view, so the camera and the HUD draw into textures that are put together here
+        // (TurbineIQ.EditorTools.ReviewShots).
+        static RenderTexture viewTexture, hudTexture;
+        static Camera viewCamera;
+
+        void StartOffscreen()
+        {
+            RenderTexture Target(string name) =>
+                new RenderTexture(1600, 900, 24, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_SRGB) { name = name };
+            var app = GetComponent<WorksiteApp>();
+            viewCamera = app.orbit.GetComponent<Camera>();
+            viewCamera.targetTexture = viewTexture = Target("Review view");
+            var panel = app.hud.GetComponent<UnityEngine.UIElements.UIDocument>().panelSettings;
+            panel.targetTexture = hudTexture = Target("Review HUD");
+            panel.clearColor = true;
+            panel.colorClearValue = Color.clear;
+        }
+
+        static Color32[] Pixels(RenderTexture source, Texture2D copy)
+        {
+            var previous = RenderTexture.active;
+            RenderTexture.active = source;
+            copy.ReadPixels(new Rect(0, 0, source.width, source.height), 0, 0);
+            RenderTexture.active = previous;
+            return copy.GetPixels32();
+        }
+
+        static void SaveOffscreen(string path)
+        {
+            viewCamera.Render();
+            var image = new Texture2D(viewTexture.width, viewTexture.height, TextureFormat.RGBA32, false);
+            var view = Pixels(viewTexture, image);
+            var hud = Pixels(hudTexture, image);
+            // The HUD texture holds colour already multiplied by its alpha, blended in linear light like the player does.
+            var linear = new float[256];
+            for (int i = 0; i < 256; i++) linear[i] = Mathf.GammaToLinearSpace(i / 255f);
+            byte Over(byte top, byte bottom, float show) =>
+                (byte)Mathf.RoundToInt(255f * Mathf.LinearToGammaSpace(Mathf.Clamp01(linear[top] + linear[bottom] * show)));
+            for (int i = 0; i < view.Length; i++)
+            {
+                float show = 1f - hud[i].a / 255f;
+                view[i] = show >= 1f
+                    ? new Color32(view[i].r, view[i].g, view[i].b, 255)
+                    : new Color32(Over(hud[i].r, view[i].r, show), Over(hud[i].g, view[i].g, show), Over(hud[i].b, view[i].b, show), 255);
+            }
+            image.SetPixels32(view);
+            File.WriteAllBytes(path, image.EncodeToPNG());
+            Destroy(image);
+        }
+#endif
+
         static IEnumerator Shot(string folder, string name, System.Text.StringBuilder log)
         {
-            yield return new WaitForEndOfFrame();
             var path = Path.Combine(folder, name + ".png");
+#if UNITY_EDITOR
+            if (Application.isBatchMode)
+            {
+                yield return null; // the HUD panel repaints into its texture at the end of the frame
+                yield return null;
+                SaveOffscreen(path);
+                log.AppendLine($"{name}: {viewTexture.width}x{viewTexture.height}, offscreen, screen {Screen.width}x{Screen.height}");
+                yield break;
+            }
+#endif
+            yield return new WaitForEndOfFrame();
             ScreenCapture.CaptureScreenshot(path);
             log.AppendLine($"{name}: {Screen.width}x{Screen.height}, {1f / Mathf.Max(Time.smoothDeltaTime, 1e-4f):0} fps");
             yield return new WaitForSecondsRealtime(0.4f);

@@ -89,7 +89,7 @@ namespace TurbineIQ
         // ------------------------------------------------------------------ enter / leave
 
         /// <summary>Starts walking. With no position given, starts beside the control room facing the plant.</summary>
-        public void Begin(Vector3? at = null, float? facing = null)
+        public void Begin(Vector3? at = null, float? facing = null, float lookDown = 10f)
         {
             Vector3 position;
             float face;
@@ -99,7 +99,7 @@ namespace TurbineIQ
             Teleport(position);
             transform.rotation = Quaternion.Euler(0f, face, 0f);
             yaw = face;
-            pitch = 10f;
+            pitch = lookDown;
             goalDistance = cameraDistance = 4.2f;
             planar = Vector3.zero;
             verticalSpeed = 0f;
@@ -131,7 +131,7 @@ namespace TurbineIQ
 
         void SpawnPoint(out Vector3 position, out float face)
         {
-            var site = binder.SiteBounds.center;
+            var site = binder.PlantBounds.center;
             float groundY = 0f;
             Vector3 from = site + Vector3.back * 25f;
             float extent = 0f;
@@ -333,6 +333,12 @@ namespace TurbineIQ
                 return;
             }
 
+            figure = BuildPlaceholder(transform, out leftLeg, out rightLeg, out leftArm, out rightArm);
+        }
+
+        /// <summary>The placeholder figure, built from primitives. Also stands in for the maintenance crews (CrewMarkers).</summary>
+        public static Transform BuildPlaceholder(Transform parent, out Transform leftLeg, out Transform rightLeg, out Transform leftArm, out Transform rightArm)
+        {
             // Placeholder field operator: FR coveralls with reflective bands, hard hat, glasses, gloves, boots, radio.
             var coverall = Mat(new Color(0.90f, 0.40f, 0.08f), 0.25f);
             var reflective = Mat(new Color(0.86f, 0.88f, 0.90f), 0.75f, 0.3f);
@@ -341,8 +347,8 @@ namespace TurbineIQ
             var dark = Mat(new Color(0.08f, 0.08f, 0.09f), 0.3f);
             var glove = Mat(new Color(0.85f, 0.72f, 0.20f), 0.2f);
 
-            figure = new GameObject("Operator figure").transform;
-            figure.SetParent(transform, false);
+            var figure = new GameObject("Operator figure").transform;
+            figure.SetParent(parent, false);
 
             Part(PrimitiveType.Capsule, figure, new Vector3(0f, 1.2f, 0f), new Vector3(0.44f, 0.36f, 0.27f), coverall);   // torso
             Part(PrimitiveType.Cylinder, figure, new Vector3(0f, 1.05f, 0f), new Vector3(0.455f, 0.018f, 0.285f), reflective);
@@ -357,9 +363,10 @@ namespace TurbineIQ
             rightLeg = Limb(figure, new Vector3(0.11f, 0.92f, 0f), 0.88f, 0.17f, coverall, dark, reflective, true);
             leftArm = Limb(figure, new Vector3(-0.27f, 1.45f, 0f), 0.64f, 0.12f, coverall, glove, reflective, false);
             rightArm = Limb(figure, new Vector3(0.27f, 1.45f, 0f), 0.64f, 0.12f, coverall, glove, reflective, false);
+            return figure;
         }
 
-        Transform Limb(Transform parent, Vector3 pivot, float length, float thickness, Material cloth, Material end, Material band, bool leg)
+        static Transform Limb(Transform parent, Vector3 pivot, float length, float thickness, Material cloth, Material end, Material band, bool leg)
         {
             var joint = new GameObject(leg ? "Leg" : "Arm").transform;
             joint.SetParent(parent, false);
@@ -395,7 +402,7 @@ namespace TurbineIQ
             return material;
         }
 
-        static void SetLayer(Transform root)
+        public static void SetLayer(Transform root)
         {
             root.gameObject.layer = IgnoreRaycastLayer;
             foreach (Transform child in root) SetLayer(child);
