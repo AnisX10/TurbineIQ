@@ -1,16 +1,13 @@
 import { useState } from 'react'
 import type { PointerEvent } from 'react'
 import { MapPin } from 'lucide-react'
+import { formatUtcDateTime } from '../../lib/format'
 import type { LiveTelemetry } from '../../types'
 import { siteSummary } from './liveLogic'
 
 const W = 320
 const H = 72
 const PAD = { left: 4, right: 4, top: 8, bottom: 8 }
-
-function hourLabel(value: string): string {
-  return new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-}
 
 function AmbientSpark({ history, minC, maxC }: { history: { time: string; value: number }[]; minC: number; maxC: number }) {
   const [hover, setHover] = useState<number | null>(null)
@@ -29,7 +26,7 @@ function AmbientSpark({ history, minC, maxC }: { history: { time: string; value:
     <div className="site-spark">
       <div className="site-spark-head">
         <span>Ambient temperature, last 24 h</span>
-        <span>{point ? `${hourLabel(point.time)} · ${point.value.toFixed(1)} °C` : `${minC.toFixed(1)} to ${maxC.toFixed(1)} °C`}</span>
+        <span>{point ? `${formatUtcDateTime(point.time)} · ${point.value.toFixed(1)} °C` : `${minC.toFixed(1)} to ${maxC.toFixed(1)} °C`}</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={`Ambient temperature over the last 24 hours, from ${minC.toFixed(1)} to ${maxC.toFixed(1)} °C`}>
         <path d={path} fill="none" stroke="var(--series-1)" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />

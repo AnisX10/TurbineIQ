@@ -4,6 +4,7 @@ import { api } from '../../api'
 import { useTurbineStore } from '../../app/useTurbineStore'
 import type { LiveRecommendation } from '../../types'
 import { ValueWithUnit } from '../../lib/ValueWithUnit'
+import { formatUtcDateTime } from '../../lib/format'
 import { EngineOfflineBanner } from '../../components/ui/EngineOfflineBanner'
 import { StageCard } from '../overview/StageCard'
 import { WorksiteCard } from '../site/WorksiteCard'
@@ -11,7 +12,7 @@ import { setPartPickerHost } from '../overview/partPickerHost'
 import { HealthTrend } from './HealthTrend'
 import { SitePanel } from './SitePanel'
 import { SwitchyardPanel } from './SwitchyardPanel'
-import { HEALTH_LABELS, TAG_TILES, healthTone, liveComponents, percent, recommendationTitle } from './liveLogic'
+import { HEALTH_LABELS, TAG_TILES, healthTone, linkText, liveComponents, percent, recommendationTitle } from './liveLogic'
 import { useLiveStream } from './useLiveStream'
 import '../overview/Overview.css'
 import '../overview/KpiRow.css'
@@ -111,7 +112,7 @@ export default function LiveTwin() {
   if (state.liveTwin === null) return <div className="overview-page live-page" id="route-outlet" aria-busy="true"><p className="live-empty">Checking whether the live bridge is running…</p></div>
   if (!enabled) return <div className="overview-page live-page" id="route-outlet"><LiveSetup /></div>
 
-  const linkLabel = link === 'open' ? (snapshot?.connected ? 'Receiving telemetry' : 'Waiting for the simulator') : link === 'connecting' ? 'Connecting' : 'Stream closed, retrying'
+  const linkLabel = linkText({ snapshot, link })
 
   return (
     <div className="overview-page live-page" id="route-outlet" aria-busy={!snapshot}>
@@ -119,7 +120,7 @@ export default function LiveTwin() {
         <span className={`live-chip link-${link}${snapshot?.connected ? ' is-connected' : ''}`} role="status"><Radio size={13} aria-hidden="true" /> {linkLabel}</span>
         <span className="live-chip"><ShieldCheck size={13} aria-hidden="true" /> Commands go to the plant simulator only</span>
         <span className="live-status-text">
-          {snapshot?.asset_id ?? '…'} · {latest ? `last sample ${new Date(latest.time).toLocaleString()} (${latest.status})` : 'no sample yet'}
+          {snapshot?.asset_id ?? '…'} · {latest ? `last sample ${formatUtcDateTime(latest.time)} (${latest.status})` : 'no sample yet'}
           {health && ` · health relative to ${health.reference}`}
         </span>
       </div>
@@ -130,9 +131,8 @@ export default function LiveTwin() {
           <span>
             <strong>Sensor check failed.</strong> Parity statistic {health.alarm.statistic.toFixed(1)}σ.{' '}
             {health.alarm.suspect
-              ? `Most likely ${health.alarm.suspect} (bias ≈ ${health.alarm.bias_estimate?.toFixed(2)}).`
-              : 'The faulty sensor cannot be named from the data.'}{' '}
-            Health estimates may be biased until the sensor is checked.
+              ? `Most likely ${health.alarm.suspect}${health.alarm.bias_estimate == null ? '' : ` (bias ≈ ${health.alarm.bias_estimate.toFixed(2)})`}. Health is estimated without it until the sensor is checked.`
+              : 'The faulty sensor cannot be named from the data. Health estimates may be biased until the instruments are checked.'}
           </span>
         </div>
       )}
@@ -154,7 +154,7 @@ export default function LiveTwin() {
             <button type="button" aria-pressed={view === 'turbine'} onClick={() => setView('turbine')}>Turbine</button>
           </div>
           {view === 'site'
-            ? <WorksiteCard latest={latest} health={health} streamOpen={link === 'open'} onOpenTurbine={() => { setSelectedId('compressor'); setView('turbine') }} />
+            ? <WorksiteCard latest={latest} health={health} streamOpen={link === 'open' && snapshot?.connected === true} onOpenTurbine={() => { setSelectedId('compressor'); setView('turbine') }} />
             : <StageCard components={components} selectedComponentId={selected.component_id} onSelectComponent={setSelectedId} active subtitle="GE 6B.03 twin · colour shows estimated health" />}
         </div>
         <div className="live-side">

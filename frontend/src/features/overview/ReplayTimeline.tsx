@@ -35,6 +35,8 @@ export function ReplayTimeline({ timeline, selectedIndex, isPlaying, setPlaying,
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const formTarget = event.target instanceof HTMLInputElement || event.target instanceof HTMLButtonElement || event.target instanceof HTMLSelectElement
     if (formTarget && event.key.toLowerCase() !== 'f' && event.code !== 'Space') return
+    // Space presses a focused button; it only plays or pauses from elsewhere in the card.
+    if (event.code === 'Space' && event.target instanceof HTMLButtonElement) return
     let next: number | null = null
     if (event.key === 'ArrowLeft') next = selectedIndex - (event.shiftKey ? 10 : 1)
     else if (event.key === 'ArrowRight') next = selectedIndex + (event.shiftKey ? 10 : 1)

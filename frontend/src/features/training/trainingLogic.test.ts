@@ -37,6 +37,13 @@ describe('reduceTraining', () => {
     expect(state.snapshot?.debrief).toBeNull()
   })
 
+  it('tracks the bus connection', () => {
+    let state = reduceTraining(empty, { type: 'event', event: { type: 'trainee', data: view('a') } })
+    state = reduceTraining(state, { type: 'event', event: { type: 'connection', data: { connected: false } } })
+    expect(state.snapshot?.connected).toBe(false)
+    expect(state.snapshot?.trainee?.session_id).toBe('a')
+  })
+
   it('tracks the link', () => {
     expect(reduceTraining(empty, { type: 'link', link: 'open' }).link).toBe('open')
   })
@@ -48,8 +55,12 @@ describe('formatting', () => {
     expect(usd(null)).toBe('-')
     expect(signedUsd(500)).toBe('+500 USD')
     expect(signedUsd(-2500)).toBe('-2,500 USD')
+    expect(signedUsd(0)).toBe('0 USD')
+    expect(signedUsd(-0.4)).toBe('0 USD')
     expect(hours(2.5)).toBe('2 h 30')
     expect(hours(3)).toBe('3 h')
+    expect(hours(1.999)).toBe('2 h')
+    expect(hours(0.25)).toBe('0 h 15')
     expect(commandLabel('load_setpoint', 40)).toBe('Load set point 40 MW')
     expect(commandLabel('offline_wash')).toBe('Offline wash')
     expect(progress(view('a', 1))).toBe(0.25)

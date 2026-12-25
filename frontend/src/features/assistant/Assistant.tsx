@@ -100,11 +100,11 @@ export default function Assistant() {
           {messages.map((item) => <article className="assistant-turn" key={item.id}>
             <p className="assistant-question">{item.question}</p>
             {item.answer ? <section className="assistant-answer" aria-label="Assistant answer">
-              <div className="assistant-answer-meta"><span>{item.answer.mode === 'local_fallback' || item.answer.warning ? 'Local fallback' : cloud ? 'Cloud' : 'Local'}</span>{item.answer.synthetic_only && <span>Synthetic only</span>}</div>
+              <div className="assistant-answer-meta"><span>{item.answer.mode === 'cloud' ? 'Cloud' : item.answer.mode === 'local_fallback' ? 'Local fallback' : 'Local'}</span>{item.answer.synthetic_only && <span>Synthetic only</span>}</div>
               <p>{item.answer.answer}</p>
               {item.answer.warning && <div className="assistant-warning">{item.answer.warning}</div>}
               {item.answer.tool_calls.length > 0 && <details className="assistant-trace"><summary>Tool trace · {item.answer.tool_calls.length} calls</summary>{item.answer.tool_calls.map((call, index) => <section key={`${call.name}-${index}`}><h3>{call.name}</h3><p>Arguments</p><pre>{JSON.stringify(call.arguments, null, 2)}</pre><p>Result</p><pre>{JSON.stringify(call.result, null, 2)}</pre></section>)}</details>}
-            </section> : item.error ? <div className="assistant-answer assistant-answer-error"><div className="assistant-answer-meta"><span>{cloud ? 'Local fallback' : 'Local'}</span></div><p>{item.error}</p><button type="button" className="button-quiet assistant-retry" onClick={() => retryQuestion(item)}>Retry question</button></div> : null}
+            </section> : item.error ? <div className="assistant-answer assistant-answer-error"><div className="assistant-answer-meta"><span>No answer</span></div><p>{item.error}</p><button type="button" className="button-quiet assistant-retry" onClick={() => retryQuestion(item)}>Retry question</button></div> : null}
           </article>)}
           {messages.length === 0 && <div className="assistant-suggestions"><span>Suggested questions</span>{suggestions.map((suggestion) => <button key={suggestion} type="button" onClick={() => { setQuestion(suggestion); composer.current?.focus() }}>{suggestion}</button>)}</div>}
         </div>

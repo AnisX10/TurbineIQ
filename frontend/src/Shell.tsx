@@ -22,7 +22,9 @@ import {
 } from 'lucide-react'
 import type { EngineStatus, RoutePage, ThemePreference } from './shellLogic'
 import { onPlantSimulator } from './shellLogic'
-import { parseRoute, routeHash } from './app/router'
+import { routeHash } from './app/router'
+import type { ComponentId } from './app/router'
+import { useTurbineStore } from './app/useTurbineStore'
 import { PUBLISHED_6B03_REFERENCE } from './lib/publishedReference'
 import { Sheet } from './components/ui/Sheet'
 
@@ -36,10 +38,10 @@ const NAV_ITEMS: Array<{ page: RoutePage; label: string; mobileLabel: string; ic
   { page: 'assistant', label: 'Assistant', mobileLabel: 'Assistant', icon: Bot },
 ]
 
-function routeHref(page: RoutePage, selectedComponentId: string): string {
-  const current = parseRoute(window.location.hash)
-  const componentId = page === 'components' ? selectedComponentId as typeof current.componentId : current.componentId
-  return routeHash({ ...current, page, componentId, sampleIndex: current.sampleIndex })
+/** Links to the other pages, from the store: the address bar lags behind the sample slider. */
+function useRouteHref(selectedComponentId: string): (page: RoutePage) => string {
+  const { state } = useTurbineStore()
+  return (page) => routeHash({ ...state, page, componentId: page === 'components' ? selectedComponentId as ComponentId : state.componentId })
 }
 
 function CycleGlyph() {
@@ -187,10 +189,11 @@ function BoundaryButton({ expanded, onClick, compact = false }: { expanded: bool
 }
 
 function DesktopNav({ page, selectedComponentId }: { page: RoutePage; selectedComponentId: string }) {
+  const routeHref = useRouteHref(selectedComponentId)
   const renderItem = ({ page: itemPage, label, icon: Icon }: typeof NAV_ITEMS[number]) => (
     <a
       className={`rail-link ${page === itemPage ? 'is-active' : ''}`}
-      href={routeHref(itemPage, selectedComponentId)}
+      href={routeHref(itemPage)}
       aria-label={label}
       aria-current={page === itemPage ? 'page' : undefined}
       key={itemPage}
@@ -244,13 +247,14 @@ export function IconRail({
 }
 
 export function MobileBottomBar({ page, selectedComponentId }: { page: RoutePage; selectedComponentId: string }) {
+  const routeHref = useRouteHref(selectedComponentId)
   return (
     <nav className="mobile-bottom-bar" aria-label="Primary navigation">
       {NAV_ITEMS.map(({ page: itemPage, mobileLabel, icon: Icon }) => (
         <a
           className={`mobile-nav-link ${page === itemPage ? 'is-active' : ''}`}
           key={itemPage}
-          href={routeHref(itemPage, selectedComponentId)}
+          href={routeHref(itemPage)}
           aria-label={mobileLabel}
           aria-current={page === itemPage ? 'page' : undefined}
         >

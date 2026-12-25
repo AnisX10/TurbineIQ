@@ -162,8 +162,9 @@ function MaintenanceLog({ board }: { board: Board }) {
             <table className="work-log">
               <thead><tr><th scope="col">Job</th><th scope="col">Started</th><th scope="col">Back on line</th><th scope="col">Crew</th><th scope="col">Order</th><th scope="col">Output, MW</th><th scope="col">Heat rate, kJ/kWh</th><th scope="col">Filter ΔP, mbar</th><th scope="col">Ambient, °C</th></tr></thead>
               <tbody>
-                {board.log.map((entry) => (
-                  <tr key={`${entry.kind}-${entry.started_at}`}>
+                {board.log.map((entry, i) => (
+                  // A restarted simulator can log the same job at the same hour again. Newest first.
+                  <tr key={board.log.length - i}>
                     <td>{entry.kind === 'offline_wash' ? 'Wash' : 'Filter change'}{entry.cause === 'trip' && ' after a trip'}</td>
                     <td>{shortTime(entry.started_at)}</td>
                     <td>{entry.finished_at ? shortTime(entry.finished_at) : 'in progress'}</td>

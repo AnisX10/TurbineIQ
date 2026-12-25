@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { api } from '../api'
 import { DEFAULT_SAMPLE_INDEX, DEFAULT_SCENARIO, parseRoute, routeHash } from './router'
@@ -6,6 +6,9 @@ import type { ComponentId, RouteState, ThemePreference } from './router'
 import { readThemePreference, writeThemePreference } from './router'
 import { StoreContext } from './storeContext'
 import type { StoreAction, TurbineState } from './storeContext'
+
+/** How often to look for the local engine again while it is offline. */
+const OFFLINE_RETRY_MS = 5000
 
 function reducer(state: TurbineState, action: StoreAction): TurbineState {
   switch (action.type) {
@@ -65,6 +68,8 @@ export function TurbineStoreProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(reducer, undefined, initialState)
   // Opened without a link to a page: start on the live twin when it runs.
   const landedWithoutHash = useRef(!window.location.hash)
+  // Counts the times the engine came back, so the run is requested again.
+  const [reconnects, setReconnects] = useState(0)
   const stateRef = useRef(state)
   useLayoutEffect(() => { stateRef.current = state }, [state])
 
@@ -99,16 +104,29 @@ export function TurbineStoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let active = true
-    Promise.all([api.health(), api.scenarios()]).then(([health, scenarios]) => {
+    let timer: number | undefined
+    let wasOffline = false
+    const check = () => Promise.all([api.health(), api.scenarios()]).then(([health, scenarios]) => {
       if (!active) return
       dispatch({ type: 'engine', value: health.status === 'ok' ? 'connected' : 'offline' })
+      if (wasOffline) setReconnects((count) => count + 1)
       dispatch({ type: 'live-twin', value: health.live_twin === true })
       if (health.live_twin === true && landedWithoutHash.current) {
         dispatch({ type: 'navigate', value: { page: 'live', componentId: null } })
       }
       dispatch({ type: 'scenarios', value: scenarios })
-    }).catch(() => { if (active) dispatch({ type: 'engine', value: 'offline' }) })
-    return () => { active = false }
+    }).catch(() => {
+      if (!active) return
+      wasOffline = true
+      landedWithoutHash.current = false
+      dispatch({ type: 'engine', value: 'offline' })
+      timer = window.setTimeout(() => void check(), OFFLINE_RETRY_MS)
+    })
+    void check()
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
   }, [])
 
   useEffect(() => {
@@ -129,7 +147,7 @@ export function TurbineStoreProvider({ children }: { children: ReactNode }) {
       if (active) dispatch({ type: 'run-error', value: error instanceof Error ? error.message : 'The synthetic run request returned an error.' })
     })
     return () => { active = false }
-  }, [state.scenarioId, state.seed])
+  }, [state.scenarioId, state.seed, reconnects])
 
   useEffect(() => {
     if (window.location.hash !== routeHash(stateRef.current)) writeUrl(false)

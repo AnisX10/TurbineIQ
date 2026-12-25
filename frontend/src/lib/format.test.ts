@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatUtcTime, formatUtcTimestamp, metricDigits, MISSING_VALUE, numberText, powerMw, presentMetricValue, signedNumber, zeroIsMuted } from './format'
+import { formatUtcDateTime, formatUtcTime, formatUtcTimestamp, metricDigits, MISSING_VALUE, numberText, powerMw, presentMetricValue, signedNumber, zeroIsMuted } from './format'
 
 describe('engineering formatters', () => {
   it('shows explicit signs and the true minus for residuals', () => {
@@ -12,6 +12,12 @@ describe('engineering formatters', () => {
     expect(numberText(null)).toBe(MISSING_VALUE)
     expect(numberText(Number.NaN)).toBe(MISSING_VALUE)
     expect(signedNumber(Number.POSITIVE_INFINITY)).toBe(MISSING_VALUE)
+  })
+
+  it('shows simulated dates in UTC whatever the reader\'s zone', () => {
+    expect(formatUtcDateTime('2026-01-01T23:45:00+00:00')).toBe('1 Jan, 23:45 UTC')
+    expect(formatUtcDateTime('2026-01-02T00:45:00+01:00')).toBe('1 Jan, 23:45 UTC')
+    expect(formatUtcDateTime('not a time')).toBe(MISSING_VALUE)
   })
 
   it('converts kilowatts to megawatts and marks zero as muted', () => {
