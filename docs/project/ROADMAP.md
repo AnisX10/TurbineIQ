@@ -219,7 +219,7 @@ readings and the grid events in force, read from the telemetry. The instructor c
 (`POST /api/training/grid-event`). The live page has a switchyard panel with a one-line diagram. All of it is
 synthetic. See [the grid model](../physics/GRID_MODEL.md#status-api-and-web-panel-phase-8b).
 
-**8c (Unity switchyard).** A 132 kV yard past the step-up transformer (bus, line bay with breaker and disconnectors),
+**8c (Unity switchyard, done in the editor).** A 132 kV yard past the step-up transformer (bus, line bay with breaker and disconnectors),
 the generator breaker on the bus duct, inspectors, breakers that follow `GEN_BKR` and `LINE_BKR`, and an event banner.
 Disconnectors don't move, because the grid model has no signal for them. See
 [the Unity worksite](../worksite/UNITY_WORKSITE.md#switchyard).
@@ -233,7 +233,7 @@ Disconnectors don't move, because the grid model has no signal for them. See
 approves for a crew slot, and that then follows the plant simulator to done. The web app has a board, a crew calendar
 and a wash and filter log. Crews are synthetic. See [work orders](../physics/WORK_ORDERS.md).
 
-**9c (Unity work orders).** A work order board in the control room, create, approve and cancel from the control room
+**9c (Unity work orders, done in the editor).** A work order board in the control room, create, approve and cancel from the control room
 or the equipment a job is on (offline wash, filter change), and crew markers placed by crew state. See
 [the Unity worksite](../worksite/UNITY_WORKSITE.md#work-orders-and-crews).
 
@@ -243,4 +243,6 @@ or the equipment a job is on (offline wash, filter change), and crew markers pla
 - **Gas path visibility:** the flow is hard to see at normal viewing distance. A design choice, either a stronger
   flow or one shown only in close-up.
 - **Build fault on the development PC:** process launches during Unity builds sometimes fail with "Access is
-  denied". `BEE_BUILD_THREADS=2` works around it, and the cause is still unknown.
+  denied". `BEE_BUILD_THREADS=2` works around it, and the cause is still unknown. Since 22 December 2026 the Windows
+  player build stops at `BuildPlayerDataGenerator`, whose process never starts, also with that setting and after a
+  restart. So no player has the switchyard and work orders yet: they were checked with the scene playing in the editor.
