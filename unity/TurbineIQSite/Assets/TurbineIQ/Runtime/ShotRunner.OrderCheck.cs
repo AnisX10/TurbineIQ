@@ -76,6 +76,9 @@ namespace TurbineIQ
                 yield return Until(() => Fresh() != null, limit);
                 heard = Fresh()?.text ?? "nothing";
             }
+            // The answer to a request comes just before the board redraws, and a toast fades in.
+            IEnumerator Settled() { yield return new WaitForSecondsRealtime(0.6f); }
+            string Board() => string.Join(" / ", root.Query<Label>().Where(l => Shown(l) && (l.ClassListContains("order-status") || l.ClassListContains("rec-why"))).ToList().Select(l => l.text));
 
             yield return Until(() => app.link.Status == LinkStatus.Open && State().HasWorkOrders && State().Latest != null, 60f);
             Check("live stream", app.link.ActiveMode == LinkMode.Live && State().HasWorkOrders, $"{app.link.ActiveMode}, {app.link.Status}, {State().Latest?.Time:yyyy-MM-dd HH:mm} sim, unit {State().Latest?.Status}");
@@ -96,6 +99,8 @@ namespace TurbineIQ
             yield return Press("Confirm");
             yield return Hear(8f);
             Check("a job that could not be sent is not called approved", heard.Contains("is not approved") && Wash()?.Approved == false, heard);
+            yield return Settled();
+            Check("the board says why it was not sent", Board().Contains("Not approved") && Board().Contains("Not sent: ") && Find("Approve") != null, Board());
             yield return Shot(folder, "o1-not-sent", log);
 
             // The name in the question is the one recorded, whatever the field says by then.
@@ -108,8 +113,7 @@ namespace TurbineIQ
             Check("recorded under the name that was shown", Wash()?.DecidedBy == Name, Wash()?.DecidedBy ?? "nobody");
             yield return Until(() => Wash()?.InProgress == true && State().Latest?.Status == "offline_wash", 30f);
             Check("the simulator started the wash", Wash()?.InProgress == true && State().Latest?.Status == "offline_wash", $"{Wash()?.State}, unit {State().Latest?.Status}");
-            yield return null;
-            yield return null;
+            yield return Settled();
             Check("a running job can't be cancelled", Find("Cancel order") == null, Find("Cancel order") == null ? "no button" : "button shown");
             yield return Shot(folder, "o2-wash-running", log);
 
@@ -128,11 +132,17 @@ namespace TurbineIQ
             yield return Hear(8f);
             yield return Until(() => Filter()?.State == "cancelled", 5f);
             Check("cancel the filter order", Filter()?.State == "cancelled", heard);
+            yield return Settled();
             yield return Shot(folder, "o3-cancelled", log);
 
             yield return Until(() => Wash()?.State == "done", 240f);
             Check("the wash is done", Wash()?.State == "done", Wash()?.Status ?? "no order");
+            // The idle tour started during the wait and went to another asset.
+            app.orbit.SetTour(false);
+            app.Select(SiteModel.ControlRoom, true);
+            yield return new WaitForSecondsRealtime(3f);
             app.hud.ShowOrders();
+            yield return Settled();
             yield return Shot(folder, "o4-wash-done", log);
 
             name.value = savedName;
