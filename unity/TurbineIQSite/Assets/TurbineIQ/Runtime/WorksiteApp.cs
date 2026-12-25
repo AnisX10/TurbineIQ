@@ -87,6 +87,7 @@ namespace TurbineIQ
             hud.Decision += (id, approve, name) => link.Decide(id, approve, name, (ok, message) => hud.DecisionDone(id, ok, message));
             hud.ApiChanged += url => { if (!string.IsNullOrEmpty(url)) link.SetApiBase(url); };
             hud.ModeChanged += mode => link.Restart(mode);
+            hud.RecordingChanged += link.SetRecording;
             hud.SunChanged += (follow, hour) => sun.SetMode(follow, hour);
             hud.QualityChanged += ApplyQuality;
             hud.WalkChanged += SetWalk;
@@ -218,7 +219,7 @@ namespace TurbineIQ
 
         void OnLinkStatus()
         {
-            hud.SetLink(link.Status, link.ActiveMode, link.LastError);
+            hud.SetLink(link.Status, link.ActiveMode, link.Recording, link.LastError);
             dirty = true;
         }
 

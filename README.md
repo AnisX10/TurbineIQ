@@ -152,3 +152,5 @@ Contact: [AnisX10 on GitHub](https://github.com/AnisX10).
 ## License
 
 Copyright © 2026 AnisX10. All rights reserved. See [LICENSE](LICENSE).
+
+The Unity worksite includes the font Liberation Sans under the [SIL Open Font License](unity/TurbineIQSite/Assets/TurbineIQ/Resources/Fonts/LiberationSans-LICENSE.txt).

@@ -6,7 +6,7 @@ using UnityEngine;
 namespace TurbineIQ
 {
     /// <summary>
-    /// Review screenshots from a built player: "TurbineIQ Worksite.exe" -tiq-replay -tiq-shots C:\path\to\folder
+    /// Review screenshots from a built player: "TurbineIQ Worksite.exe" -tiq-replay-file live-record.jsonl -tiq-shots C:\path
     /// Flies through a fixed set of views, saves a PNG of each (HUD included), then quits. Does nothing otherwise.
     /// </summary>
     public sealed partial class ShotRunner : MonoBehaviour

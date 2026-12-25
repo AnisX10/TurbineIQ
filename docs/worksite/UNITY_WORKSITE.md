@@ -51,8 +51,10 @@ The tone rules are the same as the web page (`frontend/src/features/site/siteLay
 
 3. **Live link.** `Runtime/TwinLink.cs` opens `ws://<api>/api/live/stream` on a background thread and applies
    frames on the main thread each frame, so there is no polling delay. If the API cannot be reached three
-   times before any snapshot arrives, it replays `Assets/StreamingAssets/live-record.jsonl`, a recording of
-   the cloud twin. Approve and Reject are disabled in replay.
+   times before any snapshot arrives, it replays a recording from `Assets/StreamingAssets`. **Settings → Recording**
+   chooses which: `grid-record.jsonl` (the default: two days with a line outage, a wash, the work orders and crews) or
+   `live-record.jsonl` (six weeks of fouling on the cloud twin, from before the switchyard and the work orders).
+   Approve, Reject and the order buttons are disabled in replay.
 
 ## Walk mode
 
@@ -264,11 +266,11 @@ Command-line options for the player:
 | Option | Effect |
 | --- | --- |
 | `-tiq-api http://host:port` | API address for this run |
-| `-tiq-replay` | start on the recorded stream |
-| `-tiq-replay-file <name>` | replay another recording from `StreamingAssets`, such as `grid-record.jsonl` |
+| `-tiq-replay` | start on the recording last chosen in Settings (at first `grid-record.jsonl`) |
+| `-tiq-replay-file <name>` | replay this recording from `StreamingAssets`: `grid-record.jsonl` or `live-record.jsonl` |
 | `-tiq-grid-shots <folder>` | the same as `-tiq-shots`, for the switchyard, work orders and crews |
 | `-tiq-order-check <folder>` | press the work order buttons against a live API and write what came back, then quit |
-| `-tiq-shots <folder>` | fly through a set of views, save a PNG of each, then quit (for reviews) |
+| `-tiq-shots <folder>` | fly through a set of views, save a PNG of each, then quit (for reviews). Add `-tiq-replay-file live-record.jsonl`, or the views depend on the recording chosen in Settings |
 
 The review screenshots also work without a player build. This plays the scene in the editor in batch mode and draws the
 same views into textures (no `-quit`: it exits when done):
@@ -292,15 +294,20 @@ render scale to 85 %, shadow distance to 200 m and MSAA to 2×. The HUD shows fr
 **TurbineIQ > 5. Build web player** (or `-buildTarget WebGL -executeMethod TurbineIQ.EditorTools.SceneBuilder.BuildWeb`)
 writes a WebGL 2 build to `Build/Web`, gzip-compressed with the loader's own decompression so any static host can
 serve it. It needs the Web Build Support module. A browser page has no threads or socket client, so the web build
-always plays the recorded stream (`StreamingAssets/live-record.jsonl`); Live twin, Connect and approvals are turned
+always plays a recorded stream; Live twin, Connect and approvals are turned
 off there and stay in the Windows app.
 
 `unity/web-host/package_web.py Build/Web <out> --part-mb 10` splits the large build files into parts and writes each
 as base64 text (`.txt`, about 14 MB each), since the artifact host serves text and web types but not raw binary
 files. It gives StreamingAssets files the host would not serve a `.txt` name (`live-record.jsonl.txt`), fills
 `unity/web-host/index.html` (loader page with real download progress, which decodes the parts and maps the renamed
-files) with the part list, and prints the files to publish: about 102 MB for a 73 MB build, in two publish calls
+files) with the part list, and prints the files to publish. The part names carry a hash of the build, because browsers
+keep the parts: after publishing a new build, remove the old parts. Size: about 102 MB for a 73 MB build, in two publish calls
 under the 64 MB per-call limit.
+
+A browser gives Unity no system fonts, so the HUD's font is included: Liberation Sans
+(`Assets/TurbineIQ/Resources/Fonts`, SIL Open Font License), set in `TurbineIQTheme.tss`. Unity's own default font has no
+minus sign, Δ or σ: without it, a loss of 2 % reads as a gain online.
 
 On a PC where process launches during the build sometimes fail with "Access is denied", set `BEE_BUILD_THREADS=2`
 before the batch-mode build: fewer build jobs at once avoided the failures here. The build includes the Mixamo operator, so it is published privately and never committed to this public

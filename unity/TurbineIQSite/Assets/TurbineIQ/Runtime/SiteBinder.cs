@@ -238,7 +238,7 @@ namespace TurbineIQ
                 tones.TryGetValue(asset.Id, out var tone);
                 if (!asset.Enabled && asset.Id != Selected) asset.Ring.Hide();
                 else if (asset.Id == Selected) asset.Ring.Show(selectColor, 1f, true);
-                else if (tone != Tone.Nominal) asset.Ring.Show(SiteModel.ToneColor(tone), asset.Id == Hovered ? 0.9f : 0.6f, tone == Tone.Alert);
+                else if (tone == Tone.Watch || tone == Tone.Alert) asset.Ring.Show(SiteModel.ToneColor(tone), asset.Id == Hovered ? 0.9f : 0.6f, tone == Tone.Alert);
                 else if (asset.Id == Hovered) asset.Ring.Show(Color.white, 0.45f, false);
                 else asset.Ring.Hide();
             }

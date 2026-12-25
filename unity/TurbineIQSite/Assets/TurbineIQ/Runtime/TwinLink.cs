@@ -24,10 +24,14 @@ namespace TurbineIQ
         [Tooltip("TurbineIQ API base URL (the live bridge must run with TURBINEIQ_LIVE=1).")]
         public string apiBase = "http://127.0.0.1:8001";
         public LinkMode mode = LinkMode.Live;
-        [Tooltip("Recorded stream in StreamingAssets, used in Replay mode or when the API can't be reached.")]
-        public string replayFile = "live-record.jsonl";
-        [Tooltip("Recorded events per second in Replay mode.")]
-        public float replayRate = 4f;
+        /// <summary>Two days with a line outage, a wash during it, the work orders and the crews.</summary>
+        public const string GridRecording = "grid-record.jsonl";
+        /// <summary>Six weeks of fouling, recorded before the switchyard and the work orders existed.</summary>
+        public const string FoulingRecording = "live-record.jsonl";
+        /// <summary>The recorded stream in StreamingAssets that plays in Replay mode or when the API can't be reached.</summary>
+        public string Recording { get; private set; } = GridRecording;
+        /// <summary>Recorded events per second in Replay mode. The outage recording is short, so it plays slower.</summary>
+        [NonSerialized] public float replayRate;
         public bool fallBackToReplay = true;
         /// <summary>For the review screenshots: holds the recording where it is.</summary>
         [NonSerialized] public bool ReplayPaused;
@@ -51,9 +55,25 @@ namespace TurbineIQ
             int api = Array.IndexOf(args, "-tiq-api");
             if (api >= 0 && api + 1 < args.Length) apiBase = args[api + 1].TrimEnd('/');
             if (Array.IndexOf(args, "-tiq-replay") >= 0) mode = LinkMode.Replay;
-            // -tiq-replay-file <name>: another recording in StreamingAssets, such as grid-record.jsonl (switchyard and work orders).
+            Play(PlayerPrefs.GetString("turbineiq.recording", GridRecording));
+            // -tiq-replay-file <name>: a recording in StreamingAssets, whatever was chosen in Settings.
             int file = Array.IndexOf(args, "-tiq-replay-file");
-            if (file >= 0 && file + 1 < args.Length) { replayFile = Path.GetFileName(args[file + 1]); mode = LinkMode.Replay; }
+            if (file >= 0 && file + 1 < args.Length) { Play(Path.GetFileName(args[file + 1])); mode = LinkMode.Replay; }
+        }
+
+        void Play(string recording)
+        {
+            Recording = recording;
+            replayRate = recording == GridRecording ? 2f : 4f;
+        }
+
+        /// <summary>Chooses the recording, and starts it if a recording is playing now.</summary>
+        public void SetRecording(string recording)
+        {
+            PlayerPrefs.SetString("turbineiq.recording", recording);
+            Play(recording);
+            if (ActiveMode == LinkMode.Replay) Restart(LinkMode.Replay);
+            StatusChanged?.Invoke();
         }
 
         void OnEnable() => Restart(mode);
@@ -194,7 +214,7 @@ namespace TurbineIQ
 
         IEnumerator ReplayLoop()
         {
-            var path = Path.Combine(Application.streamingAssetsPath, replayFile);
+            var path = Path.Combine(Application.streamingAssetsPath, Recording);
             string[] lines;
             if (path.Contains("://"))
             {
