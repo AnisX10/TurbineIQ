@@ -141,13 +141,16 @@ namespace TurbineIQ
         public string Id, Kind, State, Crew, DecidedBy, Reason, Justification;
         public int? RecommendationId;
         public bool Approved;
-        public DateTime? CreatedAt, PlannedStart, PlannedEnd, StartedAt, FinishedAt;
+        /// <summary>SentAt: sent to the plant simulator and not answered yet.</summary>
+        public DateTime? CreatedAt, PlannedStart, PlannedEnd, SentAt, StartedAt, FinishedAt;
         public double? DurationH;
 
         public bool Open => State != "done" && State != "cancelled";
         public bool InProgress => State == "in_progress";
-        public bool CanApprove => Open && !InProgress && !Approved;
-        public bool CanCancel => Open && !InProgress;
+        /// <summary>A person can still change it: not started, and no command on its way to the simulator.</summary>
+        public bool Waiting => Open && !InProgress && SentAt == null;
+        public bool CanApprove => Waiting && !Approved;
+        public bool CanCancel => Waiting;
         public string Title => Kind == "offline_wash" ? "Offline compressor wash" : Kind == "filter_change" ? "Inlet filter change" : SiteModel.Pretty(Kind);
 
         static string At(DateTime? t) => t == null ? "—" : t.Value.ToString("ddd dd MMM HH:mm", CultureInfo.InvariantCulture);
@@ -163,6 +166,7 @@ namespace TurbineIQ
                     case "done": return $"Done {At(FinishedAt)}";
                     case "cancelled": return "Cancelled";
                     default:
+                        if (SentAt != null) return "Sent, waiting for the plant simulator's answer";
                         if (Approved) return PlannedStart != null ? $"Approved, starts {At(PlannedStart)}" : "Approved, waiting for a crew slot";
                         return PlannedStart != null ? $"Not approved, slot {At(PlannedStart)}" : "Not approved, no slot yet";
                 }
@@ -363,7 +367,7 @@ namespace TurbineIQ
 
         static DateTime? OptionalTime(object o, string key) => string.IsNullOrEmpty(Json.Str(o, key)) ? (DateTime?)null : Time(o, key);
 
-        static WorkOrder ParseWorkOrder(object o) => new WorkOrder
+        public static WorkOrder ParseWorkOrder(object o) => new WorkOrder
         {
             Id = Json.Str(o, "id", ""),
             Kind = Json.Str(o, "kind", ""),
@@ -377,6 +381,7 @@ namespace TurbineIQ
             CreatedAt = OptionalTime(o, "created_at"),
             PlannedStart = OptionalTime(o, "planned_start"),
             PlannedEnd = OptionalTime(o, "planned_end"),
+            SentAt = OptionalTime(o, "sent_at"),
             StartedAt = OptionalTime(o, "started_at"),
             FinishedAt = OptionalTime(o, "finished_at"),
             DurationH = Json.Num(o, "duration_h"),

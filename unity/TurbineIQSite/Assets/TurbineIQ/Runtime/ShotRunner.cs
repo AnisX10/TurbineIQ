@@ -9,7 +9,7 @@ namespace TurbineIQ
     /// Review screenshots from a built player: "TurbineIQ Worksite.exe" -tiq-replay -tiq-shots C:\path\to\folder
     /// Flies through a fixed set of views, saves a PNG of each (HUD included), then quits. Does nothing otherwise.
     /// </summary>
-    public sealed class ShotRunner : MonoBehaviour
+    public sealed partial class ShotRunner : MonoBehaviour
     {
         IEnumerator Start()
         {
@@ -21,6 +21,12 @@ namespace TurbineIQ
             if (training >= 0 && training + 1 < args.Length)
             {
                 yield return TrainingShots(GetComponent<WorksiteApp>(), args[training + 1]);
+                yield break;
+            }
+            int orders = Array.IndexOf(args, "-tiq-order-check");
+            if (orders >= 0 && orders + 1 < args.Length)
+            {
+                yield return OrderCheck(GetComponent<WorksiteApp>(), args[orders + 1]);
                 yield break;
             }
             int grid = Array.IndexOf(args, "-tiq-grid-shots");
@@ -543,13 +549,13 @@ namespace TurbineIQ
                 log.AppendLine($"rotor {rotors[i].name}: turned {Quaternion.Angle(before[i], rotors[i].localRotation):0.0} deg in 0.5 s");
         }
 
-        static void Finish()
+        static void Finish(int exitCode = 0)
         {
 #if UNITY_EDITOR
-            if (Application.isBatchMode) UnityEditor.EditorApplication.Exit(0);
+            if (Application.isBatchMode) UnityEditor.EditorApplication.Exit(exitCode);
             else UnityEditor.EditorApplication.isPlaying = false;
 #else
-            Application.Quit();
+            Application.Quit(exitCode);
 #endif
         }
 

@@ -34,7 +34,7 @@ namespace TurbineIQ
         VisualElement root, labels, toasts, scrim;
         VisualElement gridBanner;
         Label gridBannerTitle, gridBannerText;
-        string bannerEvent;       // label of the grid event on the banner, so a toast marks its end
+        GridEvent bannerEvent;    // the grid event on the banner, so a toast marks its end
         VisualElement topbar, kpiRow, assetList, side, bottom; // panels that world labels must not cover
         Label linkChip, unitChip, timeChip, sunChip, assetIdLabel, perfLabel, hint, promptName;
         VisualElement prompt;
@@ -62,11 +62,13 @@ namespace TurbineIQ
         VisualElement ordersPanel, ordersCrews, ordersList;
         string renderedOrders = "";
         string orderConfirm;      // "action:target" waiting for Confirm or Back, if any
+        string confirmName;       // the name in the open confirmation, so what is sent is what was shown
         bool orderPending;
-        string confirmCommand;
+        string confirmCommand, unitConfirmName;
         double? confirmMw;
         bool unitPending;
         string ownCallConfirm;   // the offline wash or filter change waiting for Confirm or Cancel, if any
+        string ownCallName;      // under this name
         string renderedUnitLog = "";
         TwinState lastState;
         // Training mode (a training API): banner, notices, cost of waiting and the debrief. Hidden on the live twin.
@@ -292,7 +294,7 @@ namespace TurbineIQ
             recsPanel = Box(column, "panel");
             Text(recsPanel, "MAINTENANCE RECOMMENDATIONS", "panel-title");
             Text(recsPanel, "Decided by", "field-label");
-            nameField = Add(recsPanel, new TextField { value = PlayerPrefs.GetString("turbineiq.decidedBy", "") }, "name-field");
+            nameField = Add(recsPanel, NewNameField(), "name-field");
             nameField.RegisterValueChangedCallback(e =>
             {
                 PlayerPrefs.SetString("turbineiq.decidedBy", e.newValue.Trim());
@@ -627,7 +629,7 @@ namespace TurbineIQ
             var cost = kind == null ? null : kind == "offline_wash" ? lastState?.Training?.Wash : lastState?.Training?.Filter;
             string costKey = cost == null ? "" : $"{cost.RateUsdH:0}|{cost.SinceLastUsd:0}|{cost.ActionUsd:0}";
             var order = kind == null ? null : lastState?.OpenOrder(kind);
-            string signature = $"{OrderKey(order)}|{selected}|{kind}|{rec?.Id}|{(rec != null && pending.Contains(rec.Id))}|{replay}|{ownCallConfirm}|{unitPending}|{lastState?.Latest?.Status}|{costKey}";
+            string signature = $"{OrderKey(order)}|{selected}|{kind}|{rec?.Id}|{(rec != null && pending.Contains(rec.Id))}|{replay}|{ownCallConfirm}|{unitPending}|{lastState?.Latest?.Status}|{SiteModel.BreakerClosed(lastState?.Latest, "LINE_BKR")}|{costKey}";
             if (signature == renderedOps) return;
             renderedOps = signature;
             detailOps.Clear();
@@ -643,7 +645,7 @@ namespace TurbineIQ
                 Text(detailOps, $"No {title.ToLowerInvariant()} proposed right now. The advisor proposes one when it pays.", "faint").style.whiteSpace = WhiteSpace.Normal;
             else
                 RenderRecommendationOps(rec);
-            if (order == null || !order.InProgress) RenderOwnCall(kind);
+            if (order == null || order.Waiting) RenderOwnCall(kind);
             Text(detailOps, "Goes to the plant simulator only, recorded with your name.", "faint").style.whiteSpace = WhiteSpace.Normal;
         }
 
@@ -786,8 +788,10 @@ namespace TurbineIQ
         {
             bool wash = kind == "offline_wash";
             string what = wash ? "a wash" : "a filter change";
-            bool lineOut = lastState?.Latest?.Status == "grid_trip";
-            bool possible = lineOut || SiteModel.IsRunning(lastState?.Latest);
+            // The unit stays down for a while after the line is back. The simulator takes a job in both cases.
+            bool tripped = lastState?.Latest?.Status == "grid_trip";
+            bool lineOut = tripped && SiteModel.BreakerClosed(lastState.Latest, "LINE_BKR") == false;
+            bool possible = tripped || SiteModel.IsRunning(lastState?.Latest);
             var box = Box(detailOps, "rec", "first", "wash");
             Text(box, wash ? "Wash now, on your call" : "Change filters now, on your call", "rec-title");
             if (ownCallConfirm != kind)
@@ -800,17 +804,17 @@ namespace TurbineIQ
                 start.SetEnabled(possible && !unitPending && !replay);
                 start.tooltip = replay ? "Replay mode: unit commands need the live twin."
                     : !possible ? $"The unit is down for another reason. The simulator takes {what} once it runs again." : "Asks for confirmation before anything is sent";
-                if (lineOut)
-                    Text(box, $"The line is out and the unit is already down, so {what} can be done now.", "faint").style.whiteSpace = WhiteSpace.Normal;
+                if (tripped)
+                    Text(box, (lineOut ? "The line is out and the unit is already down" : "The unit is still down after the line outage") + $", so {what} can be done now.", "faint")
+                        .style.whiteSpace = WhiteSpace.Normal;
                 else if (!possible && lastState?.Latest != null)
                     Text(box, $"Unit {SiteModel.Pretty(lastState.Latest.Status)}: {what} can start once it runs again.", "faint").style.whiteSpace = WhiteSpace.Normal;
             }
             else
             {
-                string name = nameField.value.Trim();
                 Text(box, wash
-                    ? $"Take the unit offline for an 8 h compressor wash on the plant simulator as {name}?"
-                    : $"Take the unit offline for a 4 h inlet filter change on the plant simulator as {name}?", "rec-why");
+                    ? $"Take the unit offline for an 8 h compressor wash on the plant simulator as {ownCallName}?"
+                    : $"Take the unit offline for a 4 h inlet filter change on the plant simulator as {ownCallName}?", "rec-why");
                 var actions = Box(box, "rec-actions");
                 MakeButton(actions, "Confirm and send", () => ConfirmOwnCall(kind), "btn", "primary");
                 MakeButton(actions, "Cancel", () => { ownCallConfirm = null; RenderOps(); }, "btn");
@@ -827,18 +831,18 @@ namespace TurbineIQ
                 return;
             }
             ownCallConfirm = kind;
+            ownCallName = nameField.value.Trim();
             RenderOps();
         }
 
         void ConfirmOwnCall(string kind)
         {
-            string name = nameField.value.Trim();
             ownCallConfirm = null;
-            if (name.Length == 0 || replay) { RenderOps(); return; }
+            if (replay) { RenderOps(); return; }
             unitPending = true;
             ApplyUnitButtons();
             RenderOps();
-            UnitCommand?.Invoke(kind, null, name);
+            UnitCommand?.Invoke(kind, null, ownCallName);
         }
 
         static Color ToneColor(Tone tone) => SiteModel.ToneColor(tone);
@@ -886,12 +890,17 @@ namespace TurbineIQ
             var e = state.ActiveGridEvent;
             if (e == null)
             {
-                if (bannerEvent != null) Toast($"Grid event over: {bannerEvent}.", true);
+                // A new snapshot can simply lack the event (the API restarted), so only a recorded end counts. Without
+                // events from the API, the readings that showed it have to be there and back to normal.
+                bool over = bannerEvent != null && (state.GridEvents != null
+                    ? state.GridEvents.Any(x => x.Id == bannerEvent.Id && !x.Active)
+                    : SiteModel.BreakerClosed(state.Latest, "LINE_BKR") != null);
+                if (over) Toast($"Grid event over: {bannerEvent.Label}.", true);
                 bannerEvent = null;
                 gridBanner.style.display = DisplayStyle.None;
                 return;
             }
-            bannerEvent = e.Label;
+            bannerEvent = e;
             gridBannerTitle.text = $"GRID EVENT · {e.Label}";
             string detail = string.IsNullOrEmpty(e.Detail) ? SiteModel.GridDetail(e.Kind, state.Latest) : e.Detail;
             gridBannerText.text = $"Since {e.StartedAt:dd MMM HH:mm} sim. {detail}";
@@ -950,6 +959,14 @@ namespace TurbineIQ
             }
         }
 
+        const int MaxNameLength = 120; // the API takes no longer names
+
+        static TextField NewNameField()
+        {
+            string saved = PlayerPrefs.GetString("turbineiq.decidedBy", "");
+            return new TextField { maxLength = MaxNameLength, value = saved.Length > MaxNameLength ? saved.Substring(0, MaxNameLength) : saved };
+        }
+
         bool Decide(int id, bool approve)
         {
             string name = nameField.value.Trim();
@@ -985,7 +1002,7 @@ namespace TurbineIQ
             unitDispatch.style.whiteSpace = WhiteSpace.Normal;
 
             Text(unitPanel, "Operator", "field-label");
-            unitName = Add(unitPanel, new TextField { value = PlayerPrefs.GetString("turbineiq.decidedBy", "") }, "name-field");
+            unitName = Add(unitPanel, NewNameField(), "name-field");
             unitName.RegisterValueChangedCallback(e =>
             {
                 PlayerPrefs.SetString("turbineiq.decidedBy", e.newValue.Trim());
@@ -1046,6 +1063,7 @@ namespace TurbineIQ
             }
             confirmCommand = command;
             confirmMw = mw;
+            unitConfirmName = name;
             unitConfirmText.text = $"Send “{UnitTitle(command, mw)}” to the plant simulator as {name}?";
             unitConfirm.style.display = DisplayStyle.Flex;
             ApplyUnitButtons();
@@ -1054,15 +1072,13 @@ namespace TurbineIQ
         void ConfirmUnit()
         {
             if (confirmCommand == null) return;
-            string name = unitName.value.Trim();
-            if (name.Length == 0) { CancelUnit(); return; }
             unitPending = true;
             unitConfirm.style.display = DisplayStyle.None;
             var command = confirmCommand;
             var mw = confirmMw;
             confirmCommand = null;
             ApplyUnitButtons();
-            UnitCommand?.Invoke(command, mw, name);
+            UnitCommand?.Invoke(command, mw, unitConfirmName);
         }
 
         void CancelUnit()
@@ -1147,18 +1163,20 @@ namespace TurbineIQ
         /// <summary>Hides or shows the whole HUD (review shots of a wall board).</summary>
         public void SetShown(bool on) => document.rootVisualElement.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
 
-        string OrderKey(WorkOrder o) => o == null ? "" : $"{o.Id}:{o.State}:{o.Approved}:{o.PlannedStart}:{o.Crew}:{o.Reason}:{orderConfirm}:{orderPending}:{replay}";
+        string OrderKey(WorkOrder o) => o == null ? "" : $"{o.Id}:{o.State}:{o.Approved}:{o.PlannedStart}:{o.Crew}:{o.Reason}:{o.SentAt}:{orderConfirm}:{orderPending}:{replay}";
 
         void RenderOrders(TwinState state)
         {
             if (ordersPanel == null) return;
             ordersPanel.style.display = selected == ControlRoomId && state.HasWorkOrders ? DisplayStyle.Flex : DisplayStyle.None;
             if (!state.HasWorkOrders) return;
+            DropStaleConfirm(state);
             // Open jobs first, then the latest closed ones.
             var open = state.WorkOrders.Where(o => o.Open).ToList();
             var closed = state.WorkOrders.Where(o => !o.Open).OrderByDescending(o => o.FinishedAt ?? o.CreatedAt).Take(2).ToList();
+            // Only what the panel shows: a rebuild for anything else could swallow a click on its buttons.
             string signature = string.Join("|", open.Concat(closed).Select(OrderKey))
-                + "/" + string.Join("|", state.Crews.Select(c => $"{c.Name}:{c.State}:{c.WorkOrder}:{c.NextStart}"))
+                + "/" + string.Join("|", state.Crews.Select(c => $"{c.Name}:{CrewText(c, state)}"))
                 + $"/{orderConfirm}/{orderPending}/{replay}";
             if (signature == renderedOrders) return;
             renderedOrders = signature;
@@ -1180,7 +1198,7 @@ namespace TurbineIQ
                 string captured = kind;
                 if (orderConfirm == "create:" + kind)
                 {
-                    ConfirmOrder(ordersList, $"Add {JobText(kind)} to the board as {nameField.value.Trim()}? It still needs approval before anything is sent.");
+                    ConfirmOrder(ordersList, $"Add {JobText(kind)} to the board as {confirmName}? It still needs approval before anything is sent.");
                     continue;
                 }
                 var button = MakeButton(ordersList, kind == "offline_wash" ? "Plan a compressor wash" : "Plan a filter change", () => RequestOrder("create", captured), "btn", "order-new");
@@ -1188,6 +1206,18 @@ namespace TurbineIQ
                 if (replay) button.tooltip = "Replay mode: work orders need the live twin.";
             }
             Text(ordersList, "Crews and shifts are synthetic. An approved job goes to the plant simulator only, at its planned start.", "faint").style.whiteSpace = WhiteSpace.Normal;
+        }
+
+        /// <summary>A question whose step is no longer possible goes away: the job started, or someone else decided it.</summary>
+        void DropStaleConfirm(TwinState state)
+        {
+            if (orderConfirm == null) return;
+            int split = orderConfirm.IndexOf(':');
+            string action = orderConfirm.Substring(0, split), target = orderConfirm.Substring(split + 1);
+            bool possible = action == "create" ? state.OpenOrder(target) == null
+                : action == "approve" ? state.Order(target)?.CanApprove == true
+                : state.Order(target)?.CanCancel == true;
+            if (!possible) orderConfirm = null;
         }
 
         static string JobText(string kind) => kind == "offline_wash" ? "an 8 h offline compressor wash" : "a 4 h inlet filter change";
@@ -1225,15 +1255,14 @@ namespace TurbineIQ
             else if (order.CanApprove && !string.IsNullOrEmpty(order.Justification)) Text(item, order.Justification, "rec-why");
             if (!order.CanCancel) return;
 
-            string name = nameField.value.Trim();
             if (orderConfirm == "approve:" + order.Id)
             {
-                ConfirmOrder(item, $"Approve {order.Id} as {name}? The plant simulator takes the unit off line for {JobText(order.Kind)} at the planned start, or straight away if a crew is free now.");
+                ConfirmOrder(item, $"Approve {order.Id} as {confirmName}? The plant simulator takes the unit off line for {JobText(order.Kind)} at the planned start, or straight away if a crew is free now.");
                 return;
             }
             if (orderConfirm == "cancel:" + order.Id)
             {
-                ConfirmOrder(item, $"Cancel {order.Id} as {name}?" + (order.RecommendationId != null ? " This also rejects the recommendation it came from." : ""));
+                ConfirmOrder(item, $"Cancel {order.Id} as {confirmName}?" + (order.RecommendationId != null ? " This also rejects the recommendation it came from." : ""));
                 return;
             }
             var actions = Box(item, "rec-actions");
@@ -1266,6 +1295,7 @@ namespace TurbineIQ
                 return;
             }
             orderConfirm = $"{action}:{target}";
+            confirmName = nameField.value.Trim();
             RefreshOrders();
         }
 
@@ -1273,12 +1303,12 @@ namespace TurbineIQ
         {
             if (orderConfirm == null) return;
             int split = orderConfirm.IndexOf(':');
-            string action = orderConfirm.Substring(0, split), target = orderConfirm.Substring(split + 1), name = nameField.value.Trim();
+            string action = orderConfirm.Substring(0, split), target = orderConfirm.Substring(split + 1);
             orderConfirm = null;
-            if (name.Length == 0 || replay) { RefreshOrders(); return; }
+            if (replay) { RefreshOrders(); return; }
             orderPending = true;
             RefreshOrders();
-            OrderAction?.Invoke(action, target, name);
+            OrderAction?.Invoke(action, target, confirmName);
         }
 
         public void OrderDone(bool ok, string message)

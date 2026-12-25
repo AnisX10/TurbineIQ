@@ -200,7 +200,9 @@ Orders and crews are synthetic ([field service](../physics/FIELD_SERVICE.md)).
 - **Tied to the equipment.** An offline wash order also shows on the compressor's inspector and a filter change order
   on the filter house's. Both can be created, approved or cancelled there or in the control room, with a name and a
   confirmation step. An approved order waits for its planned start; the API then sends the command to the plant
-  simulator.
+  simulator. A job that has been sent can't be changed until the simulator answers.
+- **What went wrong is said.** An approved job that could not be sent comes back unapproved, with the API's reason.
+  A request without an answer gives up after 20 s, with a warning that it may still have gone through.
 - **Crew markers.** Each crew on shift is two figures with a ring and a label. They stand at the control room when
   available, at the package's cold-end door during a wash, and at the filter house stair during a filter change.
   Their positions follow the crew state; they are not tracked positions.
@@ -209,6 +211,13 @@ Orders and crews are synthetic ([field service](../physics/FIELD_SERVICE.md)).
 
 `unity/record_grid_demo.py` records `StreamingAssets/grid-record.jsonl`, the grid disturbance scenario with a wash
 planned for the second morning, using the API's own live state and work order board.
+
+`unity/serve_demo_plant.py` serves a live demo plant without a broker or a database: the API's own routes and board,
+with the simulator answering in the same process. With it, `-tiq-order-check` presses the order buttons in the running
+scene (create, approve, cancel, a send that fails, an API that doesn't answer) and writes each check to `orders.txt`:
+
+    python unity/serve_demo_plant.py --faults
+    Unity.exe -batchmode -projectPath . -executeMethod TurbineIQ.EditorTools.ReviewShots.Run -tiq-api http://127.0.0.1:8011 -tiq-order-check <folder> -logFile orders.log
 
 ## Control room
 
@@ -258,6 +267,7 @@ Command-line options for the player:
 | `-tiq-replay` | start on the recorded stream |
 | `-tiq-replay-file <name>` | replay another recording from `StreamingAssets`, such as `grid-record.jsonl` |
 | `-tiq-grid-shots <folder>` | the same as `-tiq-shots`, for the switchyard, work orders and crews |
+| `-tiq-order-check <folder>` | press the work order buttons against a live API and write what came back, then quit |
 | `-tiq-shots <folder>` | fly through a set of views, save a PNG of each, then quit (for reviews) |
 
 The review screenshots also work without a player build. This plays the scene in the editor in batch mode and draws the
