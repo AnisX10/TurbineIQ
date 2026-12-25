@@ -31,7 +31,7 @@ from dataclasses import dataclass, field, fields
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from .bus import RESTART_JUMP
+from .bus import starts_new_run
 from .field_service import (
     SEARCH_HORIZON_H,
     SEARCH_STEP_MIN,
@@ -400,7 +400,10 @@ class WorkOrderBoard:
         if time is None or status is None:
             return
         with self._lock:
-            if self.now is not None and time < self.now - RESTART_JUMP:
+            if self.now is not None and starts_new_run(
+                {"time": self.now.isoformat()},
+                {"time": time.isoformat(), "seq": message.get("seq", 2)},  # 2: not a first sample
+            ):
                 self._new_run()
             if self.now is not None and time <= self.now:
                 return
@@ -644,7 +647,7 @@ class WorkOrderBoard:
         return self._changed(order, "cancelled", by)
 
     def _new_run(self) -> None:
-        """Simulated time went back: the open jobs belong to a run that no longer exists."""
+        """The simulator was started again: the open jobs belong to a run that no longer exists."""
 
         for order in self.orders:
             if order.state not in (DONE, CANCELLED):

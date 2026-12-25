@@ -61,4 +61,4 @@ when they change.
 - **The log's readings are raw**, taken just before and just after a job. Ambient temperature moves them as well.
 - **Storage is one JSON file per asset** in `data/generated/work_orders/` (or `TURBINEIQ_WORK_ORDER_DIR`), so one API
   process should own an asset. The log misses jobs that ran while the API was off.
-- When the simulator is restarted and its clock goes back, open jobs are cancelled. The finished log is kept.
+- When the simulator is restarted, whatever start time it is given, open jobs are cancelled. The finished log is kept.

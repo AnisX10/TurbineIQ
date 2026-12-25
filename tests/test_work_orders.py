@@ -308,6 +308,18 @@ def test_the_board_survives_an_api_restart_but_not_a_new_run(tmp_path) -> None:
     assert path.with_suffix(".unreadable").exists()
 
 
+def test_a_run_that_starts_at_a_later_date_closes_the_last_runs_jobs() -> None:
+    plant = Plant()
+    plant.step(2)
+    plant.board.create("offline_wash", "Mo")
+
+    plant.sim = PlantSimulator(start=MONDAY + timedelta(days=30), step_minutes=60.0, seed=3)
+    plant.step(1)
+
+    assert plant.order()["state"] == "cancelled" and "restarted" in plant.order()["reason"]
+    assert plant.board.now == MONDAY + timedelta(days=30, hours=1)
+
+
 def test_a_slow_send_does_not_stall_telemetry_or_lose_the_answer() -> None:
     plant = Plant()
     entered, release, threads = threading.Event(), threading.Event(), []

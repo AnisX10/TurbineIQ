@@ -212,7 +212,13 @@ class HealthRunner:
         advice = self.service.recommendations
         if self._settled_run != self.service.runs:
             waiting = self._settle_open(estimate.time)
-            advice = [rec for rec in advice if rec.kind not in waiting]
+            if waiting is None:
+                # Stored now, it would be taken for an earlier run's when this is tried again.
+                for rec in advice:
+                    self.service.release(rec.kind)
+                advice = []
+            else:
+                advice = [rec for rec in advice if rec.kind not in waiting]
         if estimate.status != UPDATED:
             return
         try:
@@ -239,9 +245,9 @@ class HealthRunner:
         self.publish(recommendations_topic(self.asset_id), body)
         _log.info("recommendation #%s: %s", rec_id, rec.justification)
 
-    def _settle_open(self, time: datetime) -> set[str]:
+    def _settle_open(self, time: datetime) -> set[str] | None:
         """Sort out the recommendations still open in the database, once per run. Returns the
-        kinds that still wait for a person.
+        kinds that still wait for a person, or None if the database could not be asked.
 
         Those of an earlier run no longer apply. Those of this run (this service was
         restarted) still wait for a person, so the advisor must not raise a second one.
@@ -250,16 +256,15 @@ class HealthRunner:
         # The first run seen can have started before this service, or be a new one.
         after = time if self.service.runs == 1 else None
         try:
-            expired = self.store.run(lambda c: expire_open(c, self.asset_id, after))
+            for rec_id, kind in self.store.run(lambda c: expire_open(c, self.asset_id, after)):
+                _log.info("recommendation #%s expired: the simulator was restarted", rec_id)
+                body = {"id": rec_id, "kind": kind, "approved": False, "status": EXPIRED}
+                self.publish(decisions_topic(self.asset_id), body)
             waiting = self.store.run(lambda c: list_open(c, self.asset_id))
         except StoreError as exc:
-            _log.warning("could not read the open recommendations: %s", exc)
-            return set()
+            _log.warning("could not sort out the open recommendations: %s", exc)
+            return None
         self._settled_run = self.service.runs
-        for rec_id, kind in expired:
-            _log.info("recommendation #%s expired: the simulator was restarted", rec_id)
-            body = {"id": rec_id, "kind": kind, "approved": False, "status": EXPIRED}
-            self.publish(decisions_topic(self.asset_id), body)
         kinds = {kind for _id, _created, kind, _text in waiting}
         for kind in kinds:
             self.service.hold(kind)

@@ -77,6 +77,7 @@ class _Connection:
         self.open_rows = list(open_rows)  # (id, created_at, kind, justification)
         self.closed = self.lost = False
         self.refuse: Exception | None = None
+        self.refuse_next: str | None = None  # refuse one statement that starts with this
         self.rollbacks = 0
         self._result: list[tuple] = []
 
@@ -95,6 +96,9 @@ class _Connection:
             raise ConnectionError("server closed the connection")
         if self.refuse is not None:
             raise self.refuse
+        if self.refuse_next is not None and sql.startswith(self.refuse_next):
+            self.refuse_next = None
+            raise ConnectionError("the database is starting up")
         self.statements.append((sql, params))
         if sql.startswith("UPDATE recommendation SET status = 'expired'"):
             after = params[1]
@@ -259,6 +263,27 @@ def test_health_service_survives_a_simulator_restart_and_expires_its_advice(make
     runner.handle(decisions_topic(ASSET), _json(_on(sent, decisions_topic(ASSET))[0]))
     _feed(runner, _message(0.75, 3))
     assert len(connection.open_rows) == 1
+
+
+@pytest.mark.parametrize("refused", ["UPDATE recommendation", "SELECT"])
+def test_new_runs_own_advice_is_not_expired_when_the_database_answers_late(
+    make_runner, refused
+) -> None:
+    connection = _Connection()
+    runner, sent = make_runner(connection)
+    _feed(runner, _message(100, 400))
+    connection.refuse_next = refused
+
+    _feed(runner, _message(0.25, 1))
+    assert connection.refuse_next is None
+    assert len(_on(sent, recommendations_topic(ASSET))) == 1  # not stored before the old one is closed
+    _feed(runner, _message(0.5, 2))
+    _feed(runner, _message(0.75, 3))
+
+    assert len(_on(sent, decisions_topic(ASSET))) == 1  # only the earlier run's
+    assert len(_on(sent, recommendations_topic(ASSET))) == 2
+    ((_id, created, kind, _text),) = connection.open_rows
+    assert (kind, created) == (WASH, datetime.fromisoformat(_message(0.5, 2)["time"]))
 
 
 def test_restarted_health_service_holds_what_is_already_waiting(make_runner) -> None:
