@@ -95,6 +95,7 @@ namespace TurbineIQ
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         readonly HashSet<int> pending = new HashSet<int>();
         bool replay;
+        LinkStatus linkStatus;
         float fps = 60f, frameMs = 16f;
         string renderedRecs = "";
 
@@ -108,6 +109,12 @@ namespace TurbineIQ
                 var focused = root?.panel?.focusController?.focusedElement as VisualElement;
                 return focused != null && (focused is TextField || focused.GetFirstAncestorOfType<TextField>() != null);
             }
+        }
+
+        /// <summary>Gives the keyboard back to the camera or the operator.</summary>
+        public void StopTyping()
+        {
+            if (Typing) (root.panel.focusController.focusedElement as VisualElement)?.Blur();
         }
 
         void Start() => EnsureBuilt();
@@ -485,6 +492,7 @@ namespace TurbineIQ
         public void SetLink(LinkStatus status, LinkMode mode, string recording, string error)
         {
             replay = mode == LinkMode.Replay;
+            linkStatus = status;
             string text; string tone;
             switch (status)
             {
@@ -557,6 +565,12 @@ namespace TurbineIQ
             views = latestViews;
             var latest = state.Latest;
             assetIdLabel.text = $"{state.AssetId} · onshore worksite";
+            if (linkStatus == LinkStatus.Open && state.HasSnapshot)
+            {
+                // The stream can be open while the API has lost the plant simulator: then nothing here is live.
+                linkChip.text = state.BusConnected ? "Live stream" : "No plant data";
+                SetTone(linkChip.parent, state.BusConnected ? "ok" : "alert");
+            }
 
             bool running = SiteModel.IsRunning(latest);
             unitChip.text = latest == null ? "No sample yet" : running ? "Unit running" : $"Unit {SiteModel.Pretty(latest.Status)}";
@@ -728,7 +742,8 @@ namespace TurbineIQ
             if (Math.Abs(t.PriceMultiplier - 1.0) > 1e-6) market.Add($"Power price {SiteModel.Number(t.PriceMultiplier, 1)}× normal");
             trainingMarket.text = string.Join(" · ", market);
             trainingMarket.style.display = market.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
-            trainingPending.style.display = t.DebriefPending ? DisplayStyle.Flex : DisplayStyle.None;
+            trainingPending.text = t.DebriefFailed ? "Session ended. The debrief could not be computed; the instructor has the reason." : "Session ended. Computing the debrief…";
+            trainingPending.style.display = t.DebriefPending || t.DebriefFailed ? DisplayStyle.Flex : DisplayStyle.None;
 
             string signature = $"{t.SessionId}|{t.Notices.Count}|{t.Advice.Count}|{t.HasDebrief}";
             if (signature == renderedTraining) return;
@@ -761,6 +776,8 @@ namespace TurbineIQ
             Text(trainingDebrief, "DEBRIEF", "panel-title");
             Text(trainingDebrief, t.Verdict, "training-verdict");
             Text(trainingDebrief, t.TeachingPoint, "rec-why");
+            if (t.EndedEarlyH != null)
+                Text(trainingDebrief, $"Ended early, after {Hours(t.EndedEarlyH.Value)} of {Hours(t.DurationH)}. Every run below stops at that hour.", "faint").style.whiteSpace = WhiteSpace.Normal;
             foreach (var r in t.Debrief)
             {
                 var row = Box(trainingDebrief, "debrief-row", r.Key == "trainee" ? "mine" : "ref");
@@ -925,8 +942,10 @@ namespace TurbineIQ
             alarmPanel.style.display = alarm == null ? DisplayStyle.None : DisplayStyle.Flex;
             if (alarm == null) return;
             string bias = alarm.Bias != null ? $" Estimated bias {SiteModel.Number(alarm.Bias.Value, 2)}." : "";
-            alarmText.text = $"The twin's residual check points at {alarm.Suspect ?? "a sensor"} (statistic {SiteModel.Number(alarm.Statistic, 1)}).{bias} " +
-                             "Health is estimated without it until the sensor is checked.";
+            string statistic = $"(statistic {SiteModel.Number(alarm.Statistic, 1)})";
+            alarmText.text = alarm.Suspect != null
+                ? $"The twin's residual check points at {alarm.Suspect} {statistic}.{bias} Health is estimated without it until the sensor is checked."
+                : $"The twin's residual check fails {statistic}, but the data can't name the sensor. Health may be biased until the instruments are checked.";
         }
 
         void RenderRecommendations(TwinState state)

@@ -29,7 +29,7 @@ TURBINEIQ_LIVE=1 TURBINEIQ_TRAINING=1 TURBINEIQ_ASSET_ID=TIQ-TRAIN-01 uvicorn tu
   confirmation, the operator's name, simulator only.
 * **Debrief:** when the session ends (its duration, or the instructor's End), the runner scores it and writes
   `data/generated/training/sessions/<session id>/debrief.json` and `debrief.md`. The instructor page and the player
-  show it.
+  show it. If it cannot be computed, both say so with the reason in the runner's log, and a new session can start.
 
 One session at a time, one trainee per session. The runner refuses any asset id that does not start with
 `TIQ-TRAIN-`, and so does the training API.
@@ -52,7 +52,8 @@ The trainee's run is compared with:
 
 All references follow dispatcher requests. They depend only on the scenario and its events, so they are computed
 once and cached under `data/generated/training/references/`. When the instructor brings an event forward or starts one of their own, the
-session is non-standard and its references are rerun after it ends (minutes).
+session is non-standard and its references are rerun after it ends (minutes). They are also rerun when the instructor
+ends a session early: every run in the table then stops at that hour, so the trainee is not compared with a longer one.
 
 The debrief also lists trips, refused commands, how much of the time asked the dispatcher's load was held (within
 2 MW), how long after each notice the trainee's next command came, and a timeline of who did what when.

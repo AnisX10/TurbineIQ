@@ -312,7 +312,7 @@ namespace TurbineIQ
             AddSynthetic(rack, latest, "FUEL_P", "Gas line pressure", 2, "bar g");
 
             var control = Make("control_room", "Control room and twin", "Unit control plus the twin services. Twin commands reach the plant simulator only.",
-                alarm ? Tone.Alert : Tone.Nominal, alarm ? "Sensor check failed" : streamOpen ? "Twin connected" : "Twin stream closed");
+                alarm ? Tone.Alert : Tone.Nominal, alarm ? "Sensor check failed" : streamOpen ? "Twin connected" : "No live data");
             control.Values.Add(new SiteValue("Health estimate", health != null ? Pretty(health.Status) : "none yet"));
             if (health != null) control.Values.Add(new SiteValue("Relative to", health.Reference));
 

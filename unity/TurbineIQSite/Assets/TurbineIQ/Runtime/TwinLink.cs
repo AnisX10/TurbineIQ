@@ -46,6 +46,7 @@ namespace TurbineIQ
         CancellationTokenSource cancel;
         Coroutine replay;
         int failedAttempts;
+        bool everFed;
 
         void Awake()
         {
@@ -94,6 +95,9 @@ namespace TurbineIQ
             if (!LiveSupported) requested = LinkMode.Replay;
             mode = requested;
             failedAttempts = 0;
+            // The old source's readings must not stay on screen while the new one loads, or if it never does.
+            while (inbox.TryDequeue(out _)) { }
+            if (State.HasSnapshot) { everFed = true; State.Clear(); }
             if (requested == LinkMode.Replay) StartReplay();
             else StartLive();
         }
@@ -179,7 +183,8 @@ namespace TurbineIQ
                 }
                 if (token.IsCancellationRequested) return;
                 MainThread(() => SetStatus(LinkStatus.Closed));
-                if (fallBackToReplay && failedAttempts >= 3 && !State.HasSnapshot)
+                // Only at start-up: someone who then switches to the live twin gets no recording in its place.
+                if (fallBackToReplay && failedAttempts >= 3 && !State.HasSnapshot && !everFed)
                 {
                     MainThread(StartReplayFallback);
                     return;
