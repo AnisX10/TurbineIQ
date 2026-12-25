@@ -18,6 +18,7 @@ import logging
 import os
 import signal
 import threading
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,17 +27,28 @@ from turbineiq.plant.bus import (
     ContractError,
     ack_topic,
     decode_telemetry,
+    is_repeat,
+    starts_new_run,
     telemetry_topic,
 )
 from turbineiq.plant.simulator import ASSET_ID, FILTER_TRIP
 
-from .advisor import FILTER, Economics, LossModel, MaintenanceAdvisor, Recommendation
+from .advisor import FILTER, WASH, Economics, LossModel, MaintenanceAdvisor, Recommendation
 from .baseline import BaselineModel
 from .estimator import UPDATED, HealthEstimate, HealthEstimator
-from .ingest import database_dsn
-from .recommendations import decisions_topic, insert, recommendations_topic
+from .ingest import CONNECT_TIMEOUT_S, database_dsn
+from .recommendations import (
+    decisions_topic,
+    expire_open,
+    insert,
+    list_open,
+    recommendation_id,
+    recommendations_topic,
+)
+from .store import Store, StoreError
 
 _log = logging.getLogger(__name__)
+EXPIRED = "expired"
 
 
 def health_topic(asset_id: str) -> str:
@@ -44,7 +56,7 @@ def health_topic(asset_id: str) -> str:
 
 
 class HealthService:
-    """Glue between the bus, the estimator and the store; no I/O of its own."""
+    """Glue between the bus and the estimator; no I/O of its own (``HealthRunner`` does it)."""
 
     def __init__(
         self,
@@ -59,7 +71,8 @@ class HealthService:
         self.asset_id = asset_id
         self.baseline_path = baseline_path
         self.latest: HealthEstimate | None = None
-        self._last_status: str | None = None
+        self.runs = 0  # simulator runs seen: 1 from the first sample, more after a restart
+        self._last: dict | None = None  # the last telemetry message
         self._lock = threading.Lock()
 
     def start(self, baseline_samples: int = 48, rebaseline: bool = False) -> str:
@@ -72,6 +85,17 @@ class HealthService:
         self.estimator.begin_baseline(baseline_samples)
         return f"learning a baseline from the next {baseline_samples} running samples"
 
+    def _new_run(self) -> None:
+        """The simulator was started again: a different unit history, on the same baseline."""
+
+        self.runs += 1
+        if self.runs == 1:
+            return
+        _log.info("the plant simulator was restarted; starting the estimate again")
+        self.estimator.restart()
+        if self.advisor is not None:
+            self.advisor = MaintenanceAdvisor(self.advisor.loss_model, self.advisor.config)
+
     def on_telemetry(self, payload: bytes) -> HealthEstimate | None:
         try:
             message = decode_telemetry(payload)
@@ -80,8 +104,16 @@ class HealthService:
         if message["asset_id"] != self.asset_id:
             return None
         with self._lock:
-            tripped = message["status"] == FILTER_TRIP and self._last_status != FILTER_TRIP
-            self._last_status = message["status"]
+            last = self._last
+            if last is None or starts_new_run(last, message):
+                self._new_run()
+                last = None
+            elif is_repeat(last, message):
+                return None
+            self._last = message
+            tripped = message["status"] == FILTER_TRIP and (
+                last is None or last["status"] != FILTER_TRIP
+            )
             if tripped and self.advisor is not None:
                 # A protection trip changes the filter without any command.
                 self.advisor.on_maintenance(FILTER, datetime.fromisoformat(message["time"]))
@@ -102,8 +134,15 @@ class HealthService:
         except (UnicodeDecodeError, json.JSONDecodeError):
             return
         command = ack.get("command") if isinstance(ack, dict) else None
-        if ack.get("accepted") and isinstance(command, dict):
-            kind = str(command.get("command"))
+        if not isinstance(command, dict):
+            return
+        kind = str(command.get("command"))
+        if not ack.get("accepted"):
+            # The plant refused an approved recommendation. Nothing was done, so the advisor
+            # may raise it again; otherwise it would wait for ever for that wash.
+            if recommendation_id(command.get("request_id")) is not None:
+                self.release(kind)
+        else:
             with self._lock:
                 self.estimator.on_maintenance(kind)
                 if self.advisor is not None:
@@ -120,9 +159,121 @@ class HealthService:
             decision = json.loads(payload)
         except (UnicodeDecodeError, json.JSONDecodeError):
             return
-        if isinstance(decision, dict) and self.advisor is not None:
+        # An expired one is this service's own message, about an earlier run.
+        if isinstance(decision, dict) and decision.get("status") != EXPIRED:
+            if not decision.get("approved"):
+                self.release(str(decision.get("kind")))
+
+    def release(self, kind: str) -> None:
+        """The last recommendation of this kind came to nothing: the advisor may make it again."""
+
+        if self.advisor is not None:
             with self._lock:
-                self.advisor.on_decision(str(decision.get("kind")), bool(decision.get("approved")))
+                self.advisor.on_decision(kind, approved=False)
+
+    def hold(self, kind: str) -> None:
+        """A recommendation of this kind is already waiting for a person."""
+
+        if self.advisor is not None and kind in (WASH, FILTER):
+            with self._lock:
+                self.advisor.hold(kind)
+
+
+class HealthRunner:
+    """What the running process does with each message: update, store, publish.
+
+    It runs on the MQTT client's network thread, so nothing may escape ``handle``: an
+    exception there ends the thread and leaves a process that looks alive and does nothing.
+    """
+
+    def __init__(
+        self, service: HealthService, store: Store, publish: Callable[[str, dict], object]
+    ) -> None:
+        self.service, self.store, self.publish = service, store, publish
+        self.asset_id = service.asset_id
+        self.topics = {
+            telemetry_topic(self.asset_id): self._on_telemetry,
+            ack_topic(self.asset_id): service.on_ack,
+            decisions_topic(self.asset_id): service.on_decision,
+        }
+        self._settled_run = 0  # the run whose open recommendations have been sorted out
+        self._alarm_logged = False
+
+    def handle(self, topic: str, payload: bytes) -> None:
+        try:
+            self.topics.get(topic, lambda _payload: None)(payload)
+        except Exception:  # noqa: BLE001 - see the class docstring
+            _log.exception("could not process a message on %s", topic)
+
+    def _on_telemetry(self, payload: bytes) -> None:
+        estimate = self.service.on_telemetry(payload)
+        if estimate is None:
+            return
+        advice = self.service.recommendations
+        if self._settled_run != self.service.runs:
+            waiting = self._settle_open(estimate.time)
+            advice = [rec for rec in advice if rec.kind not in waiting]
+        if estimate.status != UPDATED:
+            return
+        try:
+            self.store.run(lambda connection: _insert_estimate(connection, self.asset_id, estimate))
+        except StoreError as exc:
+            _log.warning("estimate for %s not stored: %s", estimate.time, exc)
+        self.publish(health_topic(self.asset_id), estimate.to_dict())
+        # An alarm stays on every estimate after it; the log needs it once.
+        if estimate.alarm is not None and not self._alarm_logged:
+            _log.warning("sensor alarm: %s", estimate.alarm.to_dict())
+        self._alarm_logged = estimate.alarm is not None
+        for rec in advice:
+            self._recommend(rec)
+
+    def _recommend(self, rec: Recommendation) -> None:
+        try:
+            rec_id = self.store.run(lambda connection: insert(connection, self.asset_id, rec))
+        except StoreError as exc:
+            # Without a row nobody can approve it: let the advisor raise it again.
+            _log.warning("recommendation not stored, it will be made again: %s", exc)
+            self.service.release(rec.kind)
+            return
+        body = {"id": rec_id, "kind": rec.kind, "justification": rec.justification}
+        self.publish(recommendations_topic(self.asset_id), body)
+        _log.info("recommendation #%s: %s", rec_id, rec.justification)
+
+    def _settle_open(self, time: datetime) -> set[str]:
+        """Sort out the recommendations still open in the database, once per run. Returns the
+        kinds that still wait for a person.
+
+        Those of an earlier run no longer apply. Those of this run (this service was
+        restarted) still wait for a person, so the advisor must not raise a second one.
+        """
+
+        # The first run seen can have started before this service, or be a new one.
+        after = time if self.service.runs == 1 else None
+        try:
+            expired = self.store.run(lambda c: expire_open(c, self.asset_id, after))
+            waiting = self.store.run(lambda c: list_open(c, self.asset_id))
+        except StoreError as exc:
+            _log.warning("could not read the open recommendations: %s", exc)
+            return set()
+        self._settled_run = self.service.runs
+        for rec_id, kind in expired:
+            _log.info("recommendation #%s expired: the simulator was restarted", rec_id)
+            body = {"id": rec_id, "kind": kind, "approved": False, "status": EXPIRED}
+            self.publish(decisions_topic(self.asset_id), body)
+        kinds = {kind for _id, _created, kind, _text in waiting}
+        for kind in kinds:
+            self.service.hold(kind)
+        return kinds
+
+
+def _insert_estimate(connection, asset_id: str, estimate: HealthEstimate) -> None:
+    with connection.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO health_estimate (time, asset_id, parameter, value, std_dev, model_rev) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            estimate.rows(asset_id),
+        )
+    connection.commit()
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -156,51 +307,25 @@ def main(argv: list[str] | None = None) -> None:
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
 
-    with psycopg.connect(database_dsn()) as connection:
-        client = mqtt.Client(
-            mqtt.CallbackAPIVersion.VERSION2, client_id=f"turbineiq-health-{args.asset}"
-        )
+    def connect():
+        return psycopg.connect(database_dsn(), connect_timeout=CONNECT_TIMEOUT_S)
 
-        def on_message(c, _userdata, msg) -> None:
-            if msg.topic == ack_topic(args.asset):
-                service.on_ack(msg.payload)
-                return
-            if msg.topic == decisions_topic(args.asset):
-                service.on_decision(msg.payload)
-                return
-            estimate = service.on_telemetry(msg.payload)
-            if estimate is None or estimate.status != UPDATED:
-                return
-            with connection.cursor() as cursor:
-                cursor.executemany(
-                    "INSERT INTO health_estimate "
-                    "(time, asset_id, parameter, value, std_dev, model_rev) "
-                    "VALUES (%s, %s, %s, %s, %s, %s)",
-                    estimate.rows(args.asset),
-                )
-            connection.commit()
-            c.publish(health_topic(args.asset), json.dumps(estimate.to_dict()), qos=1)
-            if estimate.alarm is not None:
-                _log.warning("sensor alarm: %s", estimate.alarm.to_dict())
-            for rec in service.recommendations:
-                rec_id = insert(connection, args.asset, rec)
-                body = {"id": rec_id, "kind": rec.kind, "justification": rec.justification}
-                c.publish(recommendations_topic(args.asset), json.dumps(body), qos=1)
-                _log.info("recommendation #%s: %s", rec_id, rec.justification)
-
-        client.on_message = on_message
-        client.on_connect = lambda c, *_: c.subscribe(
-            [
-                (telemetry_topic(args.asset), 1),
-                (ack_topic(args.asset), 1),
-                (decisions_topic(args.asset), 1),
-            ]
-        )
-        client.connect(args.host, args.port, keepalive=30)
-        client.loop_start()
-        stop.wait()
-        client.loop_stop()
-        client.disconnect()
+    client = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2, client_id=f"turbineiq-health-{args.asset}"
+    )
+    runner = HealthRunner(
+        service,
+        Store(connect(), connect),
+        lambda topic, body: client.publish(topic, json.dumps(body), qos=1),
+    )
+    client.on_message = lambda _c, _u, msg: runner.handle(msg.topic, msg.payload)
+    client.on_connect = lambda c, *_: c.subscribe([(topic, 1) for topic in runner.topics])
+    client.connect(args.host, args.port, keepalive=30)
+    client.loop_start()
+    stop.wait()
+    client.loop_stop()
+    client.disconnect()
+    runner.store.close()
 
 
 if __name__ == "__main__":

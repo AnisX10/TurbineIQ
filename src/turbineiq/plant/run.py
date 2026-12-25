@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import queue
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -27,6 +29,7 @@ from .bus import (
 )
 from .simulator import ASSET_ID, PlantSimulator
 
+_log = logging.getLogger(__name__)
 DEFAULT_TRUTH_DIR = Path("data/generated/plant_truth")
 
 
@@ -36,6 +39,40 @@ def connect(host: str, port: int, client_id: str):
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
     client.connect(host, port, keepalive=30)
     return client
+
+
+def follow_connection(client, topics: list[str]) -> threading.Event:
+    """Subscribe now and after every reconnection. The event is set while the bus is up.
+
+    A broker that restarts forgets its subscriptions, so subscribing once would leave the
+    plant deaf to commands afterwards. Call it before ``loop_start``.
+    """
+
+    up = threading.Event()
+
+    def on_connect(c, *_) -> None:
+        c.subscribe([(topic, 1) for topic in topics])
+        up.set()
+
+    def on_disconnect(*_) -> None:
+        up.clear()
+
+    client.on_connect, client.on_disconnect = on_connect, on_disconnect
+    if client.is_connected():
+        on_connect(client)
+    return up
+
+
+def wait_for_bus(up: threading.Event, stop: threading.Event | None = None) -> None:
+    """Hold simulated time while the broker is away, so that nothing is simulated unheard."""
+
+    if up.wait(5.0):
+        return
+    _log.warning("no connection to the MQTT broker; waiting for it")
+    while not up.wait(0.5):
+        if stop is not None and stop.is_set():
+            return
+    _log.info("connected to the MQTT broker again")
 
 
 def run(
@@ -49,7 +86,7 @@ def run(
 
     inbox: queue.Queue[bytes] = queue.Queue()
     client.on_message = lambda _c, _u, msg: inbox.put(msg.payload)
-    client.subscribe(command_topic(simulator.asset_id), qos=1)
+    up = follow_connection(client, [command_topic(simulator.asset_id)])
     client.loop_start()
     truth_file = None
     if truth_path is not None:
@@ -58,6 +95,7 @@ def run(
     published = 0
     try:
         for _ in range(steps):
+            wait_for_bus(up)
             while not inbox.empty():
                 payload = inbox.get_nowait()
                 try:
@@ -75,7 +113,10 @@ def run(
             info = client.publish(
                 telemetry_topic(simulator.asset_id), encode_telemetry(telemetry.to_message()), qos=1
             )
-            info.wait_for_publish(timeout=10)
+            try:
+                info.wait_for_publish(timeout=10)
+            except RuntimeError:
+                pass  # the broker went away: the client keeps the message and sends it later
             published += 1
             if truth_file is not None:
                 truth_file.write(json.dumps(truth.to_dict()) + "\n")
@@ -103,6 +144,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--truth-dir", type=Path, default=DEFAULT_TRUTH_DIR)
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     simulator = PlantSimulator(
         asset_id=args.asset,

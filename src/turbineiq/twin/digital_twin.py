@@ -411,6 +411,7 @@ def _component_states(
                     float(row["observed_electrical_power_kw"]),
                     "kW",
                     "Generated plant output plus measurement noise",
+                    float(row["model_electrical_power_kw"]),
                 ),
                 _metric(
                     "power_residual_kw",

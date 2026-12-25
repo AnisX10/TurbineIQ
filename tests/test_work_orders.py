@@ -243,6 +243,18 @@ def test_cancel_and_reject_follow_each_other() -> None:
         plant.board.approve("WO-0002", "Mo")
 
 
+def test_advice_from_an_earlier_run_closes_its_job() -> None:
+    plant = Plant()
+    plant.step(1)
+    plant.recommend(1)
+
+    plant.state.on_decision(
+        _json({"id": 1, "kind": "offline_wash", "approved": False, "status": "expired"})
+    )
+
+    assert plant.order()["state"] == "cancelled" and "earlier run" in plant.order()["reason"]
+
+
 def test_direct_commands_are_logged_and_close_the_open_job() -> None:
     plant = Plant()
     plant.step(1)

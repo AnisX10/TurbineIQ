@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -384,6 +386,12 @@ class FakeClient:
     def __init__(self) -> None:
         self.sent: list[tuple[str, dict, bool]] = []
 
+    def is_connected(self) -> bool:
+        return True
+
+    def subscribe(self, topics) -> None:
+        pass
+
     def publish(self, topic, payload, qos=0, retain=False):
         self.sent.append((topic, json.loads(payload), retain))
 
@@ -439,6 +447,53 @@ def test_session_server_controls(tmp_path: Path):
     server.session.state = ENDED
     server.handle(instructor_topic(asset), json.dumps(no_name).encode())
     assert "name is required" in client.reply()["error"]
+
+
+def test_a_debrief_that_fails_is_reported_once_and_the_runner_carries_on(tmp_path: Path):
+    client = FakeClient()
+    server = SessionServer(client, out_dir=tmp_path)
+    asset = server.asset_id
+    start = {"action": "start", "scenario": "leave-it-alone", "trainee": "Ana", "speed": 100_000}
+    server.handle(instructor_topic(asset), json.dumps(start).encode())
+    server.handle(instructor_topic(asset), json.dumps({"action": "end", "by": "Mo"}).encode())
+    assert client.last(training_topic(asset))["debrief"] == "pending"
+
+    tries = []
+
+    def fail(**_kwargs):
+        tries.append(1)
+        raise OSError("disk full")
+
+    server.session.finish = fail
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_s": 0.005})
+    thread.start()
+    time.sleep(0.2)
+    assert len(tries) == 1
+    assert client.last(training_topic(asset))["debrief"] == "failed"
+    assert client.last(instructor_view_topic(asset))["debrief_error"] == "OSError: disk full"
+    server.inbox.put((instructor_topic(asset), json.dumps({**start, "request_id": "n"}).encode()))
+    deadline = time.monotonic() + 30
+    while server.session.trainee and server.session.state == ENDED and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert server.session.state == RUNNING_STATE and client.reply()["ok"]
+    server.stop.set()
+    thread.join(30)
+
+
+def test_ending_early_shortens_the_references_too(tmp_path: Path):
+    """Against full-length references every hour not played would count as money lost."""
+
+    scenario = replace(SCENARIOS["leave-it-alone"], debrief=DebriefSpec(search=None, tail_days=1))
+    session = TrainingSession(scenario, "Ana", session_id="early")
+    session.start()
+    for _ in range(6):
+        session.step()
+    session.instructor({"action": "end", "by": "Mo"})
+    debrief = session.finish(cache_dir=tmp_path, out_dir=None, workers=1)
+    played = 6 * scenario.step_minutes / 60
+    assert debrief["ended_early_h"] == played < scenario.duration_h
+    assert debrief["delta_usd"]["do_nothing"] == 0  # the trainee did nothing either
+    assert f"after {played:g} of {scenario.duration_h:g} h" in to_markdown(debrief)
 
 
 def test_session_server_refuses_a_live_asset():

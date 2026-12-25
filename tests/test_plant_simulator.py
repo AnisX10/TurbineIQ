@@ -30,6 +30,8 @@ from turbineiq.plant.simulator import (
 )
 from turbineiq.twin.ingest import Ingestor, telemetry_rows
 
+MQTT_PORT = int(os.environ.get("TURBINEIQ_MQTT_PORT", 1883))
+
 pytestmark = pytest.mark.filterwarnings("ignore::FutureWarning")
 
 
@@ -318,17 +320,17 @@ def test_end_to_end_simulator_to_timescaledb(offdesign, tmp_path) -> None:
         ingestor = Ingestor(connection, asset)
         listener = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="tiq-test-ingest")
         listener.on_connect = lambda c, *_: attach(c, ingestor)
-        listener.connect("127.0.0.1", 1883)
+        listener.connect("127.0.0.1", MQTT_PORT)
         listener.loop_start()
         time.sleep(0.5)
 
         sim = PlantSimulator(offdesign=offdesign, start=start)
-        plant = connect("127.0.0.1", 1883, "tiq-test-plant")
+        plant = connect("127.0.0.1", MQTT_PORT, "tiq-test-plant")
         truth = tmp_path / "truth.jsonl"
         # One base-load step subscribes the plant to its command topic.
         published = run(sim, plant, steps=1, speed=0, truth_path=truth)
         first_step = sim.time
-        operator = connect("127.0.0.1", 1883, "tiq-test-operator")
+        operator = connect("127.0.0.1", MQTT_PORT, "tiq-test-operator")
         operator.publish(
             command_topic(asset), encode_command("load_setpoint", mw=32), qos=1
         ).wait_for_publish(5)

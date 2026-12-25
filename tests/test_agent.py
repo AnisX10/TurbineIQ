@@ -247,3 +247,25 @@ def test_cloud_failure_falls_back_to_local_answer_without_exposing_secret() -> N
     assert "RuntimeError" in response.warning
     assert "secret token" not in response.warning
     assert response.tool_calls[0].name == "calculate_cycle"
+
+
+def test_cloud_answer_after_the_last_allowed_tool_round_is_returned_as_it_is() -> None:
+    def call(index: int):
+        arguments = {"scenario_id": "baseline", "seed": 42}
+        return SimpleNamespace(
+            output=[tool_call("summarize_synthetic_scenario", arguments, f"call-{index}")],
+            output_text="",
+        )
+
+    settings = CloudLLMSettings(api_key="test")
+    client = FakeClient([call(1), call(2), call(3), text_response("Here is the comparison.")])
+    answered = TurbineAssistant(cloud_settings=settings, client=client).run("?", enable_cloud=True)
+
+    assert answered.answer == "Here is the comparison."
+    assert len(answered.tool_calls) == 3
+
+    client = FakeClient([call(1), call(2), call(3), call(4)])
+    stopped = TurbineAssistant(cloud_settings=settings, client=client).run("?", enable_cloud=True)
+
+    assert stopped.answer.startswith("I stopped after the three-round tool limit.")
+    assert len(stopped.tool_calls) == 3

@@ -184,6 +184,21 @@ def test_health_service_routes_acks_and_rows(plant_model, twin_model) -> None:
     assert after > 5 * before
 
 
+def test_a_restarted_simulator_starts_the_estimate_again(plant_model, twin_model) -> None:
+    service = HealthService(HealthEstimator(offdesign=twin_model))
+    sim = _plant(plant_model)
+    first = json.dumps(sim.step()[0].to_message()).encode()
+    fresh = service.on_telemetry(first)
+    for _ in range(3):
+        service.on_telemetry(json.dumps(sim.step()[0].to_message()).encode())
+    assert service.estimator.ukf.P[0, 0] < fresh.std["compressor_flow_delta"] ** 2
+
+    again = service.on_telemetry(first)  # the same first sample, hours back in simulated time
+    assert service.runs == 2
+    assert again.mean == pytest.approx(fresh.mean) and again.std == pytest.approx(fresh.std)
+    assert service.on_telemetry(first) is None  # delivered twice: ignored
+
+
 def test_health_service_treats_a_filter_trip_as_a_filter_change(twin_model) -> None:
     class _Advisor:
         def __init__(self):
