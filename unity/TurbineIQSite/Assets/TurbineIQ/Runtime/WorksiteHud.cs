@@ -20,6 +20,7 @@ namespace TurbineIQ
         public event Action<int, bool, string> Decision;  // id, approve, decided by
         public event Action<string> ApiChanged;
         public event Action<LinkMode> ModeChanged;
+        public event Action<string> RecordingChanged;
         public event Action<bool, float> SunChanged;      // follow twin clock, fixed hour
         public event Action<bool> TourChanged;
         public event Action<bool> QualityChanged;         // true = high
@@ -84,7 +85,7 @@ namespace TurbineIQ
         Label detailTitle, detailRole, detailStatus, alarmText;
         VisualElement detailDot;
         TextField nameField, apiField;
-        Button modeLive, modeReplay, sunFixed, sunTwin, qualityHigh, qualityBalanced;
+        Button modeLive, modeReplay, recordGrid, recordFouling, sunFixed, sunTwin, qualityHigh, qualityBalanced;
         Slider hourSlider;
         Label hourValue;
         readonly Dictionary<string, (Label value, VisualElement band, VisualElement marker, VisualElement zero, Sparkline spark, Label note)> healthRows =
@@ -375,6 +376,13 @@ namespace TurbineIQ
                 Text(source, "The web version plays a recorded stream of the twin. Live data and approvals run in the Windows app.", "settings-help");
             }
 
+            var recording = Box(card, "settings-row");
+            Text(recording, "Recording", "field-label");
+            var recordSeg = Box(recording, "segmented");
+            recordGrid = MakeButton(recordSeg, "Line outage and wash", () => RecordingChanged?.Invoke(TwinLink.GridRecording), "segment", "first");
+            recordFouling = MakeButton(recordSeg, "Six weeks of fouling", () => RecordingChanged?.Invoke(TwinLink.FoulingRecording), "segment", "last");
+            Text(recording, "The six-week recording has no grid readings, work orders or crews.", "settings-help");
+
             var sun = Box(card, "settings-row");
             var sunHead = Box(sun, "settings-head");
             Text(sunHead, "Sun", "field-label");
@@ -474,7 +482,7 @@ namespace TurbineIQ
 
         // ------------------------------------------------------------------ status
 
-        public void SetLink(LinkStatus status, LinkMode mode, string error)
+        public void SetLink(LinkStatus status, LinkMode mode, string recording, string error)
         {
             replay = mode == LinkMode.Replay;
             string text; string tone;
@@ -490,6 +498,8 @@ namespace TurbineIQ
             linkChip.parent.tooltip = string.IsNullOrEmpty(error) ? "" : error;
             modeLive.EnableInClassList("on", !replay);
             modeReplay.EnableInClassList("on", replay);
+            recordGrid.EnableInClassList("on", recording == TwinLink.GridRecording);
+            recordFouling.EnableInClassList("on", recording == TwinLink.FoulingRecording);
             renderedRecs = ""; // decision buttons depend on the mode
         }
 
