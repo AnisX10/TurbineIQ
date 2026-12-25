@@ -55,8 +55,8 @@ still beat a calendar that faces the same constraints, and what do the constrain
 
 ## Evaluation protocol for RQ2 and RQ3
 
-**Status (23 Dec 2026): tuning finished, everything frozen, test run not started. The protocol was changed on 22 Dec
-after an audit, after the first tuning run. No test seed has been run. See [changes to the protocol](#8-changes-to-the-protocol).**
+**Status (25 Dec 2026): tuning finished, everything frozen, test run launched on 25 Dec. The protocol was changed on
+22 Dec after an audit, after the first tuning run and before any test seed was run. See [changes to the protocol](#8-changes-to-the-protocol).**
 
 Fixed on 2026-12-14, before any tuning or test run. Anything below that changes after a test result has been seen is
 reported as a change, with the reason and both results.
