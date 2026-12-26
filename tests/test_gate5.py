@@ -202,7 +202,7 @@ def test_resume_never_mixes_settings() -> None:
     from turbineiq.validation.gate5 import _same_settings, site_key
 
     args = Namespace(crews=None, grid=None, climate=None, stress=None, rolling_year=False,
-                     planner="auto", planner_horizon_h=None)
+                     planner="auto", planner_horizon_h=None, calendar_hour=0, whole_cycle=False)
     site = SiteProfile(name="a site")
     stored = _result("twin", 1, 0.0)
     assert _same_settings(stored, args, None)
@@ -215,3 +215,81 @@ def test_resume_never_mixes_settings() -> None:
     crewed = Namespace(**{**vars(args), "crews": "day_crew"})
     assert not _same_settings(replace(stored, crews="day_crew", planner=False), crewed, None)
     assert _same_settings(replace(stored, crews="day_crew", planner=True, planner_horizon_h=96.0), crewed, None)
+    # The wash hour matters to calendars only, the wash rule to the twin only.
+    at_eight = Namespace(**{**vars(args), "calendar_hour": 8, "whole_cycle": True})
+    calendar = _result("calendar_30d", 1, 0.0)
+    assert not _same_settings(calendar, at_eight, None)
+    assert _same_settings(replace(calendar, calendar_hour=8), at_eight, None)
+    assert not _same_settings(stored, at_eight, None)
+    assert _same_settings(replace(stored, whole_cycle=True), at_eight, None)
+
+
+def test_drawn_conditions_stay_in_range_and_keep_the_seed_plant() -> None:
+    from turbineiq.validation.gate5 import drawn_conditions
+
+    drawn = [drawn_conditions(seed) for seed in range(301, 401)]
+    assert drawn[0] == drawn_conditions(301) and drawn[0] != drawn[1]
+    for seed, d in enumerate(drawn, start=301):
+        assert 0.5 <= d.fouling_speed <= 2.0 and 0.5 <= d.fouling_depth <= 1.5
+        gas, power = d.economics["fuel_price_per_gj"], d.economics["power_price_per_mwh"]
+        assert 2.85 <= gas <= 8.0 and 12.0 <= power - 11 * gas <= 40.0
+        assert 10_000 <= d.economics["wash_direct_cost"] <= 30_000
+        base, changed = plant_rates("dust_season", seed), plant_rates("dust_season", seed, stress=d)
+        assert changed.dust_season == base.dust_season
+        assert changed.filter_loading_mbar_per_h == base.filter_loading_mbar_per_h
+        assert changed.fouling_time_constant_h == base.fouling_time_constant_h / d.fouling_speed
+    assert 30 <= sum(d.wash_residual == (0.30, 0.50) for d in drawn) <= 70
+
+
+def test_price_aware_calendar_follows_prices_only() -> None:
+    from turbineiq.engineering.offdesign import Ge6b03OffDesign
+    from turbineiq.twin.advisor import Economics
+    from turbineiq.validation.gate5 import price_aware_days
+
+    model = Ge6b03OffDesign()
+    for environment in ("constant", "daily_cycle"):
+        days = {
+            name: price_aware_days(40, environment, Economics(**prices), model)
+            for name, prices in {
+                "same": {},
+                "dear wash": {"wash_direct_cost": 30_000.0},
+                "export": {"fuel_price_per_gj": 8.0, "power_price_per_mwh": 110.0},
+            }.items()
+        }
+        assert days["same"] == 40
+        assert 40 < days["dear wash"] < 40 * 2**0.5 + 1  # downtime does not double with the wash price
+        assert days["export"] < 40
+
+
+def test_calendar_hour_sets_when_washes_start() -> None:
+    from turbineiq.validation.gate5 import run_policy
+
+    noon = run_policy("calendar_2d", "constant", days=5, seed=7, calendar_hour=12)
+    assert noon.calendar_hour == 12
+    assert noon.washes == 2 and noon.wash_days == [2, 4]
+    assert run_policy("calendar_2d", "constant", days=5, seed=7).wash_days == [2, 4]
+
+
+def test_policy_names_are_checked() -> None:
+    import argparse
+
+    import pytest
+
+    from turbineiq.validation.gate5 import _policy
+
+    for name in ("twin", "calendar_40d", "calendar_45d_prices"):
+        assert _policy(name) == name
+    for name in ("calendar_0d", "calendar_45", "twins"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            _policy(name)
+
+
+def test_price_rescaled_calendar_is_no_candidate_interval() -> None:
+    results = [
+        _result(policy, 1, usd)
+        for policy, usd in (("twin", 5.0), ("calendar_30d", 1.0), ("calendar_60d", 2.0), ("calendar_60d_prices", 9.0))
+    ]
+    rows = summarise(results)["constant"]
+    assert rows["best_calendar"] == "calendar_60d"
+    assert set(rows["calendar_means_usd"]) == {"calendar_30d", "calendar_60d"}
+    assert rows["calendar_60d_prices"]["mean_gain_usd"] == -4.0

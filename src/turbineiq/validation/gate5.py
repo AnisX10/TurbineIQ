@@ -76,6 +76,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import statistics
 import sys
 import tempfile
@@ -92,7 +93,7 @@ from turbineiq.plant.field_service import ROSTERS as ROSTER_NAMES
 from turbineiq.plant.field_service import CrewRoster, roster
 from turbineiq.plant.grid import GRID_CALENDARS, grid_calendar
 from turbineiq.plant.sensors import SensorModel
-from turbineiq.plant.simulator import FILTER_TRIP, RUNNING, PlantSimulator
+from turbineiq.plant.simulator import FILTER_TRIP, RUNNING, AmbientProfile, PlantSimulator
 from turbineiq.plant.site_climate import SITE_CLIMATES, site_climate
 from turbineiq.twin.advisor import (
     FILTER,
@@ -145,6 +146,35 @@ STRESS: dict[str, Stress] = {
     ),
     "dear_wash": Stress("a wash costs 30k USD (base 15k)", economics={"wash_direct_cost": 30_000.0}),
 }
+
+
+# ``--stress drawn``: every plant draws its own changed conditions (docs/project/ADAPTIVITY_PROTOCOL.md).
+DRAWN = "drawn"
+GAS_HEAT_RATE_GJ_PER_MWH = 11.0  # the unit's approximate heat rate, to keep a drawn price worth running for
+
+
+def drawn_conditions(seed: int) -> Stress:
+    """This seed's changed conditions. A stream of its own, so the plant behind the seed stays the same."""
+
+    rng = np.random.default_rng([seed, 20261226])
+
+    def between(low: float, high: float) -> float:
+        return float(np.exp(rng.uniform(np.log(low), np.log(high))))
+
+    speed, depth = between(0.5, 2.0), between(0.5, 1.5)
+    residual = (0.08, 0.25) if rng.random() < 0.5 else (0.30, 0.50)
+    gas = between(2.85, 8.0)
+    return Stress(
+        DRAWN,
+        fouling_speed=speed,
+        fouling_depth=depth,
+        wash_residual=residual,
+        economics={
+            "fuel_price_per_gj": gas,
+            "power_price_per_mwh": gas * GAS_HEAT_RATE_GJ_PER_MWH + between(12.0, 40.0),
+            "wash_direct_cost": between(10_000.0, 30_000.0),
+        },
+    )
 
 
 def plant_rates(
@@ -227,6 +257,9 @@ class PolicyResult:
     rolling_year_usd: float | None = None
     # With it, the net margin of the first 365 days alone (the protocol's earlier score).
     first_year_usd: float | None = None
+    # The adaptivity protocol: hour at which a calendar's washes start, and the twin's wash rule.
+    calendar_hour: int = 0
+    whole_cycle: bool = False
 
     @property
     def score_usd(self) -> float:
@@ -259,6 +292,33 @@ def site_key(site: SiteProfile | None) -> str | None:
     return f"{site.name}#{digest[:10]}"
 
 
+def price_aware_days(days: int, environment: str, economics: Economics, model: Ge6b03OffDesign) -> int:
+    """A calendar interval tuned at the default prices, rescaled for these ones.
+
+    Early in a cycle the best interval grows with the square root of a wash's cost over the
+    margin lost to fouling. Only prices change here: the fouling is the nominal one, because
+    an operator without a twin does not know the plant's own.
+    """
+
+    ambient = AmbientProfile()
+    nominal = DegradationRates()
+    fouled = np.array([-nominal.fouling_flow_asymptote, -nominal.fouling_efficiency_asymptote, 0.0])
+    cycling = environment == "daily_cycle"
+    share = len(PART_LOAD_END_HOURS) * STEP_H / 24 if cycling else 0.0
+
+    def cost_over_loss(prices: Economics) -> float:
+        losses = LossModel(model, prices)
+        at = (ambient.annual_mean_c, ambient.pressure_bar)
+        loss = (1 - share) * float(losses.sensitivity(*at).d_margin_d_health @ fouled)
+        if cycling:
+            loss += share * float(losses.sensitivity(*at, PART_LOAD_MW).d_margin_d_health @ fouled)
+        # A calendar on a cycling unit washes in the part-load period.
+        idle = losses.downtime_cost(prices.wash_downtime_h, *at, PART_LOAD_MW if cycling else None)
+        return (prices.wash_direct_cost + idle) / loss
+
+    return max(1, round(days * (cost_over_loss(economics) / cost_over_loss(Economics())) ** 0.5))
+
+
 def run_policy(
     policy: str,
     environment: str,
@@ -272,12 +332,18 @@ def run_policy(
     planner_config: PlannerConfig | None = None,
     climate: str | None = None,
     rolling_year: bool = False,
+    calendar_hour: int = 0,
+    whole_cycle: bool = False,
 ) -> PolicyResult:
     """One run (a year by default) of one policy on this seed's plant.
 
     With a site profile, the calendar policies change the filter at the
     site's own change limit instead of the generic 20 mbar alarm, and the
     advisor uses the site's settings.
+
+    ``calendar_<N>d`` washes every N days, at ``calendar_hour``. ``calendar_<N>d_prices``
+    first rescales N for the prices of the run (``price_aware_days``). ``whole_cycle``
+    turns on the advisor's whole-cycle wash rule.
 
     With ``planner`` "auto" the twin plans its washes (``twin.planner``) whenever crews or
     a grid calendar limit them, "on" always, "off" never. A planned twin does not use the
@@ -316,6 +382,8 @@ def run_policy(
         estimator = HealthEstimator(offdesign=twin_model)
         estimator.begin_baseline(BASELINE_SAMPLES)
         config = None if site is None else site.advisor_config()
+        if whole_cycle:
+            config = replace(config or AdvisorConfig(), wash_whole_cycle=True)
         if use_planner:
             config = replace(config or AdvisorConfig(), wash_low_load_window_h=0.0)
         loss_model = LossModel(twin_model, economics)
@@ -332,14 +400,19 @@ def run_policy(
                 grid=calendar,
             )
     filter_alarm = FILTER_ALARM_MBAR if site is None else site.filter_change_dp_mbar
-    interval_h = int(policy.split("_")[1].rstrip("d")) * 24 if policy != "twin" else None
+    interval_h = None
+    if policy != "twin":
+        interval_d = _interval_days(policy)
+        if policy.endswith(PRICES):
+            interval_d = price_aware_days(interval_d, environment, economics, Ge6b03OffDesign())
+        interval_h = interval_d * 24
 
     margin = energy = fuel = direct = offline = 0.0
     washes = filters = trips = 0
     wash_days: list[int] = []
     net_by_day: list[float] = []
     filter_due = False  # a filter change the crews or the grid refused; asked again each step
-    last_wash_h = 0.0
+    last_wash_h = calendar_hour  # so that every calendar wash starts at this hour
     steps = days * 24 // STEP_H
     tripped = False
     for step in range(steps):
@@ -482,6 +555,8 @@ def run_policy(
         site=site_key(site),
         rolling_year_usd=round(rolling_year_margin(net_by_day), 0) if rolling_year else None,
         first_year_usd=round(net_by_day[364], 0) if rolling_year else None,
+        calendar_hour=calendar_hour if advisor is None else 0,
+        whole_cycle=whole_cycle and advisor is not None,
     )
 
 
@@ -499,7 +574,10 @@ def _worker_init() -> None:
 
 
 def _run(args: tuple) -> PolicyResult:
-    *job, site, stress, crews, grid, planner, climate, horizon_h, rolling_year = args
+    *job, site, stress, crews, grid, planner, climate, horizon_h, rolling_year, calendar_hour, whole_cycle = args
+    drawn = stress == DRAWN
+    if drawn:
+        stress = drawn_conditions(job[-1])
     result = run_policy(
         *job,
         site=site,
@@ -510,8 +588,19 @@ def _run(args: tuple) -> PolicyResult:
         climate=climate,
         planner_config=None if horizon_h is None else PlannerConfig(horizon_h=horizon_h),
         rolling_year=rolling_year,
+        calendar_hour=calendar_hour,
+        whole_cycle=whole_cycle,
     )
-    return replace(result, stress=next((name for name, s in STRESS.items() if s == stress), None))
+    return replace(result, stress=DRAWN if drawn else next((name for name, s in STRESS.items() if s == stress), None))
+
+
+PRICES = "_prices"  # a calendar rescaled for the actual prices
+
+
+def _policy(name: str) -> str:
+    if name != "twin" and not re.fullmatch(rf"calendar_[1-9]\d*d({PRICES})?", name):
+        raise argparse.ArgumentTypeError(f"unknown policy {name!r}: twin, calendar_<N>d or calendar_<N>d{PRICES}")
+    return name
 
 
 def _interval_days(policy: str) -> int:
@@ -546,8 +635,10 @@ def summarise(results: list[PolicyResult]) -> dict:
             ]
             if gains:
                 rows[reference] = _gain_row(gains)
-        if len(calendars) > 1:
-            rows.update(_calendar_ranking(by_key, environment, seeds, calendars))
+        # A price-rescaled calendar has another interval on each plant, so it is no candidate.
+        fixed = [c for c in calendars if not c.endswith(PRICES)]
+        if len(fixed) > 1:
+            rows.update(_calendar_ranking(by_key, environment, seeds, fixed))
         gate = rows.get("calendar_30d")
         rows["verdict"] = "pass" if gate and gate["mean_gain_usd"] > 0 else "FAIL"
         summary[environment] = rows
@@ -662,9 +753,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--stress",
-        choices=sorted(STRESS),
+        choices=[*sorted(STRESS), DRAWN],
         default=None,
-        help="push one simulator assumption up or down (see STRESS)",
+        help="push one simulator assumption up or down (see STRESS), or let every plant draw its own",
     )
     parser.add_argument(
         "--crews",
@@ -687,11 +778,24 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--policies",
         nargs="+",
-        choices=KNOWN_POLICIES,
+        type=_policy,
         default=list(POLICIES),
-        help="policies to run: twin and calendar_<N>d for N in "
+        help="policies to run: twin, calendar_<N>d, calendar_<N>d_prices (rescaled for the run's prices); "
+        "the first protocol's N are "
         + ", ".join(map(str, CALENDAR_INTERVALS_D))
         + " (default: twin, calendar_30d, calendar_60d)",
+    )
+    parser.add_argument(
+        "--calendar-hour",
+        type=int,
+        choices=range(0, 24, STEP_H),
+        default=0,
+        help="hour of the day at which calendar washes start",
+    )
+    parser.add_argument(
+        "--whole-cycle",
+        action="store_true",
+        help="the twin uses the advisor's whole-cycle wash rule",
     )
     parser.add_argument(
         "--planner-horizon-h",
@@ -718,7 +822,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.climate == "generic":
         args.climate = None
     site = SiteProfile.load(args.site) if args.site else None
-    stress = STRESS[args.stress] if args.stress else None
+    stress = DRAWN if args.stress == DRAWN else STRESS[args.stress] if args.stress else None
     args.out.mkdir(parents=True, exist_ok=True)
     log = args.out / "runs.jsonl"
 
@@ -742,7 +846,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.climate is not None:
         print(f"site climate: {args.climate}", flush=True)
     if stress is not None:
-        print(f"stress: {args.stress}: {stress.description}", flush=True)
+        what = "every plant draws its own conditions" if stress == DRAWN else stress.description
+        print(f"stress: {args.stress}: {what}", flush=True)
     jobs = [job for job in every if job not in done]
     print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers, initializer=_worker_init) as pool:
@@ -759,6 +864,8 @@ def main(argv: list[str] | None = None) -> None:
                     args.climate,
                     args.planner_horizon_h,
                     args.rolling_year,
+                    args.calendar_hour,
+                    args.whole_cycle,
                 ),
             )
             for job in jobs
@@ -821,6 +928,11 @@ def _same_settings(result: PolicyResult, args, site: SiteProfile | None) -> bool
         and result.site == site_key(site)
         and (result.rolling_year_usd is not None) == args.rolling_year
         and _planner_matches(result, args)
+        and (
+            result.whole_cycle == args.whole_cycle
+            if result.policy == "twin"
+            else result.calendar_hour == args.calendar_hour
+        )
     )
 
 
