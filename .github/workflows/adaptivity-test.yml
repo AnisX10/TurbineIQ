@@ -31,7 +31,7 @@ defaults:
 env:
   OUT: docs/validation/research/adaptivity-test
   TUNING: docs/validation/research/adaptivity-tuning
-  DEV: docs/validation/research/adaptivity-dev
+  DEV: docs/validation/research/adaptivity-rule
 
 jobs:
   plan:
@@ -55,7 +55,7 @@ jobs:
       - name: Refuse if anything changed since the tuning or the wash rule decision
         run: |
           for file in "$TUNING/ENV.txt" "$TUNING/tuning.json" "$TUNING/runs.jsonl" \
-                      "$DEV/ENV.txt" "$DEV/devcheck.json" "$DEV/runs.jsonl"; do
+                      "$DEV/ENV.txt" "$DEV/rulecheck.json" "$DEV/runs.jsonl"; do
             test -f "$file" || { echo "missing: $file"; exit 1; }
           done
           tuned=$(sed -n 's/^commit: //p' "$TUNING/ENV.txt")
@@ -65,10 +65,10 @@ jobs:
           same "$tuned" src pyproject.toml docs/validation/gate5-site/site.json \
             docs/validation/research/adaptivity-constraints.txt .github/adaptivity-claim.sh \
             .github/workflows/adaptivity-test.yml "$DEV"
-          # The plant and the twin that the wash rule was chosen with.
-          same "$decided" src/turbineiq/plant src/turbineiq/twin src/turbineiq/engineering docs/validation/gate5-site/site.json
-          # Gate 5 changed once since then, for --quiet and score_at only, which was reviewed.
-          same 0a01123d90f5f01bbea69dd1db4a3ded7c7564e6 src/turbineiq/validation/gate5.py
+          # What the wash rule was chosen with.
+          same "$decided" src/turbineiq/plant src/turbineiq/twin src/turbineiq/engineering \
+            src/turbineiq/validation/gate5.py docs/validation/gate5-site/site.json \
+            docs/validation/research/adaptivity-constraints.txt
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -79,7 +79,7 @@ jobs:
         run: |
           # Assign first: a failure inside echo "$(...)" would be hidden.
           options=(plan test --tuning "$TUNING/tuning.json" --tuning-runs "$TUNING/runs.jsonl"
-            --devcheck "$DEV/devcheck.json" --devcheck-runs "$DEV/runs.jsonl")
+            --rulecheck "$DEV/rulecheck.json" --rulecheck-runs "$DEV/runs.jsonl")
           matrix=$(python -W ignore -m turbineiq.validation.adaptivity "${options[@]}")
           expected=$(python -W ignore -m turbineiq.validation.adaptivity "${options[@]}" --count)
           { echo "matrix=$matrix"; echo "expected=$expected"; } >> "$GITHUB_OUTPUT"
@@ -157,7 +157,7 @@ jobs:
       - name: Read the runs and commit the results
         run: |
           python -W ignore -m turbineiq.validation.adaptivity report "$OUT/runs.jsonl" --tuning "$TUNING/tuning.json" \
-            --tuning-runs "$TUNING/runs.jsonl" --devcheck "$DEV/devcheck.json" --out "$OUT"
+            --tuning-runs "$TUNING/runs.jsonl" --rulecheck "$DEV/rulecheck.json" --out "$OUT"
           {
             echo "Adaptivity test run"
             echo "commit: $GITHUB_SHA"

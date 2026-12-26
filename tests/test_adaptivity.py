@@ -12,6 +12,7 @@ from turbineiq.validation.adaptivity import (
     DEV_SEEDS,
     DRAWN_TUNING_SEEDS,
     NOMINAL_TUNING_SEEDS,
+    RULE_SEEDS,
     SITE_KEY,
     TEST_SEEDS,
     WASH_HOUR,
@@ -19,9 +20,11 @@ from turbineiq.validation.adaptivity import (
     choose,
     devcheck,
     outcome,
+    plan_rule,
     plan_test,
     plan_tuning,
     report,
+    rulecheck,
     sign,
     updated_calendar,
     verdict,
@@ -128,9 +131,46 @@ def test_dev_check_refuses_missing_or_mixed_runs() -> None:
         devcheck([*runs, _twin("constant", 3001, 0.0, None, True)])
 
 
+def _rule_runs(gain=lambda c, e, s: 1000.0 + s % 3) -> list[PolicyResult]:
+    """Exactly the planned runs of the last check; the new rule earns ``gain`` more."""
+
+    runs = []
+    for job in plan_rule():
+        stress, new = job["stress"] or None, bool(job["twin_flags"])
+        for policy in job["policies"].split():
+            for s in range(job["first_seed"], job["first_seed"] + job["seeds"]):
+                e = job["environment"]
+                if policy == "twin":
+                    more = gain(stress, e, s) if new and e != "daily_cycle" else 0.0
+                    runs.append(_twin(e, s, more, stress, new))
+                else:
+                    runs.append(_calendar(policy, e, s, stress))
+    return runs
+
+
+def test_rule_check() -> None:
+    runs = _rule_runs()
+    assert sum(r.policy == "twin" for r in runs) == 192 and len(runs) == 192 + 480
+    assert {r.seed for r in runs} == set(RULE_SEEDS)
+    assert rulecheck(runs)["go"] is True
+    # Nominal conditions: a positive mean is not enough, it has to be clear.
+    assert not rulecheck(_rule_runs(lambda c, e, s: 1000.0 if c or s == 411 else 0.0))["go"]
+    # Drawn conditions: the mean has to be positive.
+    assert not rulecheck(_rule_runs(lambda c, e, s: -1000.0 * (s % 2) if c else 1000.0 + s % 3))["go"]
+    # One pattern clearly below zero stops it, whatever the mean.
+    assert not rulecheck(_rule_runs(lambda c, e, s: 9000.0 if e == "constant" else -100.0 - s % 3))["go"]
+    # A cycling plant that washed on another day: the unit was not recognised as cycling.
+    i = next(i for i, r in enumerate(runs) if r.environment == "daily_cycle" and r.whole_cycle)
+    changed = rulecheck([*runs[:i], replace(runs[i], wash_days=[40]), *runs[i + 1:]])
+    assert not changed["cycling_unchanged"] and not changed["go"]
+    for bad, match in ((runs[1:], "missing"), ([*runs, runs[0]], "twice"), (runs[:-1], "missing")):
+        with pytest.raises(ValueError, match=match):
+            rulecheck(bad)
+
+
 def test_inputs_are_checked_before_the_test_starts() -> None:
-    tuning, dev = _tuning(), _dev(lambda c, e: 100.0)
-    chosen, decided = choose(tuning), json.loads(json.dumps(devcheck(dev)))
+    tuning, dev = _tuning(), _rule_runs()
+    chosen, decided = choose(tuning), json.loads(json.dumps(rulecheck(dev)))
     assert check_inputs(chosen, tuning, decided, dev) is True
     with pytest.raises(ValueError, match="frozen calendars"):
         check_inputs({**chosen, "constant": chosen["daily_cycle"] | {"robust": {}}}, tuning, decided, dev)
@@ -214,11 +254,11 @@ def test_report_end_to_end(tmp_path) -> None:
     # The same through the command line, from files.
     for name, rows in (("runs", runs), ("tuning-runs", tuning)):
         (tmp_path / f"{name}.jsonl").write_text("".join(json.dumps(asdict(r)) + "\n" for r in rows))
-    (tmp_path / "devcheck.json").write_text('{"go": true}')
+    (tmp_path / "rulecheck.json").write_text('{"go": true}')
     adaptivity.main(["choose", str(tmp_path / "tuning-runs.jsonl"), "--out", str(tmp_path / "tuning.json")])
     adaptivity.main(["report", str(tmp_path / "runs.jsonl"), "--tuning", str(tmp_path / "tuning.json"),
                      "--tuning-runs", str(tmp_path / "tuning-runs.jsonl"),
-                     "--devcheck", str(tmp_path / "devcheck.json"), "--out", str(tmp_path / "out")])
+                     "--rulecheck", str(tmp_path / "rulecheck.json"), "--out", str(tmp_path / "out")])
     assert json.loads((tmp_path / "out" / "decisions.json").read_text()) == json.loads(json.dumps(decision))
     assert "not an estimate for a real plant" in (tmp_path / "out" / "decisions.txt").read_text()
 

@@ -30,7 +30,7 @@ defaults:
 
 env:
   OUT: docs/validation/research/adaptivity-tuning
-  DEV: docs/validation/research/adaptivity-dev
+  DEV: docs/validation/research/adaptivity-rule
 
 jobs:
   plan:
@@ -54,7 +54,7 @@ jobs:
       - name: Refuse before the wash rule is decided
         run: |
           # The test compares these with the tuning commit, so they have to be there first.
-          for file in "$DEV/ENV.txt" "$DEV/devcheck.json" "$DEV/runs.jsonl"; do
+          for file in "$DEV/ENV.txt" "$DEV/rulecheck.json" "$DEV/runs.jsonl"; do
             test -f "$file" || { echo "missing: $file"; exit 1; }
           done
       - uses: actions/setup-python@v5

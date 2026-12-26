@@ -249,6 +249,10 @@ plants over two years with a rule fixed beforehand, is in the
 dust season, but lost 2.9k USD a year (−4.7k to −1.0k) under daily cycling at nominal conditions, where it washed about
 six times a year instead of five. The surrogate had shown no loss there.
 
+*Since then the rule applies at steady load only.* A unit that ran at part load for 8 h or more of the last week, by
+its measured load, keeps the plain rule. This version is still off by default and gets
+[one last check](../project/ADAPTIVITY_PROTOCOL.md#the-last-round).
+
 ## Also changed
 
 * **Filter loading** follows a depth-then-cake curve with no cap: about 20 mbar after 2,500 fired hours,

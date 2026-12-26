@@ -1,6 +1,7 @@
 # Protocol draft: a twin on plants its calendar was not tuned for
 
-**Status (26 Dec 2026): draft, revised after two reviews. The new wash rule did not pass its check. No test seed (3001 to 3060) and none of 1101 to 1130 has been
+**Status (26 Dec 2026): draft, revised after two reviews. The new wash rule did not pass its first check; a last round with a
+narrower rule is [described below](#the-last-round). No test seed (3001 to 3060) and none of 1101 to 1130 has been
 run in the simulator. Seeds 1001 to 1010 were used to tune the first run's calendars and are rerun here with new
 intervals and wash hours. The run needs the author's go-ahead.** The first test run stays in the thesis whatever
 happens here ([results](../validation/research/RESULTS.md)): RQ2 and RQ3 were inconclusive against a well-tuned
@@ -86,13 +87,59 @@ minus old, thousand USD a year, ten plants, 95 % t interval:
 | Drawn conditions | +10.9 (−2.5 to +24.4) | +15.1 (−2.9 to +33.2) | −1.1 (−8.0 to +5.8) | +8.3 |
 
 Both means are positive, but daily cycling under nominal conditions is clearly below zero, and the rule allows no such
-case. As the protocol stands, the old settings run in the test.
+case. As written above, the old settings would now run in the test. That fallback was dropped the same day, as follows.
+
+### The last round
+
+**What changed and why (26 Dec 2026, committed before any run below).** The author chose one more development round
+instead of the fallback. No tuning or test seed of this protocol has been simulated, so the test itself stays clean, but
+this does break a commitment made beforehand. The thesis has to say so, with the no-go result above. The reason: with
+the old settings, support against calendar B is uncertain ([forecast](#what-to-expect)). The idea for the narrower rule
+came from seeing the results on seeds 401 to 410, so those seeds cannot confirm it.
+
+**The split rule.** The new whole-cycle rule and the planner's choice of hour at steady load; the old settings when the
+unit cycles.
+
+* The advisor decides from the **load it measures**, never from the name of the load pattern. The unit counts as
+  cycling if at least 8 h of the last 168 h were at part load (inlet guide vanes closed by more than 0.5°), counted as
+  the share of its readings.
+* **Mixed operation counts as cycling**, so one night shift a week already means the old settings. A single odd reading
+  does not. A unit that stops cycling changes rule about a week later, without losing its records.
+* The flags stay `--whole-cycle --planner on`. The runs on seeds 401 to 410 used the unsplit rule under the same
+  flags, at commit 338fc2b.
+
+**The check** (`adaptivity-rule.yml`): development seeds 411 to 430, which nothing has used before, half with poor
+washes, two years each.
+
+| Runs | Purpose |
+|---|---|
+| Split rule and old settings, `constant` and `dust_season`, nominal and drawn, 20 plants: 160 twin | The decision |
+| Both on `daily_cycle`, 4 plants, nominal and drawn: 16 twin | That a cycling unit is recognised and left alone |
+| Old settings on `daily_cycle`, drawn, the other 16 plants, and all eight calendars under drawn conditions: 16 twin, 480 calendar | The forecast |
+
+*Go* needs all of these. Daily cycling is left out of the gains, because there the split rule is the old one by design:
+
+* nominal conditions: the gain over the old settings, averaged over the two steady patterns plant by plant, is above
+  zero (both 95 % intervals);
+* drawn conditions: the same average is positive. It is not asked to be clear, because the spread between plants is
+  several times larger there;
+* none of the four cases is below zero;
+* on `daily_cycle`, both twins wash on the same days and score the same to the dollar.
+
+**If it fails, the old settings run in the test, or there is no test. This is the last development round:** no other
+rule is tried before the test, whatever the result.
+
+**The forecast.** The same runs give the twin against calendars A and B on 20 plants under drawn conditions, with the
+full simulator on both sides. A and B are picked with the reduced model, because the real choice needs the tuning runs.
+It has no pass mark, but the launch question to the author must show it. If the mean gain over B is not positive in at
+least two of the three load patterns, the recommendation will be not to run the test. Even after a go, support is
+uncertain.
 
 ## Seeds
 
 | Set | Seeds | Use |
 |---|---|---|
-| Development | 7, 51, 101 to 108, 301 to 330, 401 to 410 | Designing and choosing the wash rule |
+| Development | 7, 51, 101 to 108, 301 to 330, 401 to 410, 411 to 430 | Designing and choosing the wash rule |
 | Tuning, nominal | 1001 to 1010 | Calendars A and B |
 | Tuning, drawn conditions | 1101 to 1130 | Robust calendar |
 | Test | 3001 to 3060 | Run once, with drawn and with nominal conditions |
@@ -145,9 +192,9 @@ The rules of [section 7](RESEARCH_ROADMAP.md#7-compute-and-conduct) of the first
 * **Order:** first the wash rule results are committed, then the tuning runs, then its calendars are committed, then the
   test runs. The tuning refuses to start without the wash rule results. The test refuses to start if the code, the
   package versions, the site profile or the workflow itself changed since the tuning, or if the plant, the advisor or the
-  gate 5 harness changed since the wash rule was chosen (one reviewed change to the harness aside, for quiet logs).
-* **Once:** starting the tuning or the test pushes a `STARTED.txt` to the branch. After that, neither a rerun of the whole workflow nor
-  a new push can start it again. Both run on the working branch only.
+  gate 5 harness changed since the last round.
+* **Once:** starting the last round, the tuning or the test pushes a `STARTED.txt` to the branch. After that, neither a rerun of the whole workflow nor
+  a new push can start it again. All run on the working branch only.
 * **A start that never ran:** if the plan job failed after claiming and no run job ever started, `STARTED.txt` may be
   removed, in a commit that links that workflow run.
 * **No early look:** job logs show counts only, no money. The jobs' files can be downloaded from GitHub, so this part
@@ -195,25 +242,27 @@ give a half-width of about 4k to 6k. The full twin will do worse than this model
 
 | Step | Workflow | Runs (two years each) | Writes |
 |---|---|---|---|
-| Wash rule | `adaptivity-dev.yml` | 120 twin | `docs/validation/research/adaptivity-dev/` |
+| Wash rule, first check | done, workflow removed | 120 twin | `docs/validation/research/adaptivity-dev/` |
+| Wash rule, last round | `adaptivity-rule.yml` | 192 twin, 480 calendar | `adaptivity-rule/`, with `rulecheck.json` |
 | Tuning | `adaptivity-tuning.yml` | 960 calendar | `adaptivity-tuning/`, with `tuning.json` |
 | Test | `adaptivity-test.yml` | 360 twin, 1,620 calendar | `adaptivity-test/`, with `decisions.json` |
 
-About 1,450 core-hours for tuning and test at the first run's cost per simulated year, and 150 for the wash rule.
+About 1,450 core-hours for tuning and test at the first run's cost per simulated year, 150 for the
+first wash rule check and about 430 for the last round.
 
 `python -m turbineiq.validation.adaptivity` plans the jobs, picks the calendars and applies the decision rules. The
 report refuses to give a verdict if a run is missing, doubled or does not belong, or if its length, score, site,
 conditions, prices, wash hour, wash rule or look-ahead (96 h) is not the one written here. The frozen calendars, every
 plant's calendar B and the wash rule decision are recomputed from their committed runs before the first test job starts.
-Tuning and test use fixed [package versions](../validation/research/adaptivity-constraints.txt); the wash rule check
-did not.
+The last round, tuning and test use fixed [package versions](../validation/research/adaptivity-constraints.txt); the first
+wash rule check did not.
 
 The longest calendar job of the first run took 283 minutes for 30 two-year runs on GitHub's runners. Here a calendar job
 holds 20, so about 190 minutes against a limit of 350.
 
 ## Before the run
 
-1. The development check above, and its go or no-go. Done: no go.
+1. The development check above, and its go or no-go. Done: no go. Then the last round.
 2. A review of the workflows and the report. Done.
 3. The author's go-ahead. Then the settings and ranges are frozen in a commit, the tuning runs, its calendars are
    committed, and the test runs once.

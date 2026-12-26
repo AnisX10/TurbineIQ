@@ -388,7 +388,7 @@ def run_policy(
         config = None if site is None else site.advisor_config()
         if whole_cycle:
             config = replace(config or AdvisorConfig(), wash_whole_cycle=True)
-        if use_planner:
+        if use_planner and (constrained or not whole_cycle):
             config = replace(config or AdvisorConfig(), wash_low_load_window_h=0.0)
         loss_model = LossModel(twin_model, economics)
         advisor = MaintenanceAdvisor(loss_model, config)
@@ -471,7 +471,9 @@ def run_policy(
             if wash_planner is not None:
                 wash_planner.observe(sim.time, telemetry.status, telemetry.tags)
             for rec in recommendations:
-                if wash_planner is not None and rec.kind == WASH:
+                # Free of limits, a cycling unit keeps the plain rule and its low-load hold.
+                own_timing = whole_cycle and advisor.cycling and not constrained
+                if wash_planner is not None and rec.kind == WASH and not own_timing:
                     wash_due = sim.time  # approved; the planner picks the slot
                     continue
                 # Harness approval (see module docstring); applied next step.
