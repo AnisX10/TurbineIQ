@@ -321,14 +321,14 @@ namespace TurbineIQ
             AddTag(mast, latest, "AMB_P", 3, "bar a");
 
             // Green means fine now, so without a reading or a live link an asset goes grey. A watch or alert from the
-            // last readings stays.
+            // last readings stays, and the status says that it is old.
             foreach (var view in views.Values)
             {
-                if (view.Tone == Tone.Watch || view.Tone == Tone.Alert) continue;
-                if (!streamOpen) view.Tone = Tone.Unknown;
-                if (latest != null || view.Id == ControlRoom) continue;
-                view.Tone = Tone.Unknown;
-                view.Status = "No reading yet";
+                bool equipment = view.Id != ControlRoom, warning = view.Tone == Tone.Watch || view.Tone == Tone.Alert;
+                if (!warning && (!streamOpen || (latest == null && equipment))) view.Tone = Tone.Unknown;
+                if (!equipment) continue;
+                if (latest == null && !warning) view.Status = "No reading yet";
+                else if (latest != null && !streamOpen) view.Status += " at the last reading";
             }
             return views;
         }
