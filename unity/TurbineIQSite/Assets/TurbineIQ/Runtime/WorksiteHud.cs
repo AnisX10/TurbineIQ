@@ -715,6 +715,7 @@ namespace TurbineIQ
             trainingNotices = Box(trainingPanel, "training-notices");
             trainingAdvice = Box(trainingPanel, "training-notices");
             trainingPending = Text(trainingPanel, "Session ended. Computing the debrief…", "faint");
+            trainingPending.style.whiteSpace = WhiteSpace.Normal;
             trainingDebrief = Box(trainingPanel, "training-debrief");
             trainingPanel.style.display = DisplayStyle.None;
         }
@@ -1444,8 +1445,12 @@ namespace TurbineIQ
             detailTitle.text = "Onshore worksite";
             detailRole.text = "Single-shaft gas turbine plant in a hot inland desert (simulated). Click any equipment, a label or a row on the left to inspect it.";
             int watch = views.Values.Count(v => v.Tone == Tone.Watch), alert = views.Values.Count(v => v.Tone == Tone.Alert);
-            detailStatus.text = alert > 0 ? $"{alert} asset(s) in the alert band" : watch > 0 ? $"{watch} asset(s) in the watch band" : "All assets within display band";
-            SetDotTone(detailDot, alert > 0 ? Tone.Alert : watch > 0 ? Tone.Watch : Tone.Nominal);
+            // With live readings some equipment is always nominal; with none, all of it is grey (SiteModel.Evaluate).
+            bool live = views.Values.Any(v => v.Tone == Tone.Nominal && v.Id != SiteModel.ControlRoom);
+            string when = live ? "" : " at the last reading";
+            detailStatus.text = alert > 0 ? $"{alert} asset(s) in the alert band{when}" : watch > 0 ? $"{watch} asset(s) in the watch band{when}"
+                : live ? "All assets within display band" : "No live data";
+            SetDotTone(detailDot, alert > 0 ? Tone.Alert : watch > 0 ? Tone.Watch : live ? Tone.Nominal : Tone.Unknown);
         }
 
         // ------------------------------------------------------------------ toasts

@@ -49,6 +49,13 @@ describe('siteAssets', () => {
     expect(tripped.find((asset) => asset.id === 'generator')?.status).toBe('Not running (offline wash)')
     expect(siteAssets(null, null, false).find((asset) => asset.id === 'generator')?.values).toEqual([])
   })
+
+  it('claims nothing about an asset before the first sample', () => {
+    const empty = siteAssets(null, null, false)
+    const equipment = empty.filter((asset) => asset.id !== 'control_room')
+    expect(new Set(equipment.map((asset) => asset.status))).toEqual(new Set(['No reading yet']))
+    expect(empty.find((asset) => asset.id === 'control_room')?.status).toBe('No live data')
+  })
 })
 
 describe('sunState', () => {

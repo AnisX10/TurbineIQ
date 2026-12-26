@@ -100,6 +100,8 @@ describe('liveComponents', () => {
     const parts = liveComponents(null, null)
     expect(parts.every((part) => part.status === 'nominal')).toBe(true)
     expect(parts.find((part) => part.component_id === 'compressor')?.metrics).toEqual([])
+    const label = (id: string) => parts.find((part) => part.component_id === id)?.status_label
+    expect([label('inlet'), label('compressor'), label('turbine')]).toEqual(['No reading yet', 'Not estimated yet', 'Not estimated yet'])
   })
 })
 

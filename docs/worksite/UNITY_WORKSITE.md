@@ -25,6 +25,8 @@ gas turbine plant: proportions are class estimates from public photos, not a sit
 
 The tone rules are the same as the web page (`frontend/src/features/site/siteLayout.ts`), ported in
 `Runtime/SiteModel.cs`. They are display bands only; the maintenance advisor decides on cost.
+Green means fine now: with no reading, or when the live link is lost, an asset goes grey. A watch or alert from the last
+readings stays.
 
 ## How it is made
 

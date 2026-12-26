@@ -295,6 +295,8 @@ Slider { margin: 4px 0 0 0; }
 .training-debrief { margin-top: 10px; }
 .training-verdict { -unity-font-style: bold; font-size: 14px; white-space: normal; margin-bottom: 4px; }
 .debrief-row { margin-top: 4px; }
+.debrief-row .kv-label { flex-shrink: 0; margin-right: 8px; }
+.debrief-row .kv-value { flex-shrink: 1; white-space: normal; -unity-text-align: upper-right; }
 .debrief-row.mine .kv-label { color: rgb(160, 205, 255); }
 
 /* ---------- grid event banner (between the KPI tiles and the right column) ---------- */

@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace TurbineIQ
 {
-    /// <summary>Unknown: this stream has no reading for it.</summary>
+    /// <summary>Unknown: this stream has no reading for it, or its readings are no longer live.</summary>
     public enum Tone { Nominal, Watch, Alert, Unknown }
 
     public readonly struct SiteValue
@@ -320,6 +320,16 @@ namespace TurbineIQ
             AddTag(mast, latest, "AMB_T", 1, "°C");
             AddTag(mast, latest, "AMB_P", 3, "bar a");
 
+            // Green means fine now, so without a reading or a live link an asset goes grey. A watch or alert from the
+            // last readings stays.
+            foreach (var view in views.Values)
+            {
+                if (view.Tone == Tone.Watch || view.Tone == Tone.Alert) continue;
+                if (!streamOpen) view.Tone = Tone.Unknown;
+                if (latest != null || view.Id == ControlRoom) continue;
+                view.Tone = Tone.Unknown;
+                view.Status = "No reading yet";
+            }
             return views;
         }
     }
