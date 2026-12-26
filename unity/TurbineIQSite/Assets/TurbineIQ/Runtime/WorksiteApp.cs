@@ -468,7 +468,7 @@ namespace TurbineIQ
                 lastRender = Time.unscaledTime;
                 bool open = link.Status == LinkStatus.Replaying || (link.Status == LinkStatus.Open && link.State.BusConnected);
                 views = SiteModel.Evaluate(link.State, open);
-                hud.Render(link.State, views);
+                hud.Render(link.State, views, open);
                 binder.SetTones(views);
                 var latest = link.State.Latest;
                 if (plume != null) plume.Drive(SiteModel.IsRunning(latest), latest?.Tag("TTXM"));

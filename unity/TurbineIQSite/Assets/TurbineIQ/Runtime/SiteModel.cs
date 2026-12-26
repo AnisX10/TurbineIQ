@@ -326,9 +326,8 @@ namespace TurbineIQ
             {
                 bool equipment = view.Id != ControlRoom, warning = view.Tone == Tone.Watch || view.Tone == Tone.Alert;
                 if (!warning && (!streamOpen || (latest == null && equipment))) view.Tone = Tone.Unknown;
-                if (!equipment) continue;
-                if (latest == null && !warning) view.Status = "No reading yet";
-                else if (latest != null && !streamOpen) view.Status += " at the last reading";
+                if (latest == null && !warning && equipment) view.Status = "No reading yet";
+                else if (latest != null && !streamOpen && (warning || equipment)) view.Status += " at the last reading";
             }
             return views;
         }
