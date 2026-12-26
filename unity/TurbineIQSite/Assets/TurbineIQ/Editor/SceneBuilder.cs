@@ -27,7 +27,8 @@ namespace TurbineIQ.EditorTools
         const string FilterHousePath = Root + "/Models/filter_house.glb";
         const string SkidPath = Root + "/Models/fuel_gas_skid.glb";
         const string GeneratorPath = Root + "/Models/generator.glb";
-        const string ScenePath = Root + "/Scenes/Worksite.unity";
+        const string SwitchyardPath = Root + "/Models/switchyard.glb";
+        internal const string ScenePath = Root + "/Scenes/Worksite.unity";
 
         [MenuItem("TurbineIQ/2. Build worksite scene", priority = 2)]
         public static void Build()
@@ -350,6 +351,48 @@ namespace TurbineIQ.EditorTools
             return building.transform;
         }
 
+        /// <summary>
+        /// Phase 9c: the work order board on the control room's south wall, behind the desk. A framed 2.6 x 1.3 m screen;
+        /// ControlRoomScreens draws its page. Room measures from models/export_control_room_unity.py (Blender x, y, z is
+        /// Unity -x, z, -y): the wall lining's face is at Blender y -18.26, between the partition and the door.
+        /// </summary>
+        static void AddOrdersBoard(Transform building)
+        {
+            var centre = new Vector3(20.6f, 2.15f, 18.19f);
+            var frame = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            frame.name = "cr_orders_frame";
+            frame.transform.SetPositionAndRotation(centre + Vector3.forward * 0.035f, Quaternion.identity);
+            frame.transform.localScale = new Vector3(2.7f, 1.4f, 0.06f);
+            var bezel = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "OrdersBezel" };
+            bezel.SetColor("_BaseColor", new Color(0.06f, 0.06f, 0.07f));
+            bezel.SetFloat("_Smoothness", 0.5f);
+            frame.GetComponent<MeshRenderer>().sharedMaterial = Replace(bezel, SettingsDir + "/OrdersBezel.mat");
+            frame.transform.SetParent(building, true);
+            // A quad is seen from its -z side, which is into the room here.
+            var screen = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            screen.name = ControlRoomScreens.OrdersNode;
+            screen.transform.SetPositionAndRotation(centre, Quaternion.identity);
+            screen.transform.localScale = new Vector3(2.6f, 1.3f, 1f);
+            screen.transform.SetParent(building, true);
+        }
+
+        /// <summary>
+        /// Phase 8c: the switchyard, the generator breaker and the outgoing line, which worksite.glb doesn't have. The
+        /// model's roots are named by asset id, so the twin binds to them like any other worksite asset.
+        /// </summary>
+        static void PlaceSwitchyard(Transform worksite)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(SwitchyardPath);
+            if (model == null)
+            {
+                Debug.LogWarning($"TurbineIQ: {SwitchyardPath} is missing; the site ends at the step-up transformer.");
+                return;
+            }
+            var yard = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            yard.name = "switchyard_model"; // not an asset id: "switchyard" is a node inside it
+            yard.transform.SetParent(worksite, false);
+        }
+
         static Material GlassMaterial()
         {
             var material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = "ControlRoomGlass" };
@@ -404,6 +447,7 @@ namespace TurbineIQ.EditorTools
             // Worksite model, with picking colliders baked at edit time (imported meshes may not be readable in the player).
             var worksite = (GameObject)PrefabUtility.InstantiatePrefab(model);
             worksite.name = "worksite";
+            PlaceSwitchyard(worksite.transform); // before the loops below, so it gets its colliders and shadows with the rest
             foreach (var id in SiteModel.Order.Concat(new[] { "yard" }))
             {
                 var node = FindDeep(worksite.transform, id);
@@ -422,6 +466,7 @@ namespace TurbineIQ.EditorTools
             }
             TerrainMaterial(worksite.transform);
             var controlRoomBuilding = PlaceControlRoom(worksite.transform);
+            if (controlRoomBuilding != null) AddOrdersBoard(controlRoomBuilding);
             var packageBuilding = PlacePackage(worksite.transform);
             var filterHouseBuilding = PlaceFilterHouse(worksite.transform);
             // Phases 5 and 6: the detailed fuel gas skid and generator (with the load gear and its turning coupling).

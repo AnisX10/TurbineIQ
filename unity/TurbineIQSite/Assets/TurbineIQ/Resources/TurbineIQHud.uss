@@ -72,7 +72,7 @@
 .spark { height: 26px; margin-top: 4px; }
 
 /* ---------- left: asset list ---------- */
-.assets { margin-top: 10px; width: 248px; padding: 12px 8px 8px 8px; }
+.assets { margin-top: 10px; width: 272px; padding: 12px 8px 8px 8px; }
 .assets .panel-title { margin-left: 8px; }
 .asset-row {
     flex-direction: row; align-items: center; height: 34px; padding: 0 8px; border-radius: 8px;
@@ -80,13 +80,14 @@
 }
 .asset-row:hover { background-color: rgba(255, 255, 255, 0.06); }
 .asset-row.selected { background-color: rgba(51, 140, 237, 0.22); }
-.asset-dot { width: 8px; height: 8px; border-radius: 4px; margin-right: 10px; background-color: var(--ok); }
-.asset-name { flex-grow: 1; font-size: 13px; }
-.asset-status { font-size: 11px; color: var(--muted); }
+.asset-dot { width: 8px; height: 8px; flex-shrink: 0; border-radius: 4px; margin-right: 10px; background-color: var(--ok); }
+.asset-name { flex-grow: 1; flex-shrink: 0; font-size: 13px; }
+.asset-status { flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--muted); }
 
 .tone-ok { background-color: var(--ok); }
 .tone-watch { background-color: var(--watch); }
 .tone-alert { background-color: var(--alert); }
+.tone-unknown { background-color: var(--faint); }
 .text-ok { color: var(--ok); }
 .text-watch { color: var(--watch); }
 .text-alert { color: var(--alert); }
@@ -189,6 +190,10 @@ TextField > .unity-text-field__input, .unity-base-text-field__input {
 .pin.behind { opacity: 0.5; }
 .pin.hidden { opacity: 0; }
 .pin-dot { width: 8px; height: 8px; border-radius: 4px; margin-right: 7px; background-color: var(--ok); }
+/* Later rules win at equal weight, so the dot's own colour above would hide the tone. */
+.pin-dot.tone-watch { background-color: var(--watch); }
+.pin-dot.tone-alert { background-color: var(--alert); }
+.pin-dot.tone-unknown { background-color: var(--faint); }
 .pin-text { font-size: 12px; -unity-font-style: bold; }
 .pin-value { font-size: 12px; color: rgb(190, 205, 222); margin-left: 7px; }
 .pin.selected .pin-value { color: rgb(225, 238, 252); }
@@ -291,3 +296,16 @@ Slider { margin: 4px 0 0 0; }
 .training-verdict { -unity-font-style: bold; font-size: 14px; white-space: normal; margin-bottom: 4px; }
 .debrief-row { margin-top: 4px; }
 .debrief-row.mine .kv-label { color: rgb(160, 205, 255); }
+
+/* ---------- grid event banner (between the KPI tiles and the right column) ---------- */
+.grid-banner { position: absolute; left: 772px; right: 402px; top: 74px; min-width: 260px; padding: 10px 14px; border-color: rgba(240, 180, 41, 0.75); border-left-width: 4px; }
+.grid-banner.trip { border-color: rgba(239, 83, 80, 0.85); }
+.grid-banner-title { -unity-font-style: bold; font-size: 14px; white-space: normal; color: rgb(250, 208, 110); }
+.grid-banner.trip .grid-banner-title { color: rgb(255, 150, 146); }
+.grid-banner-text { white-space: normal; margin-top: 3px; }
+
+/* ---------- work orders and crews ---------- */
+.orders .kv-value { flex-shrink: 1; white-space: normal; -unity-text-align: middle-right; }
+.order-status { white-space: normal; margin-top: 3px; -unity-font-style: bold; }
+.order-new { align-self: flex-start; margin-left: 0; margin-top: 8px; margin-bottom: 4px; }
+.crew-pin { border-color: rgba(240, 130, 40, 0.8); }

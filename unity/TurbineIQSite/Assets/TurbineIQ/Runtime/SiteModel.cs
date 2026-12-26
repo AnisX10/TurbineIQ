@@ -5,7 +5,8 @@ using UnityEngine;
 
 namespace TurbineIQ
 {
-    public enum Tone { Nominal, Watch, Alert }
+    /// <summary>Unknown: this stream has no reading for it.</summary>
+    public enum Tone { Nominal, Watch, Alert, Unknown }
 
     public readonly struct SiteValue
     {
@@ -38,8 +39,8 @@ namespace TurbineIQ
         /// <summary>Asset ids, in list order. They are the object names in worksite.glb.</summary>
         public static readonly string[] Order =
         {
-            "filter_house", "gas_turbine", "generator", "exhaust_stack",
-            "transformer", "fuel_gas_skid", "lube_oil_coolers", "pipe_rack", "control_room", "met_mast",
+            "filter_house", "gas_turbine", "generator", "exhaust_stack", "gen_breaker",
+            "transformer", "switchyard", "fuel_gas_skid", "lube_oil_coolers", "pipe_rack", "control_room", "met_mast",
         };
 
         /// <summary>
@@ -51,6 +52,13 @@ namespace TurbineIQ
         public const string Package = "gas_turbine";
         public const string FilterHouse = "filter_house";
         public const string ControlRoom = "control_room";
+        public const string Switchyard = "switchyard";
+        public const string GeneratorBreaker = "gen_breaker";
+
+        // Display bands for the grid readings. The frequency band is the governor deadband in plant/grid.py; both
+        // match the event detection in the API (api/grid.py).
+        public const double NominalHz = 50.0, GridBandHz = 0.05;
+        public const double NominalHvKv = 132.0, VoltageBandPu = 0.02;
 
         public static bool IsSection(string id) => id != null && id.StartsWith("gt_");
 
@@ -80,10 +88,11 @@ namespace TurbineIQ
 
         public static string ToneLabel(Tone tone) => tone == Tone.Alert ? "Strongly degraded" : tone == Tone.Watch ? "Degrading" : "Within display band";
 
-        public static string ToneClass(Tone tone) => tone == Tone.Alert ? "tone-alert" : tone == Tone.Watch ? "tone-watch" : "tone-ok";
+        public static string ToneClass(Tone tone) => tone == Tone.Alert ? "tone-alert" : tone == Tone.Watch ? "tone-watch" : tone == Tone.Unknown ? "tone-unknown" : "tone-ok";
 
         public static Color ToneColor(Tone tone) =>
-            tone == Tone.Alert ? new Color(0.94f, 0.33f, 0.31f) : tone == Tone.Watch ? new Color(0.96f, 0.69f, 0.20f) : new Color(0.16f, 0.78f, 0.55f);
+            tone == Tone.Alert ? new Color(0.94f, 0.33f, 0.31f) : tone == Tone.Watch ? new Color(0.96f, 0.69f, 0.20f)
+            : tone == Tone.Unknown ? new Color(0.50f, 0.55f, 0.61f) : new Color(0.16f, 0.78f, 0.55f);
 
         public static string Percent(double value, int digits = 2)
         {
@@ -112,6 +121,61 @@ namespace TurbineIQ
         {
             var value = latest?.Tag(key);
             if (value != null) view.Values.Add(new SiteValue($"{label} (synthetic)", $"{Number(value.Value, digits)} {unit}".TrimEnd()));
+        }
+
+        /// <summary>A breaker's position from its tag (GEN_BKR, LINE_BKR): true closed, false open, null when not reported.</summary>
+        public static bool? BreakerClosed(Telemetry latest, string tag)
+        {
+            var value = latest?.Tag(tag);
+            return value == null ? (bool?)null : value.Value >= 0.5;
+        }
+
+        public static string BreakerText(bool? closed) => closed == null ? "not reported" : closed.Value ? "Closed" : "Open";
+
+        /// <summary>
+        /// What the grid is doing in one sample, from its measured tags: a line outage, a frequency excursion or a voltage
+        /// sag, or null. An open line outranks the rest (its bus readings mean nothing).
+        /// </summary>
+        public static string GridCondition(Telemetry t)
+        {
+            if (BreakerClosed(t, "LINE_BKR") == false) return "line_trip";
+            var hz = t?.Tag("GRID_FREQ");
+            if (hz != null && Math.Abs(hz.Value - NominalHz) > GridBandHz) return hz < NominalHz ? "frequency_dip" : "high_frequency";
+            var kv = t?.Tag("HV_BUS_KV");
+            return kv != null && kv < NominalHvKv * (1 - VoltageBandPu) ? "voltage_sag" : null;
+        }
+
+        public static string GridTitle(string kind)
+        {
+            switch (kind)
+            {
+                case "line_trip": return "Line out"; // a trip and a planned outage look the same from here
+                case "frequency_dip": return "Low grid frequency";
+                case "high_frequency": return "High grid frequency";
+                case "voltage_sag": return "Voltage sag";
+                default: return Pretty(kind);
+            }
+        }
+
+        /// <summary>One line on what a grid event means for the unit now, from the latest readings.</summary>
+        public static string GridDetail(string kind, Telemetry latest)
+        {
+            switch (kind)
+            {
+                case "line_trip":
+                    return BreakerClosed(latest, "LINE_BKR") == false
+                        ? "The line breaker is open. The generator breaker opened with it, so the unit is off line until the line is back and it has restarted."
+                        : "The line breaker is closed again.";
+                case "frequency_dip":
+                case "high_frequency":
+                    var hz = latest?.Tag("GRID_FREQ");
+                    return (hz != null ? $"{Number(hz.Value, 2)} Hz. " : "") + (kind == "high_frequency"
+                        ? "The governor lowers output." : "The governor asks for more output. At base load there is none to give.");
+                case "voltage_sag":
+                    var kv = latest?.Tag("HV_BUS_KV");
+                    return (kv != null ? $"HV bus at {Number(kv.Value, 1)} kV. " : "") + "The voltage regulator raises reactive power.";
+                default: return "";
+            }
         }
 
         public static bool IsRunning(Telemetry latest) => latest != null && latest.Status == "running";
@@ -194,10 +258,41 @@ namespace TurbineIQ
             if (running && ttxm != null && ambient != null)
                 stack.Values.Add(new SiteValue("Rise over ambient", $"{Number(ttxm.Value - ambient.Value, 0)} K"));
 
-            var transformer = Make("transformer", "Step-up transformer", "Exports the generator output to the grid.", Tone.Nominal, running ? "Exporting" : "Not exporting");
+            var lineClosed = BreakerClosed(latest, "LINE_BKR");
+            var genClosed = BreakerClosed(latest, "GEN_BKR");
+            bool gridTags = lineClosed != null;
+
+            var gcb = Make(GeneratorBreaker, "Generator breaker", "Connects the generator to the step-up transformer. With it open and the line in, the transformer stays energised from the grid. Its position is synthetic.",
+                genClosed == null ? Tone.Unknown : genClosed.Value ? Tone.Nominal : Tone.Watch,
+                genClosed == null ? "Position not reported" : genClosed.Value ? "Closed, unit on the grid" : "Open, unit off the grid");
+            gcb.Values.Add(new SiteValue("Position", BreakerText(genClosed)));
+            AddTag(gcb, latest, "DWATT", 2, "MW");
+            AddSynthetic(gcb, latest, "GEN_KV", "Terminal voltage", 2, "kV");
+            AddSynthetic(gcb, latest, "GEN_AMPS", "Current", 0, "A");
+
+            var transformer = Make("transformer", "Step-up transformer", "Raises the generator voltage to 132 kV and exports to the grid.", Tone.Nominal,
+                !gridTags ? (running ? "Exporting" : "Not exporting")
+                : genClosed == true ? "Exporting" : lineClosed == true ? "Energised from the grid" : "De-energised");
             AddTag(transformer, latest, "DWATT", 2, "MW");
+            AddSynthetic(transformer, latest, "XFMR_OIL_T", "Top oil", 1, "°C");
             AddSynthetic(transformer, latest, "GEN_KV", "Low-voltage side", 2, "kV");
             AddSynthetic(transformer, latest, "GEN_AMPS", "Low-voltage current", 0, "A");
+
+            // The switchyard's own condition, from the same tags as the event banner.
+            var condition = GridCondition(latest);
+            var yard = Make(Switchyard, "Switchyard", "132 kV bus, disconnectors, line breaker and the outgoing line. Readings are synthetic. The disconnectors have no position signal and are drawn closed.",
+                condition == "line_trip" ? Tone.Alert : condition != null ? Tone.Watch : gridTags ? Tone.Nominal : Tone.Unknown,
+                !gridTags ? "No grid readings" : condition != null ? GridTitle(condition) : "Line in service");
+            yard.Values.Add(new SiteValue("Line breaker", BreakerText(lineClosed)));
+            if (gridTags)
+            {
+                yard.Values.Add(new SiteValue("Generator breaker", BreakerText(genClosed)));
+                var hz = latest.Tag("GRID_FREQ");
+                yard.Values.Add(new SiteValue("Grid frequency (synthetic)", hz != null ? $"{Number(hz.Value, 2)} Hz" : "none, bus is dead"));
+                AddSynthetic(yard, latest, "HV_BUS_KV", "HV bus", 1, "kV");
+                AddSynthetic(yard, latest, "EXPORT_MW", "Export", 2, "MW");
+                AddSynthetic(yard, latest, "EXPORT_MVAR", "Reactive export", 2, "MVAr");
+            }
 
             var fuel = Make("fuel_gas_skid", "Fuel gas skid", "Filters, heats and meters the pipeline gas, then the control valve sets the flow to the combustors. Readings other than flow are synthetic, derived from the operating point.", Tone.Nominal, running ? "Supplying" : "Isolated");
             AddTag(fuel, latest, "FUEL_FLOW", 3, "kg/s");
@@ -217,7 +312,7 @@ namespace TurbineIQ
             AddSynthetic(rack, latest, "FUEL_P", "Gas line pressure", 2, "bar g");
 
             var control = Make("control_room", "Control room and twin", "Unit control plus the twin services. Twin commands reach the plant simulator only.",
-                alarm ? Tone.Alert : Tone.Nominal, alarm ? "Sensor check failed" : streamOpen ? "Twin connected" : "Twin stream closed");
+                alarm ? Tone.Alert : Tone.Nominal, alarm ? "Sensor check failed" : streamOpen ? "Twin connected" : "No live data");
             control.Values.Add(new SiteValue("Health estimate", health != null ? Pretty(health.Status) : "none yet"));
             if (health != null) control.Values.Add(new SiteValue("Relative to", health.Reference));
 

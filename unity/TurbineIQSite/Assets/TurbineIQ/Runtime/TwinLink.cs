@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Net.WebSockets;
 using System.Text;
@@ -23,11 +24,17 @@ namespace TurbineIQ
         [Tooltip("TurbineIQ API base URL (the live bridge must run with TURBINEIQ_LIVE=1).")]
         public string apiBase = "http://127.0.0.1:8001";
         public LinkMode mode = LinkMode.Live;
-        [Tooltip("Recorded stream in StreamingAssets, used in Replay mode or when the API can't be reached.")]
-        public string replayFile = "live-record.jsonl";
-        [Tooltip("Recorded events per second in Replay mode.")]
-        public float replayRate = 4f;
+        /// <summary>Two days with a line outage, a wash during it, the work orders and the crews.</summary>
+        public const string GridRecording = "grid-record.jsonl";
+        /// <summary>Six weeks of fouling, recorded before the switchyard and the work orders existed.</summary>
+        public const string FoulingRecording = "live-record.jsonl";
+        /// <summary>The recorded stream in StreamingAssets that plays in Replay mode or when the API can't be reached.</summary>
+        public string Recording { get; private set; } = GridRecording;
+        /// <summary>Recorded events per second in Replay mode. The outage recording is short, so it plays slower.</summary>
+        [NonSerialized] public float replayRate;
         public bool fallBackToReplay = true;
+        /// <summary>For the review screenshots: holds the recording where it is.</summary>
+        [NonSerialized] public bool ReplayPaused;
 
         public readonly TwinState State = new TwinState();
         public LinkStatus Status { get; private set; } = LinkStatus.Connecting;
@@ -39,6 +46,7 @@ namespace TurbineIQ
         CancellationTokenSource cancel;
         Coroutine replay;
         int failedAttempts;
+        bool everFed;
 
         void Awake()
         {
@@ -48,6 +56,25 @@ namespace TurbineIQ
             int api = Array.IndexOf(args, "-tiq-api");
             if (api >= 0 && api + 1 < args.Length) apiBase = args[api + 1].TrimEnd('/');
             if (Array.IndexOf(args, "-tiq-replay") >= 0) mode = LinkMode.Replay;
+            Play(PlayerPrefs.GetString("turbineiq.recording", GridRecording));
+            // -tiq-replay-file <name>: a recording in StreamingAssets, whatever was chosen in Settings.
+            int file = Array.IndexOf(args, "-tiq-replay-file");
+            if (file >= 0 && file + 1 < args.Length) { Play(Path.GetFileName(args[file + 1])); mode = LinkMode.Replay; }
+        }
+
+        void Play(string recording)
+        {
+            Recording = recording;
+            replayRate = recording == GridRecording ? 2f : 4f;
+        }
+
+        /// <summary>Chooses the recording, and starts it if a recording is playing now.</summary>
+        public void SetRecording(string recording)
+        {
+            PlayerPrefs.SetString("turbineiq.recording", recording);
+            Play(recording);
+            if (ActiveMode == LinkMode.Replay) Restart(LinkMode.Replay);
+            StatusChanged?.Invoke();
         }
 
         void OnEnable() => Restart(mode);
@@ -68,6 +95,9 @@ namespace TurbineIQ
             if (!LiveSupported) requested = LinkMode.Replay;
             mode = requested;
             failedAttempts = 0;
+            // The old source's readings must not stay on screen while the new one loads, or if it never does.
+            while (inbox.TryDequeue(out _)) { }
+            if (State.HasSnapshot) { everFed = true; State.Clear(); }
             if (requested == LinkMode.Replay) StartReplay();
             else StartLive();
         }
@@ -153,7 +183,8 @@ namespace TurbineIQ
                 }
                 if (token.IsCancellationRequested) return;
                 MainThread(() => SetStatus(LinkStatus.Closed));
-                if (fallBackToReplay && failedAttempts >= 3 && !State.HasSnapshot)
+                // Only at start-up: someone who then switches to the live twin gets no recording in its place.
+                if (fallBackToReplay && failedAttempts >= 3 && !State.HasSnapshot && !everFed)
                 {
                     MainThread(StartReplayFallback);
                     return;
@@ -188,7 +219,7 @@ namespace TurbineIQ
 
         IEnumerator ReplayLoop()
         {
-            var path = Path.Combine(Application.streamingAssetsPath, replayFile);
+            var path = Path.Combine(Application.streamingAssetsPath, Recording);
             string[] lines;
             if (path.Contains("://"))
             {
@@ -212,6 +243,7 @@ namespace TurbineIQ
                 foreach (var line in lines)
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
+                    while (ReplayPaused) yield return null;
                     inbox.Enqueue(line);
                     // Snapshots land instantly; events are paced so motion and trends read naturally.
                     if (!line.Contains("\"snapshot\"")) yield return new WaitForSeconds(1f / Mathf.Max(0.5f, replayRate));
@@ -246,6 +278,88 @@ namespace TurbineIQ
             StartCoroutine(PostOperation(command, mw, decidedBy, done));
         }
 
+        /// <summary>
+        /// A work order step: "create" (target is the job kind), "approve" or "cancel" (target is the order id). The API
+        /// keeps the board and sends an approved job's command to the plant simulator at its planned start.
+        /// </summary>
+        public void WorkOrder(string action, string target, string decidedBy, Action<bool, string> done)
+        {
+            if (ActiveMode == LinkMode.Replay || !LiveSupported)
+            {
+                done?.Invoke(false, "Replay mode: work orders need the live twin.");
+                return;
+            }
+            bool create = action == "create";
+            if (!create && action != "approve" && action != "cancel") { done?.Invoke(false, $"{action} is not a work order step."); return; }
+            var url = $"{apiBase}/api/live/work-orders" + (create ? "" : $"/{UnityWebRequest.EscapeURL(target)}/{action}");
+            var json = "{\"decided_by\":" + Quote(decidedBy) + (create ? ",\"kind\":" + Quote(target) : "") + "}";
+            StartCoroutine(Post(url, json, (order, error) =>
+            {
+                if (error != null) done?.Invoke(false, $"Not done. {error}");
+                else
+                {
+                    var (ok, message) = OrderAnswer(action, TwinState.ParseWorkOrder(order));
+                    done?.Invoke(ok, message);
+                }
+            }));
+        }
+
+        /// <summary>
+        /// What the API's answer to a work order step means. An approved job that could not be sent also comes back as
+        /// 200: the order is then not approved any more and carries the reason.
+        /// </summary>
+        public static (bool ok, string message) OrderAnswer(string action, WorkOrder order)
+        {
+            if (action == "create") return (true, $"{order.Id} added to the board.");
+            if (action == "cancel") return (true, $"{order.Id} cancelled.");
+            if (!order.Approved) return (false, $"{order.Id} is not approved. {order.Reason}".TrimEnd());
+            return (true, $"{order.Id}: {order.Status}.");
+        }
+
+        const int PostTimeoutS = 20;
+
+        /// <summary>
+        /// Sends one JSON request. Hands back the parsed answer, or what went wrong in words. Without a time limit an API
+        /// that hangs would leave the buttons disabled.
+        /// </summary>
+        static IEnumerator Post(string url, string json, Action<object, string> done)
+        {
+            using (var request = new UnityWebRequest(url, "POST"))
+            {
+                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.SetRequestHeader("Content-Type", "application/json");
+                request.timeout = PostTimeoutS;
+                float started = Time.realtimeSinceStartup;
+                yield return request.SendWebRequest();
+                object body = null;
+                try { body = Json.Parse(request.downloadHandler.text); } catch (Exception) { }
+                string error = null;
+                if (request.result != UnityWebRequest.Result.Success)
+                {
+                    if (request.responseCode > 0) error = $"The API answered {request.responseCode}: {ErrorDetail(body) ?? request.error}";
+                    else if (Time.realtimeSinceStartup - started > PostTimeoutS - 1f)
+                        error = $"No answer from the API in {PostTimeoutS} s. It may still have gone through, so check before trying again.";
+                    else error = $"The API can't be reached: {request.error}";
+                }
+                done(body, error);
+            }
+        }
+
+        /// <summary>FastAPI's "detail": a sentence, or for a request it can't accept a list with a "msg" for each field.</summary>
+        public static string ErrorDetail(object body)
+        {
+            var list = Json.Arr(body, "detail");
+            if (list == null) return Json.Str(body, "detail");
+            var messages = new List<string>();
+            foreach (var item in list)
+            {
+                var message = Json.Str(item, "msg");
+                if (message != null) messages.Add(message);
+            }
+            return messages.Count > 0 ? string.Join("; ", messages) : null;
+        }
+
         static string Quote(string text) => "\"" + text.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
 
         IEnumerator PostOperation(string command, double? mw, string decidedBy, Action<bool, string> done)
@@ -261,36 +375,15 @@ namespace TurbineIQ
             }
             var json = "{\"decided_by\":" + Quote(decidedBy)
                 + (mw != null ? ",\"mw\":" + mw.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture) : "") + "}";
-            using (var request = new UnityWebRequest($"{apiBase}/api/live/unit/{route}", "POST"))
-            {
-                request.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));
-                request.downloadHandler = new DownloadHandlerBuffer();
-                request.SetRequestHeader("Content-Type", "application/json");
-                yield return request.SendWebRequest();
-                bool ok = request.result == UnityWebRequest.Result.Success;
-                string detail = null;
-                if (!ok)
-                {
-                    try { detail = Json.Str(Json.Parse(request.downloadHandler.text), "detail"); } catch (Exception) { }
-                    if (string.IsNullOrEmpty(detail)) detail = request.error;
-                }
-                done?.Invoke(ok, ok ? "Sent to the plant simulator. Its answer shows on the screens." : $"Not sent ({request.responseCode}): {detail}");
-            }
+            yield return Post($"{apiBase}/api/live/unit/{route}", json, (_, error) =>
+                done?.Invoke(error == null, error == null ? "Sent to the plant simulator. Its answer shows on the screens." : $"Not sent. {error}"));
         }
 
         IEnumerator PostDecision(int id, bool approve, string decidedBy, Action<bool, string> done)
         {
             var url = $"{apiBase}/api/live/recommendations/{id}/{(approve ? "approve" : "reject")}";
-            var body = Encoding.UTF8.GetBytes("{\"decided_by\":\"" + decidedBy.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}");
-            using (var request = new UnityWebRequest(url, "POST"))
-            {
-                request.uploadHandler = new UploadHandlerRaw(body);
-                request.downloadHandler = new DownloadHandlerBuffer();
-                request.SetRequestHeader("Content-Type", "application/json");
-                yield return request.SendWebRequest();
-                bool ok = request.result == UnityWebRequest.Result.Success;
-                done?.Invoke(ok, ok ? "Sent to the plant simulator." : $"Not recorded: {request.responseCode} {request.downloadHandler.text}");
-            }
+            yield return Post(url, "{\"decided_by\":" + Quote(decidedBy) + "}", (_, error) =>
+                done?.Invoke(error == null, error == null ? "Sent to the plant simulator." : $"Not recorded. {error}"));
         }
     }
 }

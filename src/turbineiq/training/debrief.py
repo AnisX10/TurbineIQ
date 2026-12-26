@@ -15,6 +15,7 @@ so the scores teach the reasoning, not site numbers. Every debrief says so.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 from .engine import RunResult
@@ -157,16 +158,28 @@ def compare(
 
 
 def build_debrief(session, trainee: RunResult, cache_dir: Path | None = None, workers=None) -> dict:
-    """References for the session's events (rerun if the instructor moved one), then compare."""
+    """References for the session's events (rerun if the instructor moved or added one), then compare.
+
+    A session the instructor ended early is compared with references that stop at the same
+    hour. Against full-length ones, every hour not played would count as money lost.
+    """
 
     events = None if session.standard else tuple(session.run.events)
-    refs = references(session.scenario, events, cache_dir=cache_dir or CACHE_DIR, workers=workers)
+    played, scenario = session.run.elapsed_h, session.scenario
+    ended_early = not session.run.done
+    refs = references(
+        replace(scenario, duration_h=played) if ended_early else scenario,
+        events,
+        cache_dir=cache_dir or CACHE_DIR,
+        workers=workers,
+    )
     meta = {
         "session_id": session.session_id,
         "trainee": session.trainee,
         "asset_id": session.asset_id,
         "started_at": session.started_at,
         "standard": session.standard,
+        "ended_early_h": round(played, 2) if ended_early else None,
         "injected": list(session.run.injected),
     }
     return compare(
@@ -180,6 +193,17 @@ def build_debrief(session, trainee: RunResult, cache_dir: Path | None = None, wo
     )
 
 
+def _ended_early(debrief: dict) -> list[str]:
+    played = debrief.get("ended_early_h")
+    if played is None:
+        return []
+    return [
+        "",
+        f"The instructor ended the session after {played:g} of {debrief['scenario']['duration_h']:g} h. "
+        "Every run below stops at that hour.",
+    ]
+
+
 def to_markdown(debrief: dict) -> str:
     card = debrief["scenario"]
     labels = debrief["labels"]
@@ -189,8 +213,9 @@ def to_markdown(debrief: dict) -> str:
         f"Trainee: {debrief.get('trainee', 'unknown')}  ",
         f"Session: {debrief.get('session_id', '-')}"
         + (
-            "" if debrief.get("standard", True) else " (non-standard: an event was brought forward)"
+            "" if debrief.get("standard", True) else " (non-standard: the instructor changed the events)"
         ),
+        *_ended_early(debrief),
         "",
         f"**{debrief['verdict']}**",
         "",

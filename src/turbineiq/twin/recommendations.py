@@ -64,8 +64,32 @@ def list_open(connection, asset_id: str) -> list[tuple]:
         return list(cursor.fetchall())
 
 
-def decide(connection, rec_id: int, approved: bool, decided_by: str) -> dict:
-    """Record a person's decision; returns the recommendation's kind and payload."""
+def expire_open(connection, asset_id: str, after: datetime | None = None) -> list[tuple[int, str]]:
+    """Close open recommendations that no longer apply. Returns their (id, kind).
+
+    They are dated in simulated time: with ``after``, only those dated later than it, which
+    a run that has only reached ``after`` cannot have raised.
+    """
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE recommendation SET status = 'expired' "
+            "WHERE asset_id = %s AND status = 'open' "
+            "AND (%s::timestamptz IS NULL OR created_at > %s::timestamptz) RETURNING id, kind",
+            (asset_id, after, after),
+        )
+        rows = [(int(rec_id), kind) for rec_id, kind in cursor.fetchall()]
+    connection.commit()
+    return rows
+
+
+def decide(
+    connection, rec_id: int, approved: bool, decided_by: str, asset_id: str | None = None
+) -> dict:
+    """Record a person's decision; returns the recommendation's kind and payload.
+
+    With ``asset_id``, a recommendation for another asset is refused and left as it was.
+    """
 
     if not decided_by.strip():
         raise ValueError("a decision needs the name of the person deciding")
@@ -73,13 +97,15 @@ def decide(connection, rec_id: int, approved: bool, decided_by: str) -> dict:
     with connection.cursor() as cursor:
         cursor.execute(
             "UPDATE recommendation SET status = %s, decided_by = %s, decided_at = %s "
-            "WHERE id = %s AND status = 'open' RETURNING asset_id, kind, payload",
-            (status, decided_by.strip(), datetime.now(timezone.utc), rec_id),
+            "WHERE id = %s AND status = 'open' AND (%s::text IS NULL OR asset_id = %s::text) "
+            "RETURNING asset_id, kind, payload",
+            (status, decided_by.strip(), datetime.now(timezone.utc), rec_id, asset_id, asset_id),
         )
         row = cursor.fetchone()
     if row is None:
         connection.rollback()
-        raise ValueError(f"recommendation {rec_id} is not open")
+        where = f" for {asset_id}" if asset_id else ""
+        raise ValueError(f"recommendation {rec_id} is not open{where}")
     connection.commit()
     asset_id, kind, payload = row
     if isinstance(payload, str):
@@ -120,10 +146,11 @@ def main(argv: list[str] | None = None) -> None:
             return
         if args.id is None:
             parser.error("an id is needed")
+        # The bus first: a decision that is recorded but never sent could not be made again.
+        client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="turbineiq-approver")
+        client.connect(args.host, args.port, keepalive=30)
         decision = decide(connection, args.id, args.action == "approve", args.by)
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="turbineiq-approver")
-    client.connect(args.host, args.port, keepalive=30)
     client.loop_start()
     if args.action == "approve":
         client.publish(

@@ -22,6 +22,7 @@ from turbineiq.twin.recommendations import command_for, decide, recommendation_i
 
 pytestmark = pytest.mark.filterwarnings("ignore::FutureWarning")
 
+MQTT_PORT = int(os.environ.get("TURBINEIQ_MQTT_PORT", 1883))
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)
 # USD/h per unit health delta (flow, eta_c, eta_t) and per mbar; round numbers.
 GRADIENT = np.array([1000.0, 2000.0, 4000.0])
@@ -276,14 +277,14 @@ def test_approved_recommendation_reaches_simulator_and_is_logged(tmp_path) -> No
         ingestor = Ingestor(connection, asset)
         listener = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="tiq-test-ingest5")
         listener.on_connect = lambda c, *_: attach(c, ingestor)
-        listener.connect("127.0.0.1", 1883)
+        listener.connect("127.0.0.1", MQTT_PORT)
         listener.loop_start()
         wallclock.sleep(0.5)
 
         sim = PlantSimulator(start=start)
-        plant = connect("127.0.0.1", 1883, "tiq-test-plant5")
+        plant = connect("127.0.0.1", MQTT_PORT, "tiq-test-plant5")
         run(sim, plant, steps=1, speed=0, truth_path=None)  # subscribes to commands
-        approver = connect("127.0.0.1", 1883, "tiq-test-approver5")
+        approver = connect("127.0.0.1", MQTT_PORT, "tiq-test-approver5")
         approver.publish(command_topic(asset), command_for(decision), qos=1).wait_for_publish(5)
         approver.disconnect()
         wallclock.sleep(0.3)

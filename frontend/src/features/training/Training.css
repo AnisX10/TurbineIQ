@@ -4,7 +4,7 @@
 .training-form label, .training-inline { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
 .training-inline { display: inline-flex; align-items: center; gap: 6px; }
 .training-name { justify-self: start; }
-.training-form input, .training-form select, .training-inline input, .training-notice {
+.training-form input, .training-form select, .training-inline input, .training-inline select, .training-notice {
   min-height: 32px; padding: 0 8px; color: var(--text); border: 1px solid var(--control-strong); border-radius: 6px; background: var(--surface); font: inherit; font-size: 13px;
 }
 .training-inline input { width: 90px; }

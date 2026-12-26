@@ -335,7 +335,7 @@ class TurbineAssistant:
             store=False,
         )
 
-        for _ in range(MAX_TOOL_ROUNDS):
+        for round_index in range(MAX_TOOL_ROUNDS + 1):
             function_calls = [
                 item for item in response.output if getattr(item, "type", None) == "function_call"
             ]
@@ -345,6 +345,8 @@ class TurbineAssistant:
                     mode="cloud",
                     tool_calls=tuple(traces),
                 )
+            if round_index == MAX_TOOL_ROUNDS:
+                break  # still asking for tools after the last allowed round
 
             input_items.extend(response.output)
             for call in function_calls:

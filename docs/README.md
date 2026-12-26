@@ -22,6 +22,7 @@ Start with the [architecture overview](architecture/OVERVIEW.md), then the [real
 | [Grid model](physics/GRID_MODEL.md) | Synthetic switchyard and grid tags, droop, line trips, grid events |
 | [Field service](physics/FIELD_SERVICE.md) | Synthetic crew shifts, maintenance log with before and after readings, draft work orders |
 | [Site climate](physics/SITE_CLIMATE.md) | Phase 11a: Hassi R'Mel temperatures, air pressure and dust days from station reports |
+| [Work orders](physics/WORK_ORDERS.md) | Phase 9b: jobs from advice to done, synthetic crew calendar, wash and filter log |
 | [Wash planner](physics/WASH_PLANNER.md) | Phase 10: books the cheapest wash slot the crews and the grid allow; synthetic grid calendar |
 | [Health estimator](physics/HEALTH_ESTIMATOR.md) | Unscented Kalman filter, sensor-fault checks, gate 4 |
 | [Maintenance advisor](physics/MAINTENANCE_ADVISOR.md) | Wash and filter timing, economics, gate 5 |

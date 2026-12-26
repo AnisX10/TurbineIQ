@@ -13,7 +13,7 @@ with a scripted list of actions (tests, checks). ``serve`` puts it on the bus:
 * ``turbineiq/<asset>/training/instructor``  the instructor's view: hidden truth, the
   shadow advisor, the trainee's actions, pending events, replies to controls
 * ``turbineiq/<asset>/instructor``  controls in: start, pause, resume, speed, inject,
-  notice, end
+  grid_event, notice, end
 
 The runner only starts for asset ids beginning ``TIQ-TRAIN-``. Unit commands
 keep the simulator's own allowlist; nothing here reaches a real control system.
@@ -44,6 +44,7 @@ from turbineiq.plant.bus import (
     encode_telemetry,
     telemetry_topic,
 )
+from turbineiq.plant.run import follow_connection, wait_for_bus
 from turbineiq.twin.advisor import FILTER, WASH
 from turbineiq.twin.health_service import health_topic
 
@@ -56,7 +57,8 @@ _log = logging.getLogger(__name__)
 
 SESSION_DIR = Path("data/generated/training/sessions")
 READY, RUNNING_STATE, PAUSED, ENDED = "ready", "running", "paused", "ended"
-INSTRUCTOR_ACTIONS = ("start", "pause", "resume", "speed", "inject", "notice", "end")
+INSTRUCTOR_ACTIONS = ("start", "pause", "resume", "speed", "inject", "grid_event", "notice", "end")
+GRID_EVENT_FIELDS = ("kind", "duration_h", "offset_hz", "depth_pu", "text")
 MAX_SPEED = 100_000.0
 MAX_NOTICE_CHARS = 500
 
@@ -85,6 +87,17 @@ def _check_asset(asset_id: str) -> None:
 def _dispatch_text(event: Event) -> str:
     until = "" if event.duration_h is None else f" for about {event.duration_h:g} h"
     return f"Dispatcher: please hold {event.mw:g} MW{until}."
+
+
+def _grid_text(raw: dict) -> str:
+    """The notice for an instructor's grid event that came without one: what the unit sees."""
+
+    return {
+        "frequency_dip": "Grid frequency is low.",
+        "high_frequency": "Grid frequency is high.",
+        "voltage_sag": "HV bus voltage has dropped.",
+        "line_trip": "The outgoing line has tripped and both breakers are open.",
+    }.get(raw.get("kind"), "")
 
 
 class TrainingSession:
@@ -116,13 +129,14 @@ class TrainingSession:
         self.started_at = datetime.now(timezone.utc).isoformat()
         self.last_telemetry: dict | None = None
         self.debrief: dict | None = None
+        self.debrief_error: str | None = None  # why the debrief could not be computed
         self._seq = 0
 
     # -- inputs -----------------------------------------------------------------------------
 
     @property
     def standard(self) -> bool:
-        """False once the instructor has brought an event forward (references must be rerun)."""
+        """False once the instructor has moved or added an event (references must be rerun)."""
 
         return not self.run.injected
 
@@ -130,7 +144,7 @@ class TrainingSession:
         """The trainee's command (already shape-checked by the bus contract). Returns the ack."""
 
         if self.state == ENDED:
-            ack = {"command": message.get("command"), "accepted": False, "reason": "session ended"}
+            ack = {"command": message, "accepted": False, "reason": "session ended"}
         else:
             result = self.run.command(message, source="trainee")
             kind = message.get("command")
@@ -143,7 +157,7 @@ class TrainingSession:
         return ack
 
     def instructor(self, message: dict) -> dict:
-        """pause, resume, speed, inject, notice or end. Raises InstructorError when refused."""
+        """pause, resume, speed, inject, grid_event, notice or end. Raises InstructorError when refused."""
 
         if not isinstance(message, dict):
             raise InstructorError("a control must be a JSON object")
@@ -177,6 +191,18 @@ class TrainingSession:
             except ValueError as exc:
                 raise InstructorError(str(exc)) from exc
             detail["event"] = event.id
+            self._events_changed(*self.run.update_events())  # its notice shows at once
+        elif action == "grid_event":
+            raw = {k: v for k, v in message.items() if k in GRID_EVENT_FIELDS and v is not None}
+            text = " ".join(str(raw.pop("text", "")).split())
+            if len(text) > MAX_NOTICE_CHARS:
+                raise InstructorError(f"a notice is at most {MAX_NOTICE_CHARS} characters")
+            raw["text"] = text or _grid_text(raw)
+            try:
+                event = self.run.add_grid_event(raw, by=by)
+            except ValueError as exc:
+                raise InstructorError(str(exc)) from exc
+            detail.update(event=event.id, **{k: v for k, v in raw.items() if k != "text"})
             self._events_changed(*self.run.update_events())  # its notice shows at once
         elif action == "notice":
             text = " ".join(str(message.get("text") or "").split())
@@ -284,6 +310,8 @@ class TrainingSession:
             "placeholder_economics": s.economics.placeholder,
             "simulator_only": True,
         }
+        if self.state == ENDED and self.debrief is None:
+            view["debrief"] = "pending" if self.debrief_error is None else "failed"
         if s.advisor == "shown":
             view["advice"] = list(self.advice)
         return view
@@ -318,6 +346,7 @@ class TrainingSession:
             ],
             "injected": list(self.run.injected),
             "instructor_log": list(self.instructor_log),
+            "debrief_error": self.debrief_error,
         }
 
     # -- the end --------------------------------------------------------------------------
@@ -406,9 +435,10 @@ class SessionServer:
             else:
                 if self.session is None or self.session.state == READY:
                     ack = {
-                        "command": message.get("command"),
+                        "command": message,
                         "accepted": False,
                         "reason": "no training session is running",
+                        "time": datetime.now(timezone.utc).isoformat(),
                     }
                 else:
                     ack = self.session.unit_command(message)
@@ -465,14 +495,13 @@ class SessionServer:
 
     def _finish(self) -> None:
         s = self.session
-        self.publish(training_topic(self.asset_id), {**s.trainee_view(), "debrief": "pending"})
+        self._views()  # the debrief is pending
         try:
             debrief = s.finish(out_dir=self.out_dir)
         except Exception as exc:  # noqa: BLE001 - report it and wait for the next session
             _log.exception("debrief failed")
-            self.publish(
-                instructor_view_topic(self.asset_id), {"type": "debrief_error", "error": str(exc)}
-            )
+            s.debrief_error = f"{type(exc).__name__}: {exc}"
+            self._views()
             return
         self.publish(
             training_topic(self.asset_id),
@@ -486,14 +515,16 @@ class SessionServer:
 
     def serve_forever(self, poll_s: float = 0.1) -> None:
         self.client.on_message = lambda _c, _u, msg: self.inbox.put((msg.topic, msg.payload))
-        self.client.subscribe(
-            [(command_topic(self.asset_id), 1), (instructor_topic(self.asset_id), 1)]
+        up = follow_connection(
+            self.client, [command_topic(self.asset_id), instructor_topic(self.asset_id)]
         )
         next_step = wallclock.monotonic()
         while not self.stop.is_set():
+            wait_for_bus(up, self.stop)
             self._drain()
             s = self.session
-            if s is None or s.state in (READY, PAUSED) or s.debrief is not None:
+            scored = s is not None and (s.debrief is not None or s.debrief_error is not None)
+            if s is None or s.state in (READY, PAUSED) or scored:
                 next_step = wallclock.monotonic()
                 wallclock.sleep(poll_s)
                 continue

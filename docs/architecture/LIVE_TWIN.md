@@ -92,19 +92,34 @@ The API endpoints:
 | Method | Path | What it does |
 |---|---|---|
 | GET | `/api/live/state` | Latest state and a bounded history (500 samples) |
-| WS | `/api/live/stream` | A snapshot, then telemetry, health, recommendation, decision and ack events |
+| WS | `/api/live/stream` | A snapshot, then telemetry, health, recommendation, decision and ack events. A `connection` event says when the API loses or finds the broker, and a new `snapshot` follows a restart of the simulator |
+| GET | `/api/live/grid` | Breakers, grid readings and grid events (synthetic); also `grid` in the state and on the stream |
 | POST | `/api/live/recommendations/{id}/approve` | Body `{"decided_by": "name"}` |
 | POST | `/api/live/recommendations/{id}/reject` | Same body |
+| POST | `/api/live/unit/base-load`, `/load-setpoint`, `/offline-wash`, `/filter-change` | A person's own command to the simulated unit, with `decided_by` (and `mw` for the set point) |
+| GET, POST | `/api/live/work-orders` | The work order board, or a new job; also `work_orders` and `crews` in the state and on the stream. See [work orders](../physics/WORK_ORDERS.md) |
+| POST | `/api/live/work-orders/{id}/plan`, `/assign`, `/approve`, `/cancel` | A person's step on a job, with `decided_by` |
 
 A decision needs a non-blank name, which is stored with the time in the
 `recommendation` table. A recommendation can be decided once: a second
 decision gets a 409. Approving does exactly what
 `python -m turbineiq.twin.recommendations approve` does, so the command is
 logged in `command_log` against the recommendation with
-`target = 'simulator'`. There is no endpoint for an arbitrary command, and a
-test checks that the two decision routes are the only writes. When the API
+`target = 'simulator'`. There is no endpoint for an arbitrary command: a test
+lists every route that writes. When the API is not connected to the broker, a
+decision is refused with a 503 and not recorded, so it can be made again. When the API
 starts it loads recommendations that are still open from the database, so a
 restart does not hide them.
+
+### When something stops or restarts
+
+| What | What happens |
+|---|---|
+| Database | The ingest and health services reconnect and carry on. Samples that arrive while it is down are lost and counted in the log |
+| MQTT broker | The simulator holds its clock until the broker is back. All services subscribe again. The live page says "No connection to the simulator" and the Unity app "No plant data" meanwhile |
+| Plant simulator | A sample with sequence number 1 (or a clock more than an hour back) starts a new run: the pages clear, the health estimate starts again on the saved baseline, and open recommendations of the old run get the status `expired`, which also closes their work orders |
+| Health service | It picks up the recommendations still waiting for a decision instead of raising them twice. The advisor's running total of fouling loss starts again |
+| A page | It reconnects by itself, with a growing pause between tries |
 
 ### End-to-end check
 

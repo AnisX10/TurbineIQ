@@ -35,6 +35,10 @@ Mean gain of the twin over `calendar_tuned`, thousand USD a year, with the 95 % 
 | C1 | +9.0 (+4.3 to +13.8) | +4.1 (−1.1 to +9.2) | +52.1 (+45.5 to +58.7) |
 | C2 | +8.6 (+4.0 to +13.2) | +3.9 (−0.3 to +8.1) | +51.8 (+44.8 to +58.8) |
 
+Against the 60-day calendar, which earlier project material quotes, there are runs for all patterns under C0 only:
++14.8 (+7.6 to +22.0), +12.2 (+4.3 to +20.1) and −4.1 (−7.3 to −1.0), a mean of +7.6 (+2.6 to +12.7). The last is the
+tuned calendar itself. So the twin beat 60 days on average, but lost to it under daily cycling.
+
 Under C0 the twin reached 98 % (`constant`), 73 % (`dust_season`) and 88 % (`daily_cycle`) of what the best interval
 picked per plant after the fact would have gained over 30 days, without any tuning runs.
 

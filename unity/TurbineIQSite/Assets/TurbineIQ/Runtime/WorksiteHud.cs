@@ -20,6 +20,7 @@ namespace TurbineIQ
         public event Action<int, bool, string> Decision;  // id, approve, decided by
         public event Action<string> ApiChanged;
         public event Action<LinkMode> ModeChanged;
+        public event Action<string> RecordingChanged;
         public event Action<bool, float> SunChanged;      // follow twin clock, fixed hour
         public event Action<bool> TourChanged;
         public event Action<bool> QualityChanged;         // true = high
@@ -28,9 +29,13 @@ namespace TurbineIQ
         public event Action<bool> ExplodeChanged;         // exploded view of the machine inside the package
         public event Action<bool> GasPathChanged;         // gas path animation on or off
         public event Action<string, double?, string> UnitCommand; // "base_load", "load_setpoint", "offline_wash" or "filter_change", MW, decided by (after confirmation)
+        public event Action<string, string, string> OrderAction;  // "create" with a job kind, "approve" or "cancel" with an order id; decided by (after confirmation)
 
         UIDocument document;
         VisualElement root, labels, toasts, scrim;
+        VisualElement gridBanner;
+        Label gridBannerTitle, gridBannerText;
+        GridEvent bannerEvent;    // the grid event on the banner, so a toast marks its end
         VisualElement topbar, kpiRow, assetList, side, bottom; // panels that world labels must not cover
         Label linkChip, unitChip, timeChip, sunChip, assetIdLabel, perfLabel, hint, promptName;
         VisualElement prompt;
@@ -54,10 +59,17 @@ namespace TurbineIQ
         Label unitNow, unitDispatch, unitConfirmText;
         TextField unitName, setPointField;
         Button baseLoadButton, setLoadButton;
-        string confirmCommand;
+        // Work order board (control room), and the same order in the inspector of the equipment it is for.
+        VisualElement ordersPanel, ordersCrews, ordersList;
+        string renderedOrders = "";
+        string orderConfirm;      // "action:target" waiting for Confirm or Back, if any
+        string confirmName;       // the name in the open confirmation, so what is sent is what was shown
+        bool orderPending;
+        string confirmCommand, unitConfirmName;
         double? confirmMw;
         bool unitPending;
         string ownCallConfirm;   // the offline wash or filter change waiting for Confirm or Cancel, if any
+        string ownCallName;      // under this name
         string renderedUnitLog = "";
         TwinState lastState;
         // Training mode (a training API): banner, notices, cost of waiting and the debrief. Hidden on the live twin.
@@ -73,7 +85,7 @@ namespace TurbineIQ
         Label detailTitle, detailRole, detailStatus, alarmText;
         VisualElement detailDot;
         TextField nameField, apiField;
-        Button modeLive, modeReplay, sunFixed, sunTwin, qualityHigh, qualityBalanced;
+        Button modeLive, modeReplay, recordGrid, recordFouling, sunFixed, sunTwin, qualityHigh, qualityBalanced;
         Slider hourSlider;
         Label hourValue;
         readonly Dictionary<string, (Label value, VisualElement band, VisualElement marker, VisualElement zero, Sparkline spark, Label note)> healthRows =
@@ -83,6 +95,7 @@ namespace TurbineIQ
         Dictionary<string, SiteAssetView> views = new Dictionary<string, SiteAssetView>();
         readonly HashSet<int> pending = new HashSet<int>();
         bool replay;
+        LinkStatus linkStatus;
         float fps = 60f, frameMs = 16f;
         string renderedRecs = "";
 
@@ -96,6 +109,12 @@ namespace TurbineIQ
                 var focused = root?.panel?.focusController?.focusedElement as VisualElement;
                 return focused != null && (focused is TextField || focused.GetFirstAncestorOfType<TextField>() != null);
             }
+        }
+
+        /// <summary>Gives the keyboard back to the camera or the operator.</summary>
+        public void StopTyping()
+        {
+            if (Typing) (root.panel.focusController.focusedElement as VisualElement)?.Blur();
         }
 
         void Start() => EnsureBuilt();
@@ -164,6 +183,13 @@ namespace TurbineIQ
             frame.tooltip = "Frame the whole site (F)";
             var gear = MakeButton(chips, "Settings", ToggleSettings, "icon-button");
             gear.tooltip = "Settings";
+
+            // Grid event banner, between the KPI tiles and the right column. A click opens the switchyard.
+            gridBanner = Box(root, "panel", "grid-banner");
+            gridBannerTitle = Text(gridBanner, "", "grid-banner-title");
+            gridBannerText = Text(gridBanner, "", "grid-banner-text");
+            gridBanner.RegisterCallback<ClickEvent>(_ => AssetChosen?.Invoke(SiteModel.Switchyard));
+            gridBanner.style.display = DisplayStyle.None;
 
             // Left column: KPI tiles, then the asset list under them (laid out together so they never overlap).
             var left = Box(root, "left");
@@ -253,6 +279,7 @@ namespace TurbineIQ
             machinePanel.style.display = DisplayStyle.None;
 
             BuildUnitPanel(column);
+            BuildOrdersPanel(column);
 
             healthPanel = Box(column, "panel");
             Text(healthPanel, "MACHINE HEALTH (UKF ESTIMATE, ±2σ)", "panel-title");
@@ -275,7 +302,7 @@ namespace TurbineIQ
             recsPanel = Box(column, "panel");
             Text(recsPanel, "MAINTENANCE RECOMMENDATIONS", "panel-title");
             Text(recsPanel, "Decided by", "field-label");
-            nameField = Add(recsPanel, new TextField { value = PlayerPrefs.GetString("turbineiq.decidedBy", "") }, "name-field");
+            nameField = Add(recsPanel, NewNameField(), "name-field");
             nameField.RegisterValueChangedCallback(e =>
             {
                 PlayerPrefs.SetString("turbineiq.decidedBy", e.newValue.Trim());
@@ -355,6 +382,13 @@ namespace TurbineIQ
                 apiField.SetEnabled(false);
                 Text(source, "The web version plays a recorded stream of the twin. Live data and approvals run in the Windows app.", "settings-help");
             }
+
+            var recording = Box(card, "settings-row");
+            Text(recording, "Recording", "field-label");
+            var recordSeg = Box(recording, "segmented");
+            recordGrid = MakeButton(recordSeg, "Line outage and wash", () => RecordingChanged?.Invoke(TwinLink.GridRecording), "segment", "first");
+            recordFouling = MakeButton(recordSeg, "Six weeks of fouling", () => RecordingChanged?.Invoke(TwinLink.FoulingRecording), "segment", "last");
+            Text(recording, "The six-week recording has no grid readings, work orders or crews.", "settings-help");
 
             var sun = Box(card, "settings-row");
             var sunHead = Box(sun, "settings-head");
@@ -455,9 +489,10 @@ namespace TurbineIQ
 
         // ------------------------------------------------------------------ status
 
-        public void SetLink(LinkStatus status, LinkMode mode, string error)
+        public void SetLink(LinkStatus status, LinkMode mode, string recording, string error)
         {
             replay = mode == LinkMode.Replay;
+            linkStatus = status;
             string text; string tone;
             switch (status)
             {
@@ -471,6 +506,8 @@ namespace TurbineIQ
             linkChip.parent.tooltip = string.IsNullOrEmpty(error) ? "" : error;
             modeLive.EnableInClassList("on", !replay);
             modeReplay.EnableInClassList("on", replay);
+            recordGrid.EnableInClassList("on", recording == TwinLink.GridRecording);
+            recordFouling.EnableInClassList("on", recording == TwinLink.FoulingRecording);
             renderedRecs = ""; // decision buttons depend on the mode
         }
 
@@ -528,6 +565,12 @@ namespace TurbineIQ
             views = latestViews;
             var latest = state.Latest;
             assetIdLabel.text = $"{state.AssetId} · onshore worksite";
+            if (linkStatus == LinkStatus.Open && state.HasSnapshot)
+            {
+                // The stream can be open while the API has lost the plant simulator: then nothing here is live.
+                linkChip.text = state.BusConnected ? "Live stream" : "No plant data";
+                SetTone(linkChip.parent, state.BusConnected ? "ok" : "alert");
+            }
 
             bool running = SiteModel.IsRunning(latest);
             unitChip.text = latest == null ? "No sample yet" : running ? "Unit running" : $"Unit {SiteModel.Pretty(latest.Status)}";
@@ -542,6 +585,12 @@ namespace TurbineIQ
                 {
                     targetKpi[tag] = value.Value;
                     if (!shownKpi.ContainsKey(tag)) shownKpi[tag] = value.Value;
+                }
+                else if (targetKpi.Remove(tag))
+                {
+                    // Not measured now (the unit is off line): a dash, not the last value.
+                    shownKpi.Remove(tag);
+                    kpis[tag].value.text = "—";
                 }
                 var tile = kpis[tag];
                 var series = new List<float>();
@@ -575,10 +624,12 @@ namespace TurbineIQ
                 kv.Value.text = value != null ? $"{SiteModel.Number(value.Value, digits)} {unit}" : "—";
             }
 
+            RenderGridBanner(state);
             RenderHealth(state);
             RenderAlarm(state.LatestHealth);
             RenderRecommendations(state);
             RenderUnit(state);
+            RenderOrders(state);
             RenderTraining(state.Training);
             lastState = state;
             RenderDetail();
@@ -601,7 +652,8 @@ namespace TurbineIQ
             if (kind != ownCallConfirm) ownCallConfirm = null;
             var cost = kind == null ? null : kind == "offline_wash" ? lastState?.Training?.Wash : lastState?.Training?.Filter;
             string costKey = cost == null ? "" : $"{cost.RateUsdH:0}|{cost.SinceLastUsd:0}|{cost.ActionUsd:0}";
-            string signature = $"{selected}|{kind}|{rec?.Id}|{(rec != null && pending.Contains(rec.Id))}|{replay}|{ownCallConfirm}|{unitPending}|{lastState?.Latest?.Status}|{costKey}";
+            var order = kind == null ? null : lastState?.OpenOrder(kind);
+            string signature = $"{OrderKey(order)}|{selected}|{kind}|{rec?.Id}|{(rec != null && pending.Contains(rec.Id))}|{replay}|{ownCallConfirm}|{unitPending}|{lastState?.Latest?.Status}|{SiteModel.BreakerClosed(lastState?.Latest, "LINE_BKR")}|{costKey}";
             if (signature == renderedOps) return;
             renderedOps = signature;
             detailOps.Clear();
@@ -610,11 +662,14 @@ namespace TurbineIQ
             string title = kind == "offline_wash" ? "Offline compressor wash" : "Inlet filter change";
             Text(detailOps, "OPERATE", "panel-title");
             if (cost != null) RenderWaitingCost(kind, cost);
-            if (rec == null)
+            // An open order carries the recommendation it came from: one place to approve it, not two.
+            if (order != null)
+                RenderOrder(detailOps, order, true);
+            else if (rec == null)
                 Text(detailOps, $"No {title.ToLowerInvariant()} proposed right now. The advisor proposes one when it pays.", "faint").style.whiteSpace = WhiteSpace.Normal;
             else
                 RenderRecommendationOps(rec);
-            RenderOwnCall(kind);
+            if (order == null || order.Waiting) RenderOwnCall(kind);
             Text(detailOps, "Goes to the plant simulator only, recorded with your name.", "faint").style.whiteSpace = WhiteSpace.Normal;
         }
 
@@ -687,7 +742,8 @@ namespace TurbineIQ
             if (Math.Abs(t.PriceMultiplier - 1.0) > 1e-6) market.Add($"Power price {SiteModel.Number(t.PriceMultiplier, 1)}× normal");
             trainingMarket.text = string.Join(" · ", market);
             trainingMarket.style.display = market.Count > 0 ? DisplayStyle.Flex : DisplayStyle.None;
-            trainingPending.style.display = t.DebriefPending ? DisplayStyle.Flex : DisplayStyle.None;
+            trainingPending.text = t.DebriefFailed ? "Session ended. The debrief could not be computed; the instructor has the reason." : "Session ended. Computing the debrief…";
+            trainingPending.style.display = t.DebriefPending || t.DebriefFailed ? DisplayStyle.Flex : DisplayStyle.None;
 
             string signature = $"{t.SessionId}|{t.Notices.Count}|{t.Advice.Count}|{t.HasDebrief}";
             if (signature == renderedTraining) return;
@@ -720,6 +776,8 @@ namespace TurbineIQ
             Text(trainingDebrief, "DEBRIEF", "panel-title");
             Text(trainingDebrief, t.Verdict, "training-verdict");
             Text(trainingDebrief, t.TeachingPoint, "rec-why");
+            if (t.EndedEarlyH != null)
+                Text(trainingDebrief, $"Ended early, after {Hours(t.EndedEarlyH.Value)} of {Hours(t.DurationH)}. Every run below stops at that hour.", "faint").style.whiteSpace = WhiteSpace.Normal;
             foreach (var r in t.Debrief)
             {
                 var row = Box(trainingDebrief, "debrief-row", r.Key == "trainee" ? "mine" : "ref");
@@ -750,14 +808,17 @@ namespace TurbineIQ
 
         /// <summary>
         /// At the compressor, an offline wash; at the filter house or the inlet, a filter change: on the operator's own
-        /// call, with the same confirmation step and name as the control room. Only offered while the unit runs; the
-        /// simulator refuses either while the unit is offline.
+        /// call, with the same confirmation step and name as the control room. Offered while the unit runs or the line is
+        /// out; the simulator refuses either during another job, a filter trip or a solver fault.
         /// </summary>
         void RenderOwnCall(string kind)
         {
             bool wash = kind == "offline_wash";
             string what = wash ? "a wash" : "a filter change";
-            bool running = SiteModel.IsRunning(lastState?.Latest);
+            // The unit stays down for a while after the line is back. The simulator takes a job in both cases.
+            bool tripped = lastState?.Latest?.Status == "grid_trip";
+            bool lineOut = tripped && SiteModel.BreakerClosed(lastState.Latest, "LINE_BKR") == false;
+            bool possible = tripped || SiteModel.IsRunning(lastState?.Latest);
             var box = Box(detailOps, "rec", "first", "wash");
             Text(box, wash ? "Wash now, on your call" : "Change filters now, on your call", "rec-title");
             if (ownCallConfirm != kind)
@@ -767,18 +828,20 @@ namespace TurbineIQ
                     : "Stops the unit for 4 h on the simulator while the filters are changed. The pressure drop falls back to clean.", "rec-why");
                 var actions = Box(box, "rec-actions");
                 var start = MakeButton(actions, unitPending ? "Sending…" : wash ? "Offline wash" : "Change filters", () => RequestOwnCall(kind), "btn");
-                start.SetEnabled(running && !unitPending && !replay);
+                start.SetEnabled(possible && !unitPending && !replay);
                 start.tooltip = replay ? "Replay mode: unit commands need the live twin."
-                    : !running ? $"The unit is not running. The simulator takes {what} only while it runs." : "Asks for confirmation before anything is sent";
-                if (!running && lastState?.Latest != null)
+                    : !possible ? $"The unit is down for another reason. The simulator takes {what} once it runs again." : "Asks for confirmation before anything is sent";
+                if (tripped)
+                    Text(box, (lineOut ? "The line is out and the unit is already down" : "The unit is still down after the line outage") + $", so {what} can be done now.", "faint")
+                        .style.whiteSpace = WhiteSpace.Normal;
+                else if (!possible && lastState?.Latest != null)
                     Text(box, $"Unit {SiteModel.Pretty(lastState.Latest.Status)}: {what} can start once it runs again.", "faint").style.whiteSpace = WhiteSpace.Normal;
             }
             else
             {
-                string name = nameField.value.Trim();
                 Text(box, wash
-                    ? $"Take the unit offline for an 8 h compressor wash on the plant simulator as {name}?"
-                    : $"Take the unit offline for a 4 h inlet filter change on the plant simulator as {name}?", "rec-why");
+                    ? $"Take the unit offline for an 8 h compressor wash on the plant simulator as {ownCallName}?"
+                    : $"Take the unit offline for a 4 h inlet filter change on the plant simulator as {ownCallName}?", "rec-why");
                 var actions = Box(box, "rec-actions");
                 MakeButton(actions, "Confirm and send", () => ConfirmOwnCall(kind), "btn", "primary");
                 MakeButton(actions, "Cancel", () => { ownCallConfirm = null; RenderOps(); }, "btn");
@@ -795,18 +858,18 @@ namespace TurbineIQ
                 return;
             }
             ownCallConfirm = kind;
+            ownCallName = nameField.value.Trim();
             RenderOps();
         }
 
         void ConfirmOwnCall(string kind)
         {
-            string name = nameField.value.Trim();
             ownCallConfirm = null;
-            if (name.Length == 0 || replay) { RenderOps(); return; }
+            if (replay) { RenderOps(); return; }
             unitPending = true;
             ApplyUnitButtons();
             RenderOps();
-            UnitCommand?.Invoke(kind, null, name);
+            UnitCommand?.Invoke(kind, null, ownCallName);
         }
 
         static Color ToneColor(Tone tone) => SiteModel.ToneColor(tone);
@@ -816,6 +879,7 @@ namespace TurbineIQ
             dot.EnableInClassList("tone-ok", tone == Tone.Nominal);
             dot.EnableInClassList("tone-watch", tone == Tone.Watch);
             dot.EnableInClassList("tone-alert", tone == Tone.Alert);
+            dot.EnableInClassList("tone-unknown", tone == Tone.Unknown);
         }
 
         void RenderHealth(TwinState state)
@@ -848,14 +912,40 @@ namespace TurbineIQ
             }
         }
 
+        /// <summary>The grid event in progress, with when it began. When it clears, a toast says so.</summary>
+        void RenderGridBanner(TwinState state)
+        {
+            var e = state.ActiveGridEvent;
+            if (e == null)
+            {
+                // A new snapshot can simply lack the event (the API restarted), so only a recorded end counts. Without
+                // events from the API, the readings that showed it have to be there and back to normal.
+                bool over = bannerEvent != null && (state.GridEvents != null
+                    ? state.GridEvents.Any(x => x.Id == bannerEvent.Id && !x.Active)
+                    : SiteModel.BreakerClosed(state.Latest, "LINE_BKR") != null);
+                if (over) Toast($"Grid event over: {bannerEvent.Label}.", true);
+                bannerEvent = null;
+                gridBanner.style.display = DisplayStyle.None;
+                return;
+            }
+            bannerEvent = e;
+            gridBannerTitle.text = $"GRID EVENT · {e.Label}";
+            string detail = string.IsNullOrEmpty(e.Detail) ? SiteModel.GridDetail(e.Kind, state.Latest) : e.Detail;
+            gridBannerText.text = $"Since {e.StartedAt:dd MMM HH:mm} sim. {detail}";
+            gridBanner.EnableInClassList("trip", e.Kind == "line_trip");
+            gridBanner.style.display = DisplayStyle.Flex;
+        }
+
         void RenderAlarm(Health health)
         {
             var alarm = health?.Alarm;
             alarmPanel.style.display = alarm == null ? DisplayStyle.None : DisplayStyle.Flex;
             if (alarm == null) return;
             string bias = alarm.Bias != null ? $" Estimated bias {SiteModel.Number(alarm.Bias.Value, 2)}." : "";
-            alarmText.text = $"The twin's residual check points at {alarm.Suspect ?? "a sensor"} (statistic {SiteModel.Number(alarm.Statistic, 1)}).{bias} " +
-                             "Health is estimated without it until the sensor is checked.";
+            string statistic = $"(statistic {SiteModel.Number(alarm.Statistic, 1)})";
+            alarmText.text = alarm.Suspect != null
+                ? $"The twin's residual check points at {alarm.Suspect} {statistic}.{bias} Health is estimated without it until the sensor is checked."
+                : $"The twin's residual check fails {statistic}, but the data can't name the sensor. Health may be biased until the instruments are checked.";
         }
 
         void RenderRecommendations(TwinState state)
@@ -899,6 +989,14 @@ namespace TurbineIQ
             }
         }
 
+        const int MaxNameLength = 120; // the API takes no longer names
+
+        static TextField NewNameField()
+        {
+            string saved = PlayerPrefs.GetString("turbineiq.decidedBy", "");
+            return new TextField { maxLength = MaxNameLength, value = saved.Length > MaxNameLength ? saved.Substring(0, MaxNameLength) : saved };
+        }
+
         bool Decide(int id, bool approve)
         {
             string name = nameField.value.Trim();
@@ -934,7 +1032,7 @@ namespace TurbineIQ
             unitDispatch.style.whiteSpace = WhiteSpace.Normal;
 
             Text(unitPanel, "Operator", "field-label");
-            unitName = Add(unitPanel, new TextField { value = PlayerPrefs.GetString("turbineiq.decidedBy", "") }, "name-field");
+            unitName = Add(unitPanel, NewNameField(), "name-field");
             unitName.RegisterValueChangedCallback(e =>
             {
                 PlayerPrefs.SetString("turbineiq.decidedBy", e.newValue.Trim());
@@ -995,6 +1093,7 @@ namespace TurbineIQ
             }
             confirmCommand = command;
             confirmMw = mw;
+            unitConfirmName = name;
             unitConfirmText.text = $"Send “{UnitTitle(command, mw)}” to the plant simulator as {name}?";
             unitConfirm.style.display = DisplayStyle.Flex;
             ApplyUnitButtons();
@@ -1003,15 +1102,13 @@ namespace TurbineIQ
         void ConfirmUnit()
         {
             if (confirmCommand == null) return;
-            string name = unitName.value.Trim();
-            if (name.Length == 0) { CancelUnit(); return; }
             unitPending = true;
             unitConfirm.style.display = DisplayStyle.None;
             var command = confirmCommand;
             var mw = confirmMw;
             confirmCommand = null;
             ApplyUnitButtons();
-            UnitCommand?.Invoke(command, mw, name);
+            UnitCommand?.Invoke(command, mw, unitConfirmName);
         }
 
         void CancelUnit()
@@ -1045,6 +1142,7 @@ namespace TurbineIQ
             if (unitPanel == null) return;
             bool show = selected == ControlRoomId;
             unitPanel.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
+            ordersPanel.style.display = show && lastState != null && lastState.HasWorkOrders ? DisplayStyle.Flex : DisplayStyle.None;
             if (!show && confirmCommand != null) CancelUnit();
         }
 
@@ -1075,6 +1173,234 @@ namespace TurbineIQ
                 // The simulator's reason on its own line, so a long one doesn't squeeze the command's name.
                 if (ack != null && !ack.Accepted && !string.IsNullOrEmpty(ack.Reason))
                     Text(unitLog, ack.Reason, "faint").style.whiteSpace = WhiteSpace.Normal;
+            }
+        }
+
+        // ------------------------------------------------------------------ work orders (control room board)
+
+        void BuildOrdersPanel(VisualElement column)
+        {
+            ordersPanel = Box(column, "panel", "orders");
+            Text(ordersPanel, "WORK ORDERS", "panel-title");
+            ordersCrews = Box(ordersPanel);
+            ordersList = Box(ordersPanel);
+            ordersPanel.style.display = DisplayStyle.None;
+        }
+
+        /// <summary>Scrolls the side column to the work orders (review shots).</summary>
+        public void ShowOrders() => sideScroll?.ScrollTo(ordersPanel);
+
+        /// <summary>Hides or shows the whole HUD (review shots of a wall board).</summary>
+        public void SetShown(bool on) => document.rootVisualElement.style.display = on ? DisplayStyle.Flex : DisplayStyle.None;
+
+        string OrderKey(WorkOrder o) => o == null ? "" : $"{o.Id}:{o.State}:{o.Approved}:{o.PlannedStart}:{o.Crew}:{o.Reason}:{o.SentAt}:{orderConfirm}:{orderPending}:{replay}";
+
+        void RenderOrders(TwinState state)
+        {
+            if (ordersPanel == null) return;
+            ordersPanel.style.display = selected == ControlRoomId && state.HasWorkOrders ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!state.HasWorkOrders) return;
+            DropStaleConfirm(state);
+            // Open jobs first, then the latest closed ones.
+            var open = state.WorkOrders.Where(o => o.Open).ToList();
+            var closed = state.WorkOrders.Where(o => !o.Open).OrderByDescending(o => o.FinishedAt ?? o.CreatedAt).Take(2).ToList();
+            // Only what the panel shows: a rebuild for anything else could swallow a click on its buttons.
+            string signature = string.Join("|", open.Concat(closed).Select(OrderKey))
+                + "/" + string.Join("|", state.Crews.Select(c => $"{c.Name}:{CrewText(c, state)}"))
+                + $"/{orderConfirm}/{orderPending}/{replay}";
+            if (signature == renderedOrders) return;
+            renderedOrders = signature;
+
+            ordersCrews.Clear();
+            foreach (var crew in state.Crews)
+            {
+                var row = Box(ordersCrews, "kv");
+                Text(row, SiteModel.Pretty(crew.Name), "kv-label");
+                Text(row, CrewText(crew, state), "kv-value");
+            }
+
+            ordersList.Clear();
+            foreach (var order in open.Concat(closed)) RenderOrder(ordersList, order, false);
+            if (open.Count == 0 && closed.Count == 0) Text(ordersList, "No work orders yet.", "empty");
+            foreach (var kind in new[] { "offline_wash", "filter_change" })
+            {
+                if (state.OpenOrder(kind) != null) continue;
+                string captured = kind;
+                if (orderConfirm == "create:" + kind)
+                {
+                    ConfirmOrder(ordersList, $"Add {JobText(kind)} to the board as {confirmName}? It still needs approval before anything is sent.");
+                    continue;
+                }
+                var button = MakeButton(ordersList, kind == "offline_wash" ? "Plan a compressor wash" : "Plan a filter change", () => RequestOrder("create", captured), "btn", "order-new");
+                button.SetEnabled(!orderPending && !replay);
+                if (replay) button.tooltip = "Replay mode: work orders need the live twin.";
+            }
+            Text(ordersList, "Crews and shifts are synthetic. An approved job goes to the plant simulator only, at its planned start.", "faint").style.whiteSpace = WhiteSpace.Normal;
+        }
+
+        /// <summary>A question whose step is no longer possible goes away: the job started, or someone else decided it.</summary>
+        void DropStaleConfirm(TwinState state)
+        {
+            if (orderConfirm == null) return;
+            int split = orderConfirm.IndexOf(':');
+            string action = orderConfirm.Substring(0, split), target = orderConfirm.Substring(split + 1);
+            bool possible = action == "create" ? state.OpenOrder(target) == null
+                : action == "approve" ? state.Order(target)?.CanApprove == true
+                : state.Order(target)?.CanCancel == true;
+            if (!possible) orderConfirm = null;
+        }
+
+        static string JobText(string kind) => kind == "offline_wash" ? "an 8 h offline compressor wash" : "a 4 h inlet filter change";
+
+        public static string CrewText(CrewStatus crew, TwinState state)
+        {
+            switch (crew.State)
+            {
+                case "working":
+                    var order = state.Order(crew.WorkOrder);
+                    return order == null ? "Working" : $"On {order.Id}, {(order.Kind == "offline_wash" ? "wash" : "filter change")}";
+                case "available": return "Available";
+                case "absent": return "Absent today";
+                case "off_shift": return crew.NextStart != null ? $"Off shift, next slot {crew.NextStart:ddd HH:mm}" : "Off shift";
+                default: return SiteModel.Pretty(crew.State);
+            }
+        }
+
+        /// <summary>One order: what, where it stands, who, and Approve or Cancel while it can still change.</summary>
+        void RenderOrder(VisualElement parent, WorkOrder order, bool first)
+        {
+            var item = Box(parent, "rec");
+            if (first) item.AddToClassList("first");
+            var head = Box(item, "rec-head");
+            Text(head, order.Title, "rec-title");
+            Text(head, $"{order.Id} · {SiteModel.Pretty(order.State)}", "rec-status");
+            var status = Text(item, order.Status, "order-status");
+            status.EnableInClassList("text-watch", order.InProgress);
+            var who = new List<string>();
+            if (!string.IsNullOrEmpty(order.Crew)) who.Add(SiteModel.Pretty(order.Crew));
+            if (order.RecommendationId != null) who.Add($"from advice #{order.RecommendationId}");
+            if (!string.IsNullOrEmpty(order.DecidedBy)) who.Add($"by {order.DecidedBy}");
+            if (who.Count > 0) Text(item, string.Join(" · ", who), "faint").style.whiteSpace = WhiteSpace.Normal;
+            if (!string.IsNullOrEmpty(order.Reason)) Text(item, order.Reason, "rec-why");
+            else if (order.CanApprove && !string.IsNullOrEmpty(order.Justification)) Text(item, order.Justification, "rec-why");
+            if (!order.CanCancel) return;
+
+            if (orderConfirm == "approve:" + order.Id)
+            {
+                ConfirmOrder(item, $"Approve {order.Id} as {confirmName}? The plant simulator takes the unit off line for {JobText(order.Kind)} at the planned start, or straight away if a crew is free now.");
+                return;
+            }
+            if (orderConfirm == "cancel:" + order.Id)
+            {
+                ConfirmOrder(item, $"Cancel {order.Id} as {confirmName}?" + (order.RecommendationId != null ? " This also rejects the recommendation it came from." : ""));
+                return;
+            }
+            var actions = Box(item, "rec-actions");
+            if (order.CanApprove)
+            {
+                var approve = MakeButton(actions, orderPending ? "Sending…" : "Approve", () => RequestOrder("approve", order.Id), "btn", "primary");
+                approve.SetEnabled(!orderPending && !replay);
+                if (replay) approve.tooltip = "Replay mode: work orders need the live twin.";
+            }
+            var cancel = MakeButton(actions, "Cancel order", () => RequestOrder("cancel", order.Id), "btn");
+            cancel.SetEnabled(!orderPending && !replay);
+            if (replay) cancel.tooltip = "Replay mode: work orders need the live twin.";
+        }
+
+        void ConfirmOrder(VisualElement parent, string question)
+        {
+            Text(parent, question, "rec-why");
+            var actions = Box(parent, "rec-actions");
+            MakeButton(actions, "Confirm", SendOrder, "btn", "primary");
+            MakeButton(actions, "Back", () => { orderConfirm = null; RefreshOrders(); }, "btn");
+        }
+
+        void RequestOrder(string action, string target)
+        {
+            if (replay) { Toast("Replay mode: work orders need the live twin.", false); return; }
+            if (nameField.value.Trim().Length == 0)
+            {
+                Toast("Add your name under “Decided by” first.", false);
+                nameField.Focus();
+                return;
+            }
+            orderConfirm = $"{action}:{target}";
+            confirmName = nameField.value.Trim();
+            RefreshOrders();
+        }
+
+        void SendOrder()
+        {
+            if (orderConfirm == null) return;
+            int split = orderConfirm.IndexOf(':');
+            string action = orderConfirm.Substring(0, split), target = orderConfirm.Substring(split + 1);
+            orderConfirm = null;
+            if (replay) { RefreshOrders(); return; }
+            orderPending = true;
+            RefreshOrders();
+            OrderAction?.Invoke(action, target, confirmName);
+        }
+
+        public void OrderDone(bool ok, string message)
+        {
+            orderPending = false;
+            RefreshOrders();
+            Toast(message, ok);
+        }
+
+        void RefreshOrders()
+        {
+            if (lastState != null) RenderOrders(lastState);
+            RenderOps();
+        }
+
+        // ------------------------------------------------------------------ crew markers
+
+        readonly Dictionary<string, (VisualElement pin, VisualElement dot, Label text, Label value)> crewPins =
+            new Dictionary<string, (VisualElement, VisualElement, Label, Label)>();
+        IReadOnlyList<CrewMarkers.Marker> crewMarkers;
+
+        /// <summary>Labels over the crews in the scene, placed with the equipment labels every frame.</summary>
+        public void SetCrewMarkers(IReadOnlyList<CrewMarkers.Marker> markers)
+        {
+            crewMarkers = markers;
+            foreach (var marker in markers)
+            {
+                string key = "crew:" + marker.Name;
+                if (!crewPins.TryGetValue(key, out var pin))
+                {
+                    var box = Box(labels, "pin", "crew-pin", "hidden");
+                    string target = marker.Name;
+                    box.RegisterCallback<ClickEvent>(_ =>
+                    {
+                        foreach (var m in crewMarkers) if (m.Name == target && m.AssetId != null) AssetChosen?.Invoke(m.AssetId);
+                    });
+                    crewPins[key] = pin = (box, Box(box, "pin-dot"), Text(box, "", "pin-text"), Text(box, "", "pin-value"));
+                }
+                pin.text.text = SiteModel.Pretty(marker.Name);
+                pin.value.text = marker.Text;
+                SetDotTone(pin.dot, marker.Working ? Tone.Watch : Tone.Nominal);
+            }
+        }
+
+        void AddCrewPins(Vector3 camPos, bool settings)
+        {
+            if (crewMarkers == null) return;
+            foreach (var marker in crewMarkers)
+            {
+                string key = "crew:" + marker.Name;
+                if (!crewPins.TryGetValue(key, out var pin)) continue;
+                var viewport = viewCamera.WorldToViewportPoint(marker.Anchor);
+                bool onScreen = viewport.z > 0f && viewport.x > -0.05f && viewport.x < 1.05f && viewport.y > -0.05f && viewport.y < 1.05f;
+                if (settings || !marker.Visible || !onScreen) { SetPinShown(key, pin.pin, false); continue; }
+                var p = RuntimePanelUtils.CameraTransformWorldToPanel(labels.panel, marker.Anchor, viewCamera);
+                pin.pin.style.left = Mathf.Round(p.x);
+                pin.pin.style.top = Mathf.Round(p.y);
+                float w = pin.pin.layout.width, h = pin.pin.layout.height;
+                if (float.IsNaN(w) || w <= 0f) w = 190f;
+                if (float.IsNaN(h) || h <= 0f) h = 26f;
+                // A crew at work outranks the plain equipment labels; one standing by gives way to them.
+                candidates.Add((key, pin.pin, new Rect(p.x - w * 0.5f, p.y - h, w, h), marker.Working ? 2 : 5, Vector3.Distance(camPos, marker.Anchor)));
             }
         }
 
@@ -1118,7 +1444,7 @@ namespace TurbineIQ
             detailTitle.text = "Onshore worksite";
             detailRole.text = "Single-shaft gas turbine plant in a hot inland desert (simulated). Click any equipment, a label or a row on the left to inspect it.";
             int watch = views.Values.Count(v => v.Tone == Tone.Watch), alert = views.Values.Count(v => v.Tone == Tone.Alert);
-            detailStatus.text = alert > 0 ? $"{alert} asset(s) strongly degraded" : watch > 0 ? $"{watch} asset(s) degrading" : "All assets within display band";
+            detailStatus.text = alert > 0 ? $"{alert} asset(s) in the alert band" : watch > 0 ? $"{watch} asset(s) in the watch band" : "All assets within display band";
             SetDotTone(detailDot, alert > 0 ? Tone.Alert : watch > 0 ? Tone.Watch : Tone.Nominal);
         }
 
@@ -1183,7 +1509,7 @@ namespace TurbineIQ
                 views.TryGetValue(kv.Key, out var view);
                 var tone = view?.Tone ?? Tone.Nominal;
                 // From far away the assets crowd together: show only the ones that need attention, and the selection.
-                bool crowded = distance > 330f && kv.Key != selected && kv.Key != binder.Hovered && tone == Tone.Nominal;
+                bool crowded = distance > 330f && kv.Key != selected && kv.Key != binder.Hovered && (tone == Tone.Nominal || tone == Tone.Unknown);
                 if (!onScreen || crowded) { SetPinShown(kv.Key, pin, false); continue; }
 
                 var p = RuntimePanelUtils.CameraTransformWorldToPanel(labels.panel, asset.Anchor, viewCamera);
@@ -1207,6 +1533,7 @@ namespace TurbineIQ
                 if (behind) rank += 5;
                 candidates.Add((kv.Key, pin, rect, rank, distance));
             }
+            AddCrewPins(camPos, settings);
             if (candidates.Count == 0) return;
 
             CollectBlockers();
@@ -1246,9 +1573,10 @@ namespace TurbineIQ
             AddBlocker(topbar.worldBound);
             AddBlocker(kpiRow.worldBound);
             AddBlocker(assetList.worldBound);
+            if (gridBanner.resolvedStyle.display != DisplayStyle.None) AddBlocker(gridBanner.worldBound);
             // The right column scrolls: only the part of each panel inside its viewport covers the scene.
             var viewport = side.worldBound;
-            foreach (var panel in new[] { alarmPanel, detail, machinePanel, healthPanel, recsPanel })
+            foreach (var panel in sideScroll.contentContainer.Children())
                 if (panel.resolvedStyle.display != DisplayStyle.None) AddBlocker(Clip(panel.worldBound, viewport));
             foreach (var child in bottom.Children()) AddBlocker(child.worldBound);
             foreach (var child in toasts.Children()) AddBlocker(child.worldBound);

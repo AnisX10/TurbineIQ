@@ -147,7 +147,8 @@ export interface LiveRecommendation {
   id: number
   kind: string
   justification: string
-  status: 'open' | 'approved' | 'rejected'
+  /** expired: raised in an earlier run of the simulator. */
+  status: 'open' | 'approved' | 'rejected' | 'expired'
   time?: string
 }
 
@@ -158,6 +159,33 @@ export interface LiveAck {
   time?: string
 }
 
+export type GridEventKind = 'line_trip' | 'frequency_dip' | 'high_frequency' | 'voltage_sag'
+
+export interface GridEvent {
+  id: string
+  kind: GridEventKind
+  label: string
+  detail: string
+  started_at: string
+  ended_at: string | null
+  active: boolean
+}
+
+/** Switchyard and grid (synthetic), as /api/live/grid reads it from the telemetry. */
+export interface GridStatus {
+  available: boolean
+  synthetic: boolean
+  time: string | null
+  unit_status: string | null
+  breakers: { generator: 'open' | 'closed' | null; line: 'open' | 'closed' | null }
+  frequency_hz: number | null
+  hv_bus_kv: number | null
+  export_mw: number | null
+  export_mvar: number | null
+  transformer_oil_c: number | null
+  events: GridEvent[]
+}
+
 export interface LiveSnapshot {
   asset_id: string
   connected: boolean
@@ -165,6 +193,7 @@ export interface LiveSnapshot {
   health: LiveHealth[]
   recommendations: LiveRecommendation[]
   acks: LiveAck[]
+  grid?: GridStatus
   simulator_only: boolean
 }
 
@@ -173,5 +202,7 @@ export type LiveEvent =
   | { type: 'telemetry'; data: LiveTelemetry }
   | { type: 'health'; data: LiveHealth }
   | { type: 'recommendation'; data: LiveRecommendation }
-  | { type: 'decision'; data: { id: number; status: 'approved' | 'rejected' } }
+  | { type: 'decision'; data: { id: number; status: 'approved' | 'rejected' | 'expired' } }
   | { type: 'ack'; data: LiveAck }
+  | { type: 'grid'; data: GridStatus }
+  | { type: 'connection'; data: { connected: boolean } }

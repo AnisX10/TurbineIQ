@@ -10,16 +10,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import signal
 import threading
+from collections.abc import Callable
 
 from turbineiq.plant.bus import ContractError, ack_topic, decode_telemetry, telemetry_topic
 from turbineiq.plant.simulator import ASSET_ID
 
 from .recommendations import recommendation_id
+from .store import Store, StoreError
 
+_log = logging.getLogger(__name__)
 GOOD = 192
+# While the database is down, each message waits at most this long for it.
+CONNECT_TIMEOUT_S = 3
 
 
 def telemetry_rows(message: dict) -> list[tuple]:
@@ -42,11 +48,14 @@ def database_dsn() -> str:
 
 
 class Ingestor:
-    def __init__(self, connection, asset_id: str = ASSET_ID) -> None:
-        self.connection = connection
+    def __init__(
+        self, connection, asset_id: str = ASSET_ID, reconnect: Callable[[], object] | None = None
+    ) -> None:
+        self.store = Store(connection, reconnect)
         self.asset_id = asset_id
         self.rejected = 0
         self.ingested = 0
+        self.lost = 0  # valid messages the database could not take
         self._lock = threading.Lock()
 
     def on_telemetry(self, payload: bytes) -> None:
@@ -58,14 +67,28 @@ class Ingestor:
         if message["asset_id"] != self.asset_id:
             self.rejected += 1
             return
-        with self._lock, self.connection.cursor() as cursor:
-            cursor.executemany(
-                "INSERT INTO telemetry (time, asset_id, tag, value, quality) "
-                "VALUES (%s, %s, %s, %s, %s)",
-                telemetry_rows(message),
-            )
-            self.connection.commit()
-        self.ingested += 1
+
+        def write(connection) -> None:
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO telemetry (time, asset_id, tag, value, quality) "
+                    "VALUES (%s, %s, %s, %s, %s)",
+                    telemetry_rows(message),
+                )
+            connection.commit()
+
+        if self._write(write, "telemetry"):
+            self.ingested += 1
+
+    def _write(self, work: Callable[[object], None], what: str) -> bool:
+        with self._lock:
+            try:
+                self.store.run(work)
+            except StoreError as exc:
+                self.lost += 1
+                _log.warning("%s message not stored (%d so far): %s", what, self.lost, exc)
+                return False
+        return True
 
     def on_ack(self, payload: bytes) -> None:
         try:
@@ -79,18 +102,22 @@ class Ingestor:
             or not isinstance(ack.get("command"), dict)
         ):
             return
-        with self._lock, self.connection.cursor() as cursor:
-            cursor.execute(
-                "INSERT INTO command_log (sent_at, asset_id, recommendation_id, command) "
-                "VALUES (%s, %s, %s, %s)",
-                (
-                    ack.get("time"),
-                    self.asset_id,
-                    recommendation_id(ack["command"].get("request_id")),
-                    json.dumps(ack["command"]),
-                ),
-            )
-            self.connection.commit()
+
+        def write(connection) -> None:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO command_log (sent_at, asset_id, recommendation_id, command) "
+                    "VALUES (%s, %s, %s, %s)",
+                    (
+                        ack.get("time"),
+                        self.asset_id,
+                        recommendation_id(ack["command"].get("request_id")),
+                        json.dumps(ack["command"]),
+                    ),
+                )
+            connection.commit()
+
+        self._write(write, "command")
 
 
 def attach(client, ingestor: Ingestor) -> None:
@@ -118,22 +145,30 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--asset", default=ASSET_ID)
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    with psycopg.connect(database_dsn()) as connection:
-        ingestor = Ingestor(connection, args.asset)
-        client = mqtt.Client(
-            mqtt.CallbackAPIVersion.VERSION2, client_id=f"turbineiq-ingest-{args.asset}"
-        )
-        client.on_connect = lambda c, *_: attach(c, ingestor)
-        client.connect(args.host, args.port, keepalive=30)
-        client.loop_start()
-        stop.wait()
-        client.loop_stop()
-        client.disconnect()
-    print(f"ingested {ingestor.ingested} messages, rejected {ingestor.rejected}")
+
+    def connect():
+        return psycopg.connect(database_dsn(), connect_timeout=CONNECT_TIMEOUT_S)
+
+    ingestor = Ingestor(connect(), args.asset, connect)
+    client = mqtt.Client(
+        mqtt.CallbackAPIVersion.VERSION2, client_id=f"turbineiq-ingest-{args.asset}"
+    )
+    client.on_connect = lambda c, *_: attach(c, ingestor)
+    client.connect(args.host, args.port, keepalive=30)
+    client.loop_start()
+    stop.wait()
+    client.loop_stop()
+    client.disconnect()
+    ingestor.store.close()
+    print(
+        f"ingested {ingestor.ingested} messages, rejected {ingestor.rejected}, "
+        f"not stored {ingestor.lost}"
+    )
 
 
 if __name__ == "__main__":

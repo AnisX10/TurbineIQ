@@ -151,8 +151,9 @@ def test_high_frequency_lowers_output_by_the_droop():
 def test_a_dip_adds_output_only_where_there_is_headroom():
     base_calm, base_dip = _sim(), _sim()
     base_dip.grid.frequency_offset_hz = -0.4
-    # Equal up to the TESPy solver's own run-to-run noise (about 1e-14 relative).
-    assert base_dip.step()[1].true_tags["DWATT"] == pytest.approx(base_calm.step()[1].true_tags["DWATT"], rel=1e-9)
+    # Two solves of the same state can differ in the last digits (linear algebra library rounding).
+    calm_mw = base_calm.step()[1].true_tags["DWATT"]
+    assert base_dip.step()[1].true_tags["DWATT"] == pytest.approx(calm_mw, rel=1e-9)
 
     part_calm, part_dip = _sim(), _sim()
     for sim in (part_calm, part_dip):

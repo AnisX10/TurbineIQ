@@ -2,7 +2,7 @@ import { lazy, Suspense, useState } from 'react'
 import { BoundarySheet, IconRail, MobileBottomBar, PageHeader } from './Shell'
 import { TurbineStoreProvider } from './app/store'
 import { useTurbineStore } from './app/useTurbineStore'
-import { getBoundaryDetails } from './shellLogic'
+import { getBoundaryDetails, onPlantSimulator } from './shellLogic'
 import Overview from './features/overview/Overview'
 import './Shell.css'
 
@@ -10,6 +10,7 @@ const ComponentDetail = lazy(() => import('./features/component-detail/Component
 const Evidence = lazy(() => import('./features/evidence/Evidence'))
 const Assistant = lazy(() => import('./features/assistant/Assistant'))
 const LiveTwin = lazy(() => import('./features/live/LiveTwin'))
+const WorkOrders = lazy(() => import('./features/work-orders/WorkOrders'))
 const Instructor = lazy(() => import('./features/training/Instructor'))
 
 function RouteLoadingState({ label }: { label: string }) {
@@ -25,6 +26,7 @@ function RouteOutlet() {
   if (state.page === 'components') return <Suspense fallback={<RouteLoadingState label="component detail" />}><ComponentDetail /></Suspense>
   if (state.page === 'evidence') return <Suspense fallback={<RouteLoadingState label="Evidence" />}><Evidence /></Suspense>
   if (state.page === 'live') return <Suspense fallback={<RouteLoadingState label="Live twin" />}><LiveTwin /></Suspense>
+  if (state.page === 'work-orders') return <Suspense fallback={<RouteLoadingState label="Work orders" />}><WorkOrders /></Suspense>
   if (state.page === 'instructor') return <Suspense fallback={<RouteLoadingState label="Instructor station" />}><Instructor /></Suspense>
   if (state.page === 'assistant') return <Suspense fallback={<RouteLoadingState label="Assistant" />}><Assistant /></Suspense>
   return <Overview />
@@ -47,7 +49,7 @@ function AppShell() {
         <RouteOutlet />
       </main>
       <MobileBottomBar page={state.page} selectedComponentId={selectedComponentId} />
-      <BoundarySheet open={boundaryOpen} onClose={() => setBoundaryOpen(false)} seed={String(state.seed)} scenario={boundary.scenario} modelName={boundary.modelName} provenance={boundary.provenance} live={state.page === 'live' || state.page === 'instructor'} />
+      <BoundarySheet open={boundaryOpen} onClose={() => setBoundaryOpen(false)} seed={String(state.seed)} scenario={boundary.scenario} modelName={boundary.modelName} provenance={boundary.provenance} live={onPlantSimulator(state.page)} />
     </div>
   )
 }

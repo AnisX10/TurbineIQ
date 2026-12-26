@@ -77,7 +77,10 @@ def assess_data_quality(
         findings.append(f"required timestamp column {timestamp_column!r} is missing")
     else:
         timestamps = pd.to_datetime(frame[timestamp_column], errors="coerce", utc=True)
-        duplicate_timestamps = int(timestamps.duplicated().sum())
+        unreadable = int((timestamps.isna() & frame[timestamp_column].notna()).sum())
+        if unreadable:
+            findings.append(f"{unreadable} unreadable timestamp(s) found")
+        duplicate_timestamps = int(timestamps.dropna().duplicated().sum())
         out_of_order_timestamps = int(timestamps.dropna().diff().lt(pd.Timedelta(0)).sum())
         if duplicate_timestamps:
             findings.append(f"{duplicate_timestamps} duplicate timestamp(s) found")
@@ -89,6 +92,9 @@ def assess_data_quality(
         if column not in frame:
             continue
         numeric = pd.to_numeric(frame[column], errors="coerce")
+        unreadable = int((numeric.isna() & frame[column].notna()).sum())
+        if unreadable:
+            findings.append(f"{unreadable} non-numeric value(s) in {column}")
         invalid_count = int((numeric.notna() & (numeric <= 0)).sum())
         invalid_numeric_counts[column] = invalid_count
         if invalid_count:

@@ -43,6 +43,22 @@ The "Grid disturbance" scenario (`scenarios/grid-disturbance.toml`) uses all fou
 30-day tail, washing during the 12 h line outage scores about 563,000 USD, against about 558,000 for washing on a
 healthy grid at hour 2 and 549,000 for no wash (placeholder economics, seed 31).
 
+## Status API and web panel (Phase 8b)
+
+`GET /api/live/grid`, the `grid` key of the live snapshot and the `grid` message on `/api/live/stream` carry the same
+object: breaker states, frequency, HV bus voltage, export, transformer oil temperature and `events` (in force and the
+last few that ended). `api/grid.py` reads all of it from the measured tags. In a training session it therefore shows
+what the instruments show, never what the scenario has planned.
+
+| Event | Shown when |
+|---|---|
+| `line_trip` | The line breaker is open. A planned line outage looks the same. The bus is dead, so frequency and voltage are not judged |
+| `frequency_dip`, `high_frequency` | The frequency is more than 0.05 Hz (the governor deadband) from 50 Hz. A smaller offset is not shown, and the unit does not respond to it either |
+| `voltage_sag` | The bus is energised and more than 2 % below 132 kV. A shallower sag is not shown |
+
+The live simulator has no grid events of its own, so outside training the panel normally shows a quiet grid. An
+instructor can start one in a training session: see [the training guide](../worksite/TRAINING.md).
+
 ## Results stay the same without grid events
 
 The grid model and the grid tags draw from random streams of their own (`[seed, 2]` for the wander,

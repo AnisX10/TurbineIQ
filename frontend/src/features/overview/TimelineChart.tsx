@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { TimelinePoint } from '../../types'
-import { formatUtcTime, numberText, signedNumber } from '../../lib/format'
+import { MISSING_VALUE, formatUtcTime, numberText, signedNumber } from '../../lib/format'
 import { ValueWithUnit } from '../../lib/ValueWithUnit'
 import './TimelineChart.css'
 
@@ -29,7 +29,7 @@ function flagShape(x: number, y: number): string {
 }
 
 function chartNumber(value: number | null, unit: string): string {
-  if (value === null || !Number.isFinite(value)) return '?'
+  if (value === null || !Number.isFinite(value)) return MISSING_VALUE
   return numberText(value, unit === 'K' ? 1 : 2)
 }
 
@@ -118,7 +118,7 @@ export function TimelineChart({ timeline, selectedIndex, onSelect, series: suppl
         <button type="button" className="text-control" aria-pressed={table} onClick={() => setTable((value) => !value)}>{table ? 'View chart' : 'View as table'}</button>
       </div>
       {table ? (
-        <div className="timeline-table-wrap"><table className="timeline-table"><thead><tr><th>Time (UTC)</th>{series.map((item) => <th key={item.key}>{item.label} ({unit})</th>)}{residualValues && <th>Residual ({unit})</th>}{showStrip && <th>Screen</th>}</tr></thead><tbody>{timeline.map((row, index) => <tr key={row.timestamp_utc} className={index === selectedIndex ? 'is-selected' : ''}><td><button type="button" className="timeline-table-select" aria-label={`Select sample ${index + 1}, ${formatUtcTime(row.timestamp_utc)}`} onClick={() => onSelect(index)}>{formatUtcTime(row.timestamp_utc)}<span className="sr-only">, sample {index + 1}</span></button></td>{series.map((item) => <td key={item.key}>{chartNumber(item.values[index] ?? null, unit)}</td>)}{residualValues && <td className={residualValues[index] === 0 ? 'zero-value' : ''}>{residualValues[index] === null || residualValues[index] === undefined ? '?' : signedNumber(residualValues[index], unit === 'K' ? 1 : 2)}</td>}{showStrip && <td>{row.anomaly_flag ? 'Flagged by residual screen' : 'Not flagged'}</td>}</tr>)}</tbody></table></div>
+        <div className="timeline-table-wrap"><table className="timeline-table"><thead><tr><th>Time (UTC)</th>{series.map((item) => <th key={item.key}>{item.label} ({unit})</th>)}{residualValues && <th>Residual ({unit})</th>}{showStrip && <th>Screen</th>}</tr></thead><tbody>{timeline.map((row, index) => <tr key={row.timestamp_utc} className={index === selectedIndex ? 'is-selected' : ''}><td><button type="button" className="timeline-table-select" aria-label={`Select sample ${index + 1}, ${formatUtcTime(row.timestamp_utc)}`} onClick={() => onSelect(index)}>{formatUtcTime(row.timestamp_utc)}<span className="sr-only">, sample {index + 1}</span></button></td>{series.map((item) => <td key={item.key}>{chartNumber(item.values[index] ?? null, unit)}</td>)}{residualValues && <td className={residualValues[index] === 0 ? 'zero-value' : ''}>{residualValues[index] === null || residualValues[index] === undefined ? MISSING_VALUE : signedNumber(residualValues[index], unit === 'K' ? 1 : 2)}</td>}{showStrip && <td>{row.anomaly_flag ? 'Flagged by residual screen' : 'Not flagged'}</td>}</tr>)}</tbody></table></div>
       ) : (
         <div className="chart-scroll" role="region" aria-label="Scrollable chart plot" tabIndex={0}><div className="chart-canvas" style={{ width }}><svg className="responsive-chart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`${series.map((item) => item.label).join(', ')} across the synthetic timeline`}>
           {Array.from({ length: 5 }, (_, index) => {
@@ -135,10 +135,10 @@ export function TimelineChart({ timeline, selectedIndex, onSelect, series: suppl
           {directLabels.map((item) => item.finalX !== null && item.actualY !== null && <g key={`${item.key}-label`} className={`direct-${item.style}`}><path d={`M ${item.finalX} ${item.actualY} L ${width - margin.right + 5} ${item.labelY}`} className="direct-label-connector" /><text x={width - margin.right + 9} y={item.labelY + 4} className="direct-label">{item.label}</text></g>)}
           {selected && typeof selectedValue === 'number' && <g><line x1={selectedX} x2={selectedX} y1={margin.top} y2={plotBottom} className="chart-playhead" /><circle cx={selectedX} cy={selectedY} r="4" className="chart-selected-point" /></g>}
           {showStrip && <>
-            <text x="10" y={residualTop + 9} className="chart-axis-label">Residual ? {unit}</text>
+            <text x={width - margin.right + 9} y={residualTop + 38} className="chart-axis-label">Residual · {unit}</text>
             <text x={margin.left - 9} y={residualTop + 11} textAnchor="end" className="chart-axis-label">+{residualScale.toFixed(unit === 'K' ? 1 : 2)}</text>
             <text x={margin.left - 9} y={residualTop + 33} textAnchor="end" className="chart-axis-label">0.00</text>
-            <text x={margin.left - 9} y={residualTop + 54} textAnchor="end" className="chart-axis-label">?{residualScale.toFixed(unit === 'K' ? 1 : 2)}</text>
+            <text x={margin.left - 9} y={residualTop + 54} textAnchor="end" className="chart-axis-label">−{residualScale.toFixed(unit === 'K' ? 1 : 2)}</text>
             {timeline.map((row, index) => {
               const value = residuals[index]
               if (typeof value !== 'number' || !Number.isFinite(value)) return null
@@ -154,7 +154,7 @@ export function TimelineChart({ timeline, selectedIndex, onSelect, series: suppl
         </svg>{selected && <div className="chart-playhead-readout" style={{ left: chipX, top: chipY }}>{formatUtcTime(selected.timestamp_utc)} UTC{series.map((item) => <span key={item.key}>{item.label} {chartNumber(item.values[selectedIndex] ?? null, unit)} {unit}</span>)}</div>}</div></div>
       )}
       <p className="trend-summary">{trend}</p>
-      {selected && <div className="chart-readout" aria-label="Selected sample readout"><span>{formatUtcTime(selected.timestamp_utc)}</span>{series.map((item) => <span key={item.key}>{item.label} <ValueWithUnit value={chartNumber(item.values[selectedIndex] ?? null, unit)} unit={unit} /></span>)}{residualValues && <span>Residual <ValueWithUnit value={residualValues[selectedIndex] === null || residualValues[selectedIndex] === undefined ? '?' : signedNumber(residualValues[selectedIndex], unit === 'K' ? 1 : 2)} unit={unit} /></span>}</div>}
+      {selected && <div className="chart-readout" aria-label="Selected sample readout"><span>{formatUtcTime(selected.timestamp_utc)}</span>{series.map((item) => <span key={item.key}>{item.label} <ValueWithUnit value={chartNumber(item.values[selectedIndex] ?? null, unit)} unit={unit} /></span>)}{residualValues && <span>Residual <ValueWithUnit value={residualValues[selectedIndex] === null || residualValues[selectedIndex] === undefined ? MISSING_VALUE : signedNumber(residualValues[selectedIndex], unit === 'K' ? 1 : 2)} unit={unit} /></span>}</div>}
     </div>
   )
 }

@@ -1,4 +1,4 @@
-import type { ScenarioCard } from './trainingLogic'
+import type { GridEventRequest, ScenarioCard } from './trainingLogic'
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -23,5 +23,6 @@ export const trainingApi = {
   control: (action: 'pause' | 'resume' | 'end', by: string) => post(action, { by }),
   speed: (speed: number, by: string) => post('speed', { speed, by }),
   inject: (event: string, by: string) => post('inject', { event, by }),
+  gridEvent: (event: GridEventRequest, by: string) => post('grid-event', { ...event, by }),
   notice: (text: string, by: string) => post('notice', { text, by }),
 }

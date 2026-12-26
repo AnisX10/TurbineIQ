@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import re
 import shutil
@@ -54,10 +55,12 @@ def main() -> None:
         name = f"Build/{path.name}"
         build[key] = name
         blob = path.read_bytes()
+        # The page lets the browser keep the parts, so a new build needs new names or it would load old ones.
+        stamp = hashlib.sha256(blob).hexdigest()[:8]
         build["sizes"][name] = len(blob)
         parts = []
         for i in range(0, max(1, len(blob)), limit):
-            part = f"{name}.part{i // limit}.txt"
+            part = f"{name}.{stamp}.part{i // limit}.txt"
             text = base64.b64encode(blob[i : i + limit])
             (out / part).write_bytes(text)
             build["total"] += len(text)

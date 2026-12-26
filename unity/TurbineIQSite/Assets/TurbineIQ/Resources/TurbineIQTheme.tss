@@ -1,2 +1,4 @@
 @import url("unity-theme://default");
+/* A browser has no system fonts for Unity to fall back on, and the default font lacks the minus sign, Δ and σ. */
+:root { -unity-font-definition: resource("Fonts/LiberationSans-Regular"); }
 VisualElement {}

@@ -55,7 +55,7 @@ export interface TraineeView {
   price_multiplier: number
   cost_of_waiting: CostOfWaiting
   advice?: Advice[]
-  debrief?: 'pending'
+  debrief?: 'pending' | 'failed'
 }
 
 export interface TraineeAction {
@@ -87,6 +87,7 @@ export interface InstructorView {
   actions: TraineeAction[]
   pending_events: Array<{ id: string; kind: string; at_h: number }>
   injected: Array<{ event: string; at_h: number; by: string }>
+  debrief_error?: string | null
 }
 
 export interface DebriefRun {
@@ -101,6 +102,8 @@ export interface Debrief {
   session_id?: string
   trainee?: string
   standard?: boolean
+  /** Hours played when the instructor ended the session early; null when it ran to its end. */
+  ended_early_h?: number | null
   scenario: ScenarioCard
   verdict: string
   teaching_point: string
@@ -126,6 +129,7 @@ export interface TrainingSnapshot {
 export type TrainingEvent =
   | { type: 'snapshot'; data: TrainingSnapshot }
   | { type: 'trainee'; data: TraineeView | { type: 'debrief'; debrief: Debrief } }
+  | { type: 'connection'; data: { connected: boolean } }
   | { type: 'instructor'; data: InstructorView | { type: 'debrief'; debrief: Debrief } | { type: string } }
 
 export interface TrainingState {
@@ -142,6 +146,7 @@ export function reduceTraining(state: TrainingState, action: TrainingAction): Tr
   const { event } = action
   if (event.type === 'snapshot') return { ...state, snapshot: event.data }
   const base: TrainingSnapshot = state.snapshot ?? { asset_id: '', connected: true, trainee: null, instructor: null, debrief: null }
+  if (event.type === 'connection') return { ...state, snapshot: { ...base, connected: event.data.connected } }
   const data = event.data as { type?: string; debrief?: Debrief }
   if (data.type === 'debrief' && data.debrief) return { ...state, snapshot: { ...base, debrief: data.debrief } }
   if (event.type === 'trainee' && data.type === 'state') {
@@ -156,6 +161,39 @@ export function reduceTraining(state: TrainingState, action: TrainingAction): Tr
   return state
 }
 
+export type GridEventKind = 'frequency_dip' | 'high_frequency' | 'voltage_sag' | 'line_trip'
+
+export interface GridEventRequest {
+  kind: GridEventKind
+  duration_h: number
+  offset_hz?: number
+  depth_pu?: number
+  text?: string
+}
+
+// Limits as in plant/grid.py and the training API; the runner has the last word.
+export const MAX_GRID_EVENT_H = 72
+export const GRID_EVENTS: Record<GridEventKind, { label: string; size?: { label: string; max: number; initial: string } }> = {
+  frequency_dip: { label: 'Frequency dip', size: { label: 'Drop, Hz', max: 1.5, initial: '0.4' } },
+  high_frequency: { label: 'High frequency', size: { label: 'Rise, Hz', max: 1.5, initial: '0.3' } },
+  voltage_sag: { label: 'Voltage sag', size: { label: 'Depth, %', max: 50, initial: '12' } },
+  line_trip: { label: 'Line trip' },
+}
+
+/** The request for the instructor's form, or null while a number is missing or out of range. */
+export function gridEventRequest(kind: GridEventKind, duration: string, size: string, text = ''): GridEventRequest | null {
+  const duration_h = duration.trim() ? Number(duration) : NaN
+  if (!(duration_h > 0 && duration_h <= MAX_GRID_EVENT_H)) return null
+  const request: GridEventRequest = { kind, duration_h }
+  if (text.trim()) request.text = text.trim()
+  const spec = GRID_EVENTS[kind].size
+  if (!spec) return request
+  const value = size.trim() ? Number(size) : NaN
+  if (!(value > 0 && value <= spec.max)) return null
+  if (kind === 'voltage_sag') return { ...request, depth_pu: value / 100 }
+  return { ...request, offset_hz: kind === 'frequency_dip' ? -value : value }
+}
+
 export function usd(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '-'
   const sign = value < 0 ? '-' : ''
@@ -163,13 +201,15 @@ export function usd(value: number | null | undefined): string {
 }
 
 export function signedUsd(value: number): string {
-  return `${value >= 0 ? '+' : '-'}${Math.abs(Math.round(value)).toLocaleString('en-US')} USD`
+  const rounded = Math.round(value)
+  return `${rounded > 0 ? '+' : rounded < 0 ? '-' : ''}${Math.abs(rounded).toLocaleString('en-US')} USD`
 }
 
 export function hours(value: number): string {
   if (!Number.isFinite(value)) return '-'
-  const whole = Math.floor(value)
-  const minutes = Math.round((value - whole) * 60)
+  const total = Math.round(value * 60) // whole minutes first, or 1.999 h reads "1 h 60"
+  const whole = Math.floor(total / 60)
+  const minutes = total - whole * 60
   return minutes === 0 ? `${whole} h` : `${whole} h ${String(minutes).padStart(2, '0')}`
 }
 

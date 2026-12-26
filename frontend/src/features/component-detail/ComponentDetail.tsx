@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import type { KeyboardEvent } from 'react'
+import { routeHash } from '../../app/router'
 import { useTurbineStore } from '../../app/useTurbineStore'
 import type { TwinComponentState, TwinMetric } from '../../types'
 import { formatUtcTimestamp, metricDigits, metricNumber, numberText, signedNumber } from '../../lib/format'
 import { ValueWithUnit } from '../../lib/ValueWithUnit'
 import { EngineOfflineBanner } from '../../components/ui/EngineOfflineBanner'
-import { presentMetric } from '../overview/metricFormatting'
+import { metricSeriesOf, presentMetric } from '../overview/metricFormatting'
 import { PublishedReferenceBlock } from '../overview/PublishedReference'
 import { ReplayTimeline } from '../overview/ReplayTimeline'
 import { TimelineChart } from '../overview/TimelineChart'
@@ -80,34 +81,32 @@ export default function ComponentDetail() {
   }
 
   if (!state.run || !snapshot || !component) {
-    return <div className="component-detail-page" id="route-outlet"><div className="detail-breadcrumb"><a href="#/overview">Overview</a><span aria-hidden="true">/</span><span>{componentName}</span><span className="neutral-status">Synthetic</span></div>{state.engineStatus === 'offline' ? <EngineOfflineBanner /> : state.requestError ? <div className="request-banner" role="alert"><span>{state.requestError}</span><button type="button" className="button-quiet" onClick={retry}>Retry</button></div> : <LoadingState />}</div>
+    return <div className="component-detail-page" id="route-outlet"><div className="detail-breadcrumb"><a href={routeHash({ ...state, page: 'overview' })}>Overview</a><span aria-hidden="true">/</span><span>{componentName}</span><span className="neutral-status">Synthetic</span></div>{state.engineStatus === 'offline' ? <EngineOfflineBanner /> : state.requestError ? <div className="request-banner" role="alert"><span>{state.requestError}</span><button type="button" className="button-quiet" onClick={retry}>Retry</button></div> : <LoadingState />}</div>
   }
 
   const timeline = state.run.timeline
-  const selectedMetric = component.metrics.find((metric) => typeof metric.value === 'number')
+  const numeric = component.metrics.filter((metric) => typeof metric.value === 'number')
+  const selectedMetric = numeric.find((metric) => metric.reference_value !== null) ?? numeric[0]
   const samples = state.run.snapshots
-  const values = selectedMetric ? samples.map((item) => {
-    const sampleComponent = item.components.find((candidate) => candidate.component_id === componentId)
-    const sampleMetric = sampleComponent?.metrics.find((candidate) => candidate.key === selectedMetric.key)
-    return sampleMetric ? metricNumber(sampleMetric.value, sampleMetric.key, sampleMetric.unit) : null
-  }) : []
-  const referenceNumber = selectedMetric?.reference_value === null || !selectedMetric ? null : metricNumber(selectedMetric.reference_value, selectedMetric.key, selectedMetric.unit)
+  // The reference moves with the ambient conditions, so each sample has its own.
+  const { values, references } = metricSeriesOf(samples, componentId, selectedMetric?.key)
   const displayUnit = selectedMetric ? presentMetric(selectedMetric).unit ?? '' : ''
-  const observations = values.map((value) => value)
-  const references = values.map(() => referenceNumber)
-  const residuals = values.map((value) => value === null || referenceNumber === null ? null : value - referenceNumber)
+  const residuals = values.map((value, index) => {
+    const reference = references[index]
+    return value === null || reference === null ? null : value - reference
+  })
   const hasSeries = values.some((value) => value !== null)
   const hasResiduals = residuals.some((value) => value !== null)
   const metricSeries: ChartSeries[] = [
-    ...(referenceNumber === null ? [] : [{ key: 'reference-model', label: 'Reference model', values: references, style: 'reference' as const }]),
-    { key: 'synthetic-observation', label: 'Synthetic observation', values: observations, style: 'observation' },
+    ...(references.every((value) => value === null) ? [] : [{ key: 'reference-model', label: 'Reference model', values: references, style: 'reference' as const }]),
+    { key: 'synthetic-observation', label: 'Synthetic observation', values, style: 'observation' },
   ]
   const residualSeries: ChartSeries[] = [{ key: 'residual', label: 'Residual', values: residuals, style: 'residual' }]
   const showPublished = componentId === 'turbine' || componentId === 'generator'
 
   return (
     <div className="component-detail-page" id="route-outlet">
-      <div className="detail-breadcrumb"><a href={`#/overview?scenario=${encodeURIComponent(state.scenarioId)}&seed=${state.seed}&i=${state.sampleIndex}`}>Overview</a><span aria-hidden="true">/</span><h2>{component.label}</h2><span className="neutral-status">Synthetic</span></div>
+      <div className="detail-breadcrumb"><a href={routeHash({ ...state, page: 'overview' })}>Overview</a><span aria-hidden="true">/</span><h2>{component.label}</h2><span className="neutral-status">Synthetic</span></div>
       <div className="detail-tabs" role="tablist" aria-label={`${component.label} details`}>
         {DETAIL_TABS.map((tab) => <button key={tab.id} id={`detail-tab-${tab.id}`} type="button" role="tab" aria-selected={activeTab === tab.id} aria-controls="detail-tabpanel" tabIndex={activeTab === tab.id ? 0 : -1} onClick={() => setActiveTab(tab.id)} onKeyDown={onTabKeyDown}>{tab.label}</button>)}
       </div>
@@ -118,7 +117,7 @@ export default function ComponentDetail() {
           <section className="detail-panel panel" aria-labelledby="metric-ledger-title"><div className="detail-panel-heading"><h3 id="metric-ledger-title">Metric ledger</h3><span>Sample {state.sampleIndex + 1} · {formatUtcTimestamp(snapshot.timestamp_utc)}</span></div><MetricLedger component={component} /></section>
           {showPublished && <PublishedReferenceBlock />}
         </>}
-        {activeTab === 'over-time' && <ReplayTimeline timeline={timeline} selectedIndex={state.sampleIndex} isPlaying={playing} setPlaying={setPlaying} onSelect={(index) => { setPlaying(false); selectSample(index) }} title={`${component.label} over time`} description="Select a sample to compare the synthetic observation with its fixed reference.">
+        {activeTab === 'over-time' && <ReplayTimeline timeline={timeline} selectedIndex={state.sampleIndex} isPlaying={playing} setPlaying={setPlaying} onSelect={(index) => { setPlaying(false); selectSample(index) }} title={`${component.label} over time`} description="Select a sample to compare the synthetic observation with the reference model.">
           <div className="component-trends">
             <section className="detail-panel panel" aria-labelledby="metric-trend-title"><div className="detail-panel-heading"><h3 id="metric-trend-title">{selectedMetric?.label ?? 'Component metric'}</h3><span>{displayUnit || 'Unit not supplied'}</span></div>{hasSeries ? <TimelineChart timeline={timeline} selectedIndex={state.sampleIndex} onSelect={(index) => { setPlaying(false); selectSample(index) }} series={metricSeries} unit={displayUnit} residualValues={residuals} /> : <p className="timeline-empty">No per-sample series is available in the run payload for {component.label}.</p>}</section>
             <section className="detail-panel panel" aria-labelledby="residual-trend-title"><div className="detail-panel-heading"><h3 id="residual-trend-title">Residual over time</h3><span>{displayUnit || 'Unit not supplied'}</span></div>{hasResiduals ? <TimelineChart timeline={timeline} selectedIndex={state.sampleIndex} onSelect={(index) => { setPlaying(false); selectSample(index) }} series={residualSeries} unit={displayUnit} zeroBaseline /> : <p className="timeline-empty">No reference value is available for {selectedMetric?.label ?? component.label}; residual series cannot be calculated from the payload.</p>}</section>

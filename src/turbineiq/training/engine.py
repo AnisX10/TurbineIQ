@@ -28,7 +28,7 @@ from turbineiq.plant.simulator import (
 )
 from turbineiq.twin.advisor import FILTER, WASH, AdvisorConfig
 
-from .scenario import Event, Scenario
+from .scenario import GRID_EVENT_KINDS, Event, Scenario, grid_event
 
 TRAINING_ASSET_PREFIX = "TIQ-TRAIN-"
 DEFAULT_TRAINING_ASSET = "TIQ-TRAIN-01"
@@ -37,6 +37,14 @@ TAIL_STEP_MINUTES = 240.0
 TAIL_FILTER_LIMIT_MBAR = AdvisorConfig().filter_dp_limit_mbar
 # A dispatcher request counts as met while the output is within this of it.
 DISPATCH_TOLERANCE_MW = 2.0
+
+
+def _grid_group(kind: str) -> str | None:
+    """What a grid event acts on: two events of one group cannot run at the same time."""
+
+    if kind not in GRID_EVENT_KINDS:
+        return None
+    return "frequency" if kind in ("frequency_dip", "high_frequency") else kind
 
 
 @dataclass
@@ -209,6 +217,32 @@ class ScenarioRun:
                 self._events_hour = None  # take it into account before the next interval
                 return moved
         raise ValueError(f"no event {event_id!r} in this scenario")
+
+    def add_grid_event(self, raw: dict, by: str = "instructor") -> Event:
+        """Start a grid event the scenario does not have, now. ``raw`` is as in a scenario file."""
+
+        taken = {e.id for e in self.events}
+        n = 1
+        while (event_id := f"instructor-{n}") in taken:
+            n += 1
+        event = grid_event({**raw, "id": event_id}, self.scenario, self.elapsed_h)
+        end = event.at_h + event.duration_h
+        group = _grid_group(event.kind)
+        for other in self.events:
+            # Two of the same group at once would add up (frequency) or hide each other.
+            if (
+                _grid_group(other.kind) == group
+                and other.at_h < end - 1e-9
+                and event.at_h < other.at_h + other.duration_h - 1e-9
+            ):
+                raise ValueError(
+                    f"it would overlap {other.id!r} "
+                    f"({other.at_h:g} to {other.at_h + other.duration_h:g} h)"
+                )
+        self.events.append(event)
+        self.injected.append({"event": event.id, "at_h": round(self.elapsed_h, 2), "by": by})
+        self._events_hour = None  # take it into account before the next interval
+        return event
 
     # -- time step ----------------------------------------------------------------------------
 

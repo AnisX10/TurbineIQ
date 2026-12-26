@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
+import { formatUtcDateTime } from '../../lib/format'
 import type { LiveHealth } from '../../types'
 import { HEALTH_LABELS, percent } from './liveLogic'
 
@@ -17,10 +18,6 @@ const SHORT: Record<string, string> = {
 
 const HEIGHT = 220
 const PAD = { left: 52, right: 70, top: 12, bottom: 26 }
-
-function time(value: string): string {
-  return new Date(value).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-}
 
 /** Estimated health deltas with ±2σ bands, one shared % axis. */
 export function HealthTrend({ health }: { health: LiveHealth[] }) {
@@ -82,8 +79,8 @@ export function HealthTrend({ health }: { health: LiveHealth[] }) {
               <text x={WIDTH - PAD.right + 8} y={ly + 4} className="live-end-label">{SHORT[key]}</text>
             </g>
           ))}
-          <text x={PAD.left} y={HEIGHT - 6} className="live-axis">{time(points[0].time)}</text>
-          <text x={WIDTH - PAD.right} y={HEIGHT - 6} textAnchor="end" className="live-axis">{time(last.time)}</text>
+          <text x={PAD.left} y={HEIGHT - 6} className="live-axis">{formatUtcDateTime(points[0].time)}</text>
+          <text x={WIDTH - PAD.right} y={HEIGHT - 6} textAnchor="end" className="live-axis">{formatUtcDateTime(last.time)}</text>
           {hover !== null && (
             <g>
               <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={HEIGHT - PAD.bottom} className="live-crosshair" />
@@ -94,7 +91,7 @@ export function HealthTrend({ health }: { health: LiveHealth[] }) {
         </svg>
         {hovered && hover !== null && (
           <div className="live-tooltip" style={{ left: `${(x(hover) / WIDTH) * 100}%` }} role="status">
-            <div className="live-tooltip-time">{time(hovered.time)}</div>
+            <div className="live-tooltip-time">{formatUtcDateTime(hovered.time)}</div>
             {KEYS.map((key) => (
               <div key={key} className="live-tooltip-row">
                 <span className="legend-swatch" style={{ background: SERIES[key] }} />
@@ -116,7 +113,7 @@ export function HealthTrend({ health }: { health: LiveHealth[] }) {
           <tbody>
             {points.slice(-12).reverse().map((item) => (
               <tr key={item.time}>
-                <td>{time(item.time)}</td>
+                <td>{formatUtcDateTime(item.time)}</td>
                 {KEYS.map((key) => <td key={key}>{percent(item.mean[key])} ± {(2 * item.std[key] * 100).toFixed(2)}</td>)}
               </tr>
             ))}
