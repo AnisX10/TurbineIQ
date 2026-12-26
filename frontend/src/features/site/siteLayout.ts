@@ -160,7 +160,9 @@ export function siteAssets(latest: LiveTelemetry | null, health: LiveHealth | nu
       labelAt: [29, 14.5, -13],
     },
   }
-  return SITE_ASSET_ORDER.map((id) => assets[id])
+  // Without a sample nothing has been checked, so no asset is "within its band" or "measuring".
+  const noReading = (asset: SiteAsset) => latest === null && asset.tone === 'nominal' && asset.id !== 'control_room'
+  return SITE_ASSET_ORDER.map((id) => assets[id]).map((asset) => (noReading(asset) ? { ...asset, status: 'No reading yet' } : asset))
 }
 
 export interface SunState {

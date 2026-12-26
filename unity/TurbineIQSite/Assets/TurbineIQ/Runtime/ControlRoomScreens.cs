@@ -278,7 +278,7 @@ namespace TurbineIQ
 
             consoleLoad.text = load != null ? $"{SiteModel.Number(load.Value, 1)} MW" : "— MW";
             consoleStatus.text = latest == null ? "" : running ? "RUNNING" : SiteModel.Pretty(latest.Status).ToUpperInvariant();
-            consoleStatus.style.color = running ? SiteModel.ToneColor(Tone.Nominal) : SiteModel.ToneColor(Tone.Watch);
+            consoleStatus.style.color = !streamOpen ? Dim : running ? SiteModel.ToneColor(Tone.Nominal) : SiteModel.ToneColor(Tone.Watch);
             consoleDispatch.text = Dispatch(state);
 
             int from = Math.Max(0, state.Telemetry.Count - 120);
@@ -311,7 +311,7 @@ namespace TurbineIQ
                 kv.Value.spark.SetColor(tone == Tone.Nominal ? Accent : SiteModel.ToneColor(tone));
             }
 
-            RenderAlarms(state);
+            RenderAlarms(state, streamOpen);
             RenderLog(state);
             RenderOrders(state);
         }
@@ -329,7 +329,7 @@ namespace TurbineIQ
             if (!string.IsNullOrEmpty(detail)) Text(item, detail, 14, Dim).pickingMode = PickingMode.Ignore;
         }
 
-        void RenderAlarms(TwinState state)
+        void RenderAlarms(TwinState state, bool streamOpen)
         {
             var latest = state.Latest;
             var estimate = state.LatestHealth;
@@ -353,10 +353,16 @@ namespace TurbineIQ
             foreach (var rec in state.Recommendations.Where(r => r.Status == "open").Take(2))
                 items.Add(($"Advice #{rec.Id}: {rec.Title}", rec.Justification, Tone.Watch));
 
-            string signature = string.Join("|", items.Select(i => i.title + i.tone));
+            bool live = streamOpen && latest != null;
+            string signature = $"{live}|{latest != null}|" + string.Join("|", items.Select(i => i.title + i.tone));
             if (signature == alarmsSignature) return;
             alarmsSignature = signature;
             alarms.Clear();
+            if (items.Count == 0 && !live)
+            {
+                Item(alarms, "No live data", latest == null ? "Nothing has been received yet." : "The last readings raised no alarm.", Dim);
+                return;
+            }
             if (items.Count == 0)
             {
                 Item(alarms, "No active alarm", "Every asset is within its display band and nothing is proposed.", SiteModel.ToneColor(Tone.Nominal));

@@ -96,6 +96,8 @@ namespace TurbineIQ
         readonly HashSet<int> pending = new HashSet<int>();
         bool replay;
         LinkStatus linkStatus;
+        /// <summary>The readings on screen are current, or a recording is playing.</summary>
+        bool live;
         float fps = 60f, frameMs = 16f;
         string renderedRecs = "";
 
@@ -560,10 +562,11 @@ namespace TurbineIQ
 
         // ------------------------------------------------------------------ render twin state
 
-        public void Render(TwinState state, Dictionary<string, SiteAssetView> latestViews)
+        public void Render(TwinState state, Dictionary<string, SiteAssetView> latestViews, bool streamOpen)
         {
             views = latestViews;
             var latest = state.Latest;
+            live = streamOpen && latest != null;
             assetIdLabel.text = $"{state.AssetId} · onshore worksite";
             if (linkStatus == LinkStatus.Open && state.HasSnapshot)
             {
@@ -574,7 +577,7 @@ namespace TurbineIQ
 
             bool running = SiteModel.IsRunning(latest);
             unitChip.text = latest == null ? "No sample yet" : running ? "Unit running" : $"Unit {SiteModel.Pretty(latest.Status)}";
-            SetTone(unitChip.parent, latest == null ? "" : running ? "ok" : "watch");
+            SetTone(unitChip.parent, !live ? "" : running ? "ok" : "watch");
             timeChip.text = latest == null ? "—" : latest.Time.ToString("dd MMM yyyy HH:mm") + " sim";
 
             int from = Math.Max(0, state.Telemetry.Count - 120);
@@ -608,11 +611,13 @@ namespace TurbineIQ
                 if (!views.TryGetValue(id, out var view)) continue;
                 var row = rows[id];
                 row.row.Q<Label>("name").text = view.Label;
-                row.status.text = view.Values.Count > 0 ? view.Values[0].Value : view.Status;
+                // Before the first reading the values are only bands and placeholders.
+                bool hasValue = latest != null && view.Values.Count > 0;
+                row.status.text = hasValue ? view.Values[0].Value : view.Status;
                 SetDotTone(row.dot, view.Tone);
                 var pin = pins[id];
                 pin.pin.Q<Label>("name").text = view.Label;
-                pin.value.text = view.Values.Count > 0 ? view.Values[0].Value : "";
+                pin.value.text = hasValue ? view.Values[0].Value : "";
                 SetDotTone(pin.dot, view.Tone);
             }
 
@@ -715,6 +720,7 @@ namespace TurbineIQ
             trainingNotices = Box(trainingPanel, "training-notices");
             trainingAdvice = Box(trainingPanel, "training-notices");
             trainingPending = Text(trainingPanel, "Session ended. Computing the debrief…", "faint");
+            trainingPending.style.whiteSpace = WhiteSpace.Normal;
             trainingDebrief = Box(trainingPanel, "training-debrief");
             trainingPanel.style.display = DisplayStyle.None;
         }
@@ -1444,8 +1450,10 @@ namespace TurbineIQ
             detailTitle.text = "Onshore worksite";
             detailRole.text = "Single-shaft gas turbine plant in a hot inland desert (simulated). Click any equipment, a label or a row on the left to inspect it.";
             int watch = views.Values.Count(v => v.Tone == Tone.Watch), alert = views.Values.Count(v => v.Tone == Tone.Alert);
-            detailStatus.text = alert > 0 ? $"{alert} asset(s) in the alert band" : watch > 0 ? $"{watch} asset(s) in the watch band" : "All assets within display band";
-            SetDotTone(detailDot, alert > 0 ? Tone.Alert : watch > 0 ? Tone.Watch : Tone.Nominal);
+            string when = live ? "" : " at the last reading";
+            detailStatus.text = alert > 0 ? $"{alert} asset(s) in the alert band{when}" : watch > 0 ? $"{watch} asset(s) in the watch band{when}"
+                : live ? "All assets within display band" : "No live data";
+            SetDotTone(detailDot, alert > 0 ? Tone.Alert : watch > 0 ? Tone.Watch : live ? Tone.Nominal : Tone.Unknown);
         }
 
         // ------------------------------------------------------------------ toasts
