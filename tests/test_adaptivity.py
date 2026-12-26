@@ -1,10 +1,31 @@
-from dataclasses import replace
+import json
+from dataclasses import asdict, replace
+from pathlib import Path
 
 import pytest
 
 from turbineiq.twin.advisor import Economics
-from turbineiq.validation.adaptivity import CANDIDATE_DAYS, DEV_SEEDS, devcheck, sign, updated_calendar
-from turbineiq.validation.gate5 import DRAWN, ENVIRONMENTS, PolicyResult
+from turbineiq.twin.site import SiteProfile
+from turbineiq.validation import adaptivity
+from turbineiq.validation.adaptivity import (
+    CANDIDATES,
+    DEV_SEEDS,
+    DRAWN_TUNING_SEEDS,
+    NOMINAL_TUNING_SEEDS,
+    SITE_KEY,
+    TEST_SEEDS,
+    WASH_HOUR,
+    choose,
+    devcheck,
+    outcome,
+    plan_test,
+    plan_tuning,
+    report,
+    sign,
+    updated_calendar,
+    verdict,
+)
+from turbineiq.validation.gate5 import DRAWN, ENVIRONMENTS, PolicyResult, drawn_conditions, reprice, site_key
 
 
 def _run(policy: str, environment: str, seed: int, score: float = 0.0, **extra) -> PolicyResult:
@@ -12,28 +33,57 @@ def _run(policy: str, environment: str, seed: int, score: float = 0.0, **extra) 
                         rolling_year_usd=score, **extra)
 
 
-def _calendars() -> list[PolicyResult]:
-    # Energy lost to fouling grows with the interval; washes fall with it.
+def _prices(seed: int, stress: str | None) -> Economics:
+    return Economics(**(drawn_conditions(seed).economics if stress else {}))
+
+
+def _calendar(policy: str, environment: str, seed: int, stress: str | None = None) -> PolicyResult:
+    """Energy lost to fouling grows with the interval; washes fall with it."""
+
+    days = int(policy.split("_")[1].rstrip("d"))
+    amounts = {"energy_mwh": 300_000 - 100.0 * days, "fuel_gj": 3e6, "washes": 365 / days, "filter_jobs": 1}
+    run = _run(policy, environment, seed, stress=stress, site=SITE_KEY, calendar_hour=WASH_HOUR[environment],
+               rolling_year_amounts=amounts)
+    return replace(run, rolling_year_usd=reprice(run, _prices(seed, stress)))
+
+
+def _tuning() -> list[PolicyResult]:
     return [
-        _run(f"calendar_{d}d", "constant", s,
-             rolling_year_amounts={"energy_mwh": 300_000 - 100.0 * d, "fuel_gj": 3e6, "washes": 365 / d, "filter_jobs": 1})
-        for d in CANDIDATE_DAYS
-        for s in (1, 2)
+        _calendar(c, e, s, stress)
+        for stress, seeds in ((None, NOMINAL_TUNING_SEEDS), (DRAWN, DRAWN_TUNING_SEEDS))
+        for c in CANDIDATES
+        for e in ENVIRONMENTS
+        for s in seeds
     ]
+
+
+def test_the_site_key_is_the_protocol_profile() -> None:
+    assert site_key(SiteProfile.load(Path("docs/validation/gate5-site/site.json"))) == SITE_KEY
 
 
 def test_updated_calendar_follows_prices() -> None:
     # Cost per year = 5000 USD/day x interval + 365 x 15k / interval: best near 33 days.
-    assert updated_calendar(_calendars(), "constant", Economics()) == "calendar_30d"
-    assert updated_calendar(_calendars(), "constant", Economics(wash_direct_cost=60_000.0)) == "calendar_60d"
-    assert updated_calendar(_calendars(), "constant", Economics(power_price_per_mwh=200.0)) == "calendar_20d"
+    nominal = [r for r in _tuning() if r.stress is None]
+    assert updated_calendar(nominal, "constant", Economics()) == "calendar_30d"
+    assert updated_calendar(nominal, "constant", Economics(wash_direct_cost=60_000.0)) == "calendar_60d"
+    assert updated_calendar(nominal, "constant", Economics(power_price_per_mwh=200.0)) == "calendar_20d"
 
 
-def test_updated_calendar_needs_every_candidate_on_the_same_plants() -> None:
-    with pytest.raises(ValueError, match="same tuning plants"):
-        updated_calendar(_calendars()[1:], "constant", Economics())
-    with pytest.raises(ValueError, match="same tuning plants"):
-        updated_calendar(_calendars(), "daily_cycle", Economics())
+def test_updated_calendar_takes_only_the_nominal_tuning_runs() -> None:
+    nominal = [r for r in _tuning() if r.stress is None]
+    with pytest.raises(ValueError, match="stress"):  # mixed with drawn conditions
+        updated_calendar(_tuning(), "constant", Economics())
+    with pytest.raises(ValueError, match="missing"):  # a test plant's own runs: hindsight
+        updated_calendar([_calendar(c, "constant", 3001) for c in CANDIDATES], "constant", Economics())
+    with pytest.raises(ValueError, match="do not belong"):
+        updated_calendar([*nominal, _calendar("calendar_30d", "constant", 3001)], "constant", Economics())
+    with pytest.raises(ValueError, match="missing"):
+        updated_calendar(nominal[1:], nominal[0].environment, Economics())
+    with pytest.raises(ValueError, match="twice"):
+        updated_calendar([*nominal, nominal[0]], nominal[0].environment, Economics())
+    for change in ({"days": 365}, {"site": None}, {"calendar_hour": 4}, {"crews": "day_crew"}):
+        with pytest.raises(ValueError, match=next(iter(change))):
+            updated_calendar([replace(nominal[0], **change), *nominal[1:]], nominal[0].environment, Economics())
 
 
 def _dev(gain) -> list[PolicyResult]:
@@ -61,3 +111,123 @@ def test_dev_check_refuses_missing_or_mixed_runs() -> None:
         devcheck(runs[1:])
     with pytest.raises(ValueError, match="planner"):
         devcheck([replace(runs[0], planner=False), *runs[1:]])
+
+
+def test_verdict_puts_a_loss_to_the_updated_calendar_first() -> None:
+    assert verdict("positive", "positive") == "Supported."
+    assert verdict("positive", "unclear").startswith("Partly supported.")
+    assert verdict("unclear", "positive") == verdict("unclear", "unclear") == "Inconclusive."
+    for a in ("positive", "unclear", "negative"):
+        assert verdict(a, "negative").startswith("Refuted. A calendar updated for prices earns more")
+    assert "nobody updated" in verdict("negative", "negative")
+    assert "nobody updated" not in verdict("positive", "negative")
+    assert verdict("negative", "positive") == "Refuted. The calendar nobody updated earns more than the twin."
+
+
+def test_outcome_over_load_patterns() -> None:
+    def rows(*pairs):
+        return {str(i): {"against_zero": z, "mean_gain_usd": m} for i, (z, m) in enumerate(pairs)}
+
+    assert outcome(rows(("above", 5), ("above", 5), ("unclear", 1))) == "positive"
+    assert outcome(rows(("above", 5), ("above", 5), ("unclear", -1))) == "unclear"
+    assert outcome(rows(("above", 5), ("above", 5), ("below", -5))) == "unclear"
+    assert outcome(rows(("below", -5), ("below", -5), ("above", 5))) == "negative"
+
+
+def _expand(jobs: list[dict]) -> list[tuple]:
+    return [
+        (p, j["environment"], s, j["stress"])
+        for j in jobs
+        for p in j["policies"].split()
+        for s in range(j["first_seed"], j["first_seed"] + j["seeds"])
+    ]
+
+
+def test_plans_cover_exactly_what_is_read_back() -> None:
+    tuning = plan_tuning()
+    assert sorted(_expand(tuning)) == sorted((r.policy, r.environment, r.seed, r.stress or "") for r in _tuning())
+    test = plan_test(choose(_tuning()), new_rule=True)
+    assert sorted(_expand(test)) == sorted((r.policy, r.environment, r.seed, r.stress or "") for r in _test_runs())
+    for jobs in (tuning, test):
+        assert len({j["name"] for j in jobs}) == len(jobs) <= 256  # GitHub's limit for one matrix
+        assert all(j["calendar_hour"] == WASH_HOUR[j["environment"]] for j in jobs)
+    assert all(("--whole-cycle --planner on" in j["twin_flags"]) == (j["policies"] == "twin") for j in test)
+    assert not any(j["twin_flags"] for j in plan_test(choose(_tuning()), new_rule=False))
+
+
+def _test_runs(gain=lambda environment, seed: 1000.0 + seed % 7, new: bool = True) -> list[PolicyResult]:
+    """The twin earns ``gain`` more than calendar B with drawn conditions, and than A with nominal ones."""
+
+    tuning = _tuning()
+    nominal_runs, chosen = [r for r in tuning if r.stress is None], choose(tuning)
+    flags = {"site": SITE_KEY, "whole_cycle": new, "planner": new, "planner_horizon_h": 96.0 if new else None,
+             "rolling_year_amounts": {}}
+    runs = []
+    for e in ENVIRONMENTS:
+        for s in TEST_SEEDS:
+            own = {c: _calendar(c, e, s, DRAWN) for c in CANDIDATES}
+            b = own[updated_calendar(nominal_runs, e, _prices(s, DRAWN))]
+            a = _calendar(chosen[e]["nominal"]["best"], e, s)
+            runs += [*own.values(), a]
+            runs.append(_run("twin", e, s, b.score_usd + gain(e, s), stress=DRAWN, **flags))
+            runs.append(_run("twin", e, s, a.score_usd + gain(e, s), **flags))
+    return runs
+
+
+def test_report_end_to_end(tmp_path) -> None:
+    tuning, runs = _tuning(), _test_runs()
+    chosen = choose(tuning)
+    decision = report(runs, tuning, chosen, new_rule=True)
+    assert decision["against_B"] == "positive" and decision["against_A"] == "positive"
+    assert decision["verdict"] == "Supported." and decision["patterns_below_zero"] == []
+    row = decision["comparisons"]["B_updated_calendar"]["constant"]
+    assert row["mean_gain_usd"] == pytest.approx(1003, abs=1) and row["plants_won"] == row["plants"] == 60
+    groups = decision["details"]["constant"]["over_B_by_group"]
+    assert groups["good wash"]["plants"] == groups["poor wash"]["plants"] == 30
+    assert groups["dear gas"]["plants"] + groups["cheap gas"]["plants"] == 60
+    # The same through the command line, from files.
+    for name, rows in (("runs", runs), ("tuning-runs", tuning)):
+        (tmp_path / f"{name}.jsonl").write_text("".join(json.dumps(asdict(r)) + "\n" for r in rows))
+    (tmp_path / "devcheck.json").write_text('{"go": true}')
+    adaptivity.main(["choose", str(tmp_path / "tuning-runs.jsonl"), "--out", str(tmp_path / "tuning.json")])
+    adaptivity.main(["report", str(tmp_path / "runs.jsonl"), "--tuning", str(tmp_path / "tuning.json"),
+                     "--tuning-runs", str(tmp_path / "tuning-runs.jsonl"),
+                     "--devcheck", str(tmp_path / "devcheck.json"), "--out", str(tmp_path / "out")])
+    assert json.loads((tmp_path / "out" / "decisions.json").read_text()) == json.loads(json.dumps(decision))
+    assert "not an estimate for a real plant" in (tmp_path / "out" / "decisions.txt").read_text()
+
+
+def test_report_names_a_pattern_below_zero() -> None:
+    tuning = _tuning()
+    runs = _test_runs(lambda e, s: (-1000.0 if e == "daily_cycle" else 1000.0) + s % 7)
+    decision = report(runs, tuning, choose(tuning), new_rule=True)
+    assert decision["against_B"] == "unclear"
+    assert "daily_cycle against B" in decision["patterns_below_zero"]
+
+
+def test_report_refuses_anything_but_the_protocol() -> None:
+    tuning, runs = _tuning(), _test_runs()
+    chosen = choose(tuning)
+    twin = next(i for i, r in enumerate(runs) if r.policy == "twin")
+    calendar = next(i for i, r in enumerate(runs) if r.stress == DRAWN and r.policy != "twin")
+
+    def changed(i, **change):
+        return [*runs[:i], replace(runs[i], **change), *runs[i + 1:]]
+
+    for bad, match in (
+        (runs[1:], "missing"),
+        ([*runs, runs[0]], "twice"),
+        (changed(twin, whole_cycle=False), "whole_cycle"),
+        (changed(twin, planner_horizon_h=48.0), "planner_horizon_h"),
+        (changed(calendar, calendar_hour=4), "calendar_hour"),
+        (changed(calendar, days=365), "days"),
+        (changed(calendar, rolling_year_usd=1.0), "prices"),
+        (changed(calendar, rolling_year_amounts=None), "rolling year"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            report(bad, tuning, chosen, new_rule=True)
+    with pytest.raises(ValueError, match="whole_cycle"):  # the check said no-go, the runs used the new rule
+        report(runs, tuning, chosen, new_rule=False)
+    other = {**chosen, "constant": {**chosen["constant"], "nominal": {**chosen["constant"]["nominal"], "best": "calendar_90d"}}}
+    with pytest.raises(ValueError, match="frozen calendars"):
+        report(runs, tuning, other, new_rule=True)

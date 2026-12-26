@@ -1,9 +1,18 @@
-"""The adaptivity protocol (docs/project/ADAPTIVITY_PROTOCOL.md): choosing calendars and reading results.
+"""The adaptivity protocol (docs/project/ADAPTIVITY_PROTOCOL.md): jobs, choices and decisions.
 
-    python -m turbineiq.validation.adaptivity devcheck runs.jsonl [more.jsonl ...] --out devcheck.json
+    python -m turbineiq.validation.adaptivity devcheck runs.jsonl --out devcheck.json
+    python -m turbineiq.validation.adaptivity plan tuning
+    python -m turbineiq.validation.adaptivity choose runs.jsonl --out tuning.json
+    python -m turbineiq.validation.adaptivity plan test --tuning tuning.json --devcheck devcheck.json
+    python -m turbineiq.validation.adaptivity report runs.jsonl --tuning tuning.json
+        --tuning-runs tuning/runs.jsonl --devcheck devcheck.json --out results/
 
-``devcheck`` compares the whole-cycle wash rule with the rule of the first test run, on
-development plants, and applies the go/no-go rule that the protocol fixed before the runs.
+* ``devcheck`` compares the whole-cycle wash rule with the rule of the first test run, on
+  development plants, and applies the go/no-go rule that the protocol fixed before the runs.
+* ``plan`` prints the gate 5 jobs as a GitHub Actions matrix (``--count``: the number of runs).
+* ``choose`` picks the nominal and the robust calendar from the tuning runs.
+* ``report`` applies the decision rules. It refuses runs made with any other setting than the
+  protocol's, and gives no verdict unless every run is there.
 """
 
 from __future__ import annotations
@@ -11,36 +20,173 @@ from __future__ import annotations
 import argparse
 import json
 import statistics
+from collections.abc import Iterable
 from pathlib import Path
 
 from turbineiq.twin.advisor import Economics
 
-from .gate5 import DRAWN, ENVIRONMENTS, PolicyResult, paired_intervals, reprice
+from .gate5 import (
+    DRAWN,
+    ENVIRONMENTS,
+    PolicyResult,
+    _interval_days,
+    drawn_conditions,
+    paired_intervals,
+    reprice,
+)
 
+DAYS = 730
+# Gate 5's key of docs/validation/gate5-site/site.json: another profile is another experiment.
+SITE_KEY = "UCI 551 filter on the simulated 6B.03#fc7daa48b2"
+WASH_HOUR = {"constant": 8, "dust_season": 8, "daily_cycle": 0}
+LOOK_AHEAD_H = 96.0
 CANDIDATE_DAYS = (20, 30, 40, 50, 60, 75, 90, 120)
+CANDIDATES = tuple(f"calendar_{days}d" for days in CANDIDATE_DAYS)
 DEV_SEEDS = tuple(range(401, 411))
+NOMINAL_TUNING_SEEDS = tuple(range(1001, 1011))
+DRAWN_TUNING_SEEDS = tuple(range(1101, 1131))
+TEST_SEEDS = tuple(range(3001, 3061))
 CONDITIONS = ("nominal", DRAWN)
+CHUNK = 5  # seeds per job, to stay inside a 6 h runner limit
+
+
+def check_run(run: PolicyResult, conditions: str, new_rule: bool | None = None) -> None:
+    """Refuse a run made with another setting than the protocol's.
+
+    ``new_rule`` is the wash rule a twin must have used. None: only calendars are expected.
+    """
+
+    wanted: dict = {
+        "days": DAYS,
+        "site": SITE_KEY,
+        "stress": None if conditions == "nominal" else conditions,
+        "crews": None,
+        "grid": None,
+        "climate": None,
+    }
+    if run.policy == "twin":
+        if new_rule is None:
+            raise ValueError("a twin run where only calendars belong")
+        wanted |= {
+            "whole_cycle": new_rule,
+            "planner": new_rule,
+            "planner_horizon_h": LOOK_AHEAD_H if new_rule else None,
+        }
+    else:
+        wanted["calendar_hour"] = WASH_HOUR[run.environment]
+    where = f"{run.policy} {run.environment} seed {run.seed}"
+    for name, value in wanted.items():
+        if getattr(run, name) != value:
+            raise ValueError(f"{where}: {name} is {getattr(run, name)!r}, the protocol says {value!r}")
+    if run.rolling_year_usd is None or run.rolling_year_amounts is None:
+        raise ValueError(f"{where}: not scored on the rolling year")
+
+
+def _index(runs: Iterable[PolicyResult]) -> dict[tuple[str, str, int], PolicyResult]:
+    out: dict = {}
+    for run in runs:
+        key = run.policy, run.environment, run.seed
+        if key in out:
+            raise ValueError(f"the same run appears twice: {key}")
+        out[key] = run
+    return out
+
+
+def _require(index: dict, policies: Iterable[str], seeds: Iterable[int], environments=ENVIRONMENTS) -> None:
+    """Exactly these runs, no more and no fewer."""
+
+    wanted = {(p, e, s) for p in policies for e in environments for s in seeds}
+    if missing := sorted(wanted - index.keys()):
+        raise ValueError(f"{len(missing)} runs are missing, the first is {missing[0]}")
+    if extra := sorted(index.keys() - wanted):
+        raise ValueError(f"{len(extra)} runs do not belong here, the first is {extra[0]}")
+
+
+def _best(scores: dict[str, list[float]]) -> str:
+    """Highest mean score; a tie goes to the shorter interval."""
+
+    return max(scores, key=lambda c: (statistics.fmean(scores[c]), -_interval_days(c)))
 
 
 def updated_calendar(tuning: list[PolicyResult], environment: str, economics: Economics) -> str:
     """Baseline B: the calendar that would have been tuned, had these prices been known.
 
-    ``tuning`` holds the calendar runs of the nominal tuning plants. They are repriced, not
-    rerun, and the best mean wins (a tie goes to the shorter interval). The fouling behind the
-    choice stays the nominal one: an operator without a twin does not know the plant's own.
+    ``tuning`` holds the calendar runs of the nominal tuning plants, and nothing else: with a
+    test plant's own runs this would be a hindsight calendar. They are repriced, not rerun, and
+    the best mean wins. The fouling behind the choice stays the nominal one: an operator
+    without a twin does not know the plant's own.
     """
 
-    groups: dict[int, dict[int, float]] = {days: {} for days in CANDIDATE_DAYS}
-    for run in tuning:
-        if run.environment == environment and run.policy != "twin":
-            days = int(run.policy.split("_")[1].rstrip("d"))
-            if days in groups:
-                groups[days][run.seed] = reprice(run, economics)
-    seeds = {frozenset(g) for g in groups.values()}
-    if len(seeds) != 1 or not next(iter(seeds)):
-        raise ValueError(f"{environment}: every candidate interval must have run on the same tuning plants")
-    best = max(CANDIDATE_DAYS, key=lambda d: (statistics.fmean(groups[d].values()), -d))
-    return f"calendar_{best}d"
+    runs = [run for run in tuning if run.environment == environment]
+    for run in runs:
+        check_run(run, "nominal")
+    index = _index(runs)
+    _require(index, CANDIDATES, NOMINAL_TUNING_SEEDS, (environment,))
+    return _best(
+        {c: [reprice(index[c, environment, s], economics) for s in NOMINAL_TUNING_SEEDS] for c in CANDIDATES}
+    )
+
+
+def choose(runs: list[PolicyResult]) -> dict:
+    """The frozen calendars: ``nominal`` (baseline A) and ``robust``, per load pattern."""
+
+    groups = {
+        "nominal": ([r for r in runs if r.stress is None], "nominal", NOMINAL_TUNING_SEEDS),
+        "robust": ([r for r in runs if r.stress is not None], DRAWN, DRAWN_TUNING_SEEDS),
+    }
+    out: dict = {environment: {} for environment in ENVIRONMENTS}
+    for name, (group, conditions, seeds) in groups.items():
+        for run in group:
+            check_run(run, conditions)
+        index = _index(group)
+        _require(index, CANDIDATES, seeds)
+        for environment in ENVIRONMENTS:
+            scores = {c: [index[c, environment, s].score_usd for s in seeds] for c in CANDIDATES}
+            out[environment][name] = {
+                "best": _best(scores),
+                "means_usd": {c: round(statistics.fmean(v), 0) for c, v in scores.items()},
+            }
+    return out
+
+
+def _jobs(group: str, stress: str, policies: tuple[str, ...], seeds: tuple[int, ...], chunk: int, flags: str = ""):
+    for environment in ENVIRONMENTS:
+        for first in range(seeds[0], seeds[-1] + 1, chunk):
+            yield {
+                "name": f"{group}__{environment}__{first}",
+                "environment": environment,
+                "first_seed": first,
+                "seeds": min(chunk, seeds[-1] + 1 - first),
+                "policies": " ".join(policies),
+                "stress": stress,
+                "calendar_hour": WASH_HOUR[environment],
+                "twin_flags": flags,
+            }
+
+
+def plan_tuning() -> list[dict]:
+    jobs: list[dict] = []
+    for name, stress, seeds in (("nominal", "", NOMINAL_TUNING_SEEDS), ("drawn", DRAWN, DRAWN_TUNING_SEEDS)):
+        for half, policies in enumerate((CANDIDATES[:4], CANDIDATES[4:])):
+            jobs += _jobs(f"{name}-cal{half}", stress, policies, seeds, CHUNK)
+    return jobs
+
+
+def plan_test(tuning: dict, new_rule: bool) -> list[dict]:
+    """Drawn conditions: twin and every candidate. Nominal conditions: twin and the nominal calendar."""
+
+    flags = f"--whole-cycle --planner on --planner-horizon-h {LOOK_AHEAD_H:g}" if new_rule else ""
+    jobs = list(_jobs("drawn-twin", DRAWN, ("twin",), TEST_SEEDS, CHUNK, flags))
+    for half, policies in enumerate((CANDIDATES[:4], CANDIDATES[4:])):
+        jobs += _jobs(f"drawn-cal{half}", DRAWN, policies, TEST_SEEDS, CHUNK)
+    jobs += _jobs("nominal-twin", "", ("twin",), TEST_SEEDS, CHUNK, flags)
+    for job in _jobs("nominal-cal", "", (), TEST_SEEDS, 2 * CHUNK):
+        jobs.append(job | {"policies": tuning[job["environment"]]["nominal"]["best"]})
+    return jobs
+
+
+def expected_runs(jobs: list[dict]) -> int:
+    return sum(job["seeds"] * len(job["policies"].split()) for job in jobs)
 
 
 def sign(gains: list[float]) -> str:
@@ -88,25 +234,231 @@ def devcheck(results: list[PolicyResult]) -> dict:
     return {"go": go, "cases": cases}
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("command", choices=("devcheck",))
-    parser.add_argument("runs", type=Path, nargs="+")
-    parser.add_argument("--out", type=Path, required=True)
-    args = parser.parse_args(argv)
-    results = [
+def _row(gains: dict[int, float]) -> dict:
+    values = list(gains.values())
+    intervals = paired_intervals(values)
+    return {
+        "mean_gain_usd": round(statistics.fmean(values), 0),
+        "ci95_usd": intervals["mean_gain_ci95_usd"],
+        "boot95_usd": intervals["mean_gain_boot95_usd"],
+        "against_zero": sign(values),
+        "median_gain_usd": round(statistics.median(values), 0),
+        "min_gain_usd": round(min(values), 0),
+        "max_gain_usd": round(max(values), 0),
+        "plants_won": sum(g > 0 for g in values),
+        "plants": len(values),
+    }
+
+
+def outcome(patterns: dict[str, dict]) -> str:
+    """One comparison over the three load patterns: positive, negative or unclear."""
+
+    signs = [row["against_zero"] for row in patterns.values()]
+    if signs.count("above") >= 2 and all(row["mean_gain_usd"] > 0 for row in patterns.values()):
+        return "positive"
+    return "negative" if signs.count("below") >= 2 else "unclear"
+
+
+RANGES = (
+    "Averaged over the assumed ranges; the size of the gain depends on them and is not an "
+    "estimate for a real plant."
+)
+
+
+def verdict(a: str, b: str) -> str:
+    """The protocol's words for the twin against A (nominal calendar) and B (updated for prices)."""
+
+    if b == "negative":
+        also = ", and so does the calendar nobody updated" if a == "negative" else ""
+        return f"Refuted. A calendar updated for prices earns more than the twin{also}."
+    if a == "negative":
+        return "Refuted. The calendar nobody updated earns more than the twin."
+    if a == "positive":
+        if b == "positive":
+            return "Supported."
+        return (
+            "Partly supported. The twin beats the unadjusted calendar; no advantage is shown over "
+            "updating it for prices."
+        )
+    return "Inconclusive."
+
+
+GAS_SPLIT_USD_PER_GJ = 4.8  # the middle of the drawn range on a log scale
+
+
+def _splits(seed: int) -> tuple[str, str, str]:
+    drawn = drawn_conditions(seed)
+    return (
+        "poor wash" if seed % 2 else "good wash",
+        "dear gas" if drawn.economics["fuel_price_per_gj"] > GAS_SPLIT_USD_PER_GJ else "cheap gas",
+        "fast fouling" if drawn.fouling_speed > 1 else "slow fouling",
+    )
+
+
+def report(runs: list[PolicyResult], tuning_runs: list[PolicyResult], tuning: dict, new_rule: bool) -> dict:
+    if choose(tuning_runs) != tuning:
+        raise ValueError("the frozen calendars are not the ones these tuning runs give")
+    nominal_tuning = [r for r in tuning_runs if r.stress is None]
+    drawn = _index(r for r in runs if r.stress is not None)
+    nominal = _index(r for r in runs if r.stress is None)
+    for index, conditions in ((drawn, DRAWN), (nominal, "nominal")):
+        for run in index.values():
+            check_run(run, conditions, new_rule)
+    _require(drawn, ("twin", *CANDIDATES), TEST_SEEDS)
+    wanted = {(p, e, s) for e in ENVIRONMENTS for p in ("twin", tuning[e]["nominal"]["best"]) for s in TEST_SEEDS}
+    if nominal.keys() != wanted:
+        raise ValueError(f"nominal conditions: {len(nominal.keys() ^ wanted)} runs are missing or do not belong")
+    prices = {s: Economics(**drawn_conditions(s).economics) for s in TEST_SEEDS}
+    for (policy, environment, seed), run in drawn.items():
+        if policy != "twin" and abs(reprice(run, prices[seed]) - run.score_usd) > 1.0:
+            raise ValueError(f"{policy} {environment} seed {seed}: not run at this plant's prices")
+
+    names = "A_nominal_calendar", "B_updated_calendar", "robust_calendar", "hindsight_calendar"
+    results: dict = {name: {} for name in names}
+    beside: dict = {}
+    details: dict = {}
+    for environment in ENVIRONMENTS:
+        updated = {s: updated_calendar(nominal_tuning, environment, prices[s]) for s in TEST_SEEDS}
+        used = {
+            "A_nominal_calendar": dict.fromkeys(TEST_SEEDS, tuning[environment]["nominal"]["best"]),
+            "B_updated_calendar": updated,
+            "robust_calendar": dict.fromkeys(TEST_SEEDS, tuning[environment]["robust"]["best"]),
+            # The only one that looks at the test plant's own runs.
+            "hindsight_calendar": {
+                s: max(CANDIDATES, key=lambda c, s=s: drawn[c, environment, s].score_usd) for s in TEST_SEEDS
+            },
+        }
+        gains = {
+            name: {
+                s: drawn["twin", environment, s].score_usd - drawn[c, environment, s].score_usd
+                for s, c in by.items()
+            }
+            for name, by in used.items()
+        }
+        for name in names:
+            results[name][environment] = _row(gains[name])
+        over_b = gains["B_updated_calendar"]
+        groups = sorted({label for s in TEST_SEEDS for label in _splits(s)})
+        details[environment] = {
+            "over_B_by_group": {g: _row({s: v for s, v in over_b.items() if g in _splits(s)}) for g in groups},
+            "plants_where_the_twin_loses_to_B": sorted(s for s, v in over_b.items() if v < 0),
+            "gains_usd": {name: {str(s): v for s, v in rows.items()} for name, rows in gains.items()},
+            "calendar_used": {name: {str(s): c for s, c in by.items()} for name, by in used.items()},
+        }
+        best = tuning[environment]["nominal"]["best"]
+        beside[environment] = _row(
+            {s: nominal["twin", environment, s].score_usd - nominal[best, environment, s].score_usd for s in TEST_SEEDS}
+        )
+    a, b = outcome(results["A_nominal_calendar"]), outcome(results["B_updated_calendar"])
+    below = [
+        f"{environment} against {name[0]}"
+        for name in names[:2]
+        for environment, row in results[name].items()
+        if row["against_zero"] == "below"
+    ]
+    return {
+        "verdict": verdict(a, b),
+        "ranges": RANGES,
+        "against_A": a,
+        "against_B": b,
+        "patterns_below_zero": below,
+        "wash_rule": "new" if new_rule else "old",
+        "comparisons": results,
+        "nominal_conditions_tuned_calendar": beside,
+        "details": details,
+    }
+
+
+def describe(decision: dict) -> str:
+    lines = [
+        f"{decision['verdict']} {decision['ranges']}",
+        f"Against A: {decision['against_A']}. Against B: {decision['against_B']}. "
+        f"Wash rule: {decision['wash_rule']}.",
+        "Load patterns below zero: " + (", ".join(decision["patterns_below_zero"]) or "none") + ".",
+        "",
+        "Twin minus calendar, USD a year: mean, 95 % t interval, 95 % bootstrap interval, against zero, plants won",
+    ]
+    order = ("B_updated_calendar", "A_nominal_calendar", "robust_calendar", "hindsight_calendar")
+    tables = [(name, decision["comparisons"][name]) for name in order]
+    tables.append(("nominal conditions, tuned calendar (secondary)", decision["nominal_conditions_tuned_calendar"]))
+    for name, rows in tables:
+        lines.append(name.replace("_", " "))
+        for environment, r in rows.items():
+            lines.append(
+                f"  {environment:12s} {r['mean_gain_usd']:+9,.0f}  {r['ci95_usd']}  {r['boot95_usd']}  "
+                f"{r['against_zero']}  {r['plants_won']}/{r['plants']}"
+            )
+    return "\n".join(lines)
+
+
+def _read(paths: list[Path]) -> list[PolicyResult]:
+    return [
         PolicyResult(**json.loads(line))
-        for path in args.runs
+        for path in paths
         for line in path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    decision = devcheck(results)
-    args.out.write_text(json.dumps(decision, indent=1), encoding="utf-8")
-    for name, row in decision["cases"].items():
-        interval = row.get("mean_gain_ci95_usd")
-        spread = f", 95 % {interval}" if interval else ""
-        print(f"{name}: new rule minus old {row['mean_gain_usd']:+,.0f} USD a year{spread}")
-    print("GO: use the whole-cycle rule" if decision["go"] else "NO GO: keep the rule of the first test run")
+
+
+def _json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write(path: Path, content: dict) -> None:
+    path.write_text(json.dumps(content, indent=1) + "\n", encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    dev = sub.add_parser("devcheck")
+    dev.add_argument("runs", type=Path, nargs="+")
+    dev.add_argument("--out", type=Path, required=True)
+    jobs = sub.add_parser("plan")
+    jobs.add_argument("half", choices=("tuning", "test"))
+    jobs.add_argument("--tuning", type=Path)
+    jobs.add_argument("--devcheck", type=Path)
+    jobs.add_argument("--count", action="store_true", help="print the expected number of runs")
+    pick = sub.add_parser("choose")
+    pick.add_argument("runs", type=Path, nargs="+")
+    pick.add_argument("--out", type=Path, required=True)
+    final = sub.add_parser("report")
+    final.add_argument("runs", type=Path, nargs="+")
+    final.add_argument("--tuning", type=Path, required=True)
+    final.add_argument("--tuning-runs", type=Path, required=True)
+    final.add_argument("--devcheck", type=Path, required=True)
+    final.add_argument("--out", type=Path, required=True, help="folder for decisions.json and decisions.txt")
+    args = parser.parse_args(argv)
+
+    if args.command == "devcheck":
+        decision = devcheck(_read(args.runs))
+        args.out.write_text(json.dumps(decision, indent=1), encoding="utf-8")
+        for name, row in decision["cases"].items():
+            interval = row.get("mean_gain_ci95_usd")
+            spread = f", 95 % {interval}" if interval else ""
+            print(f"{name}: new rule minus old {row['mean_gain_usd']:+,.0f} USD a year{spread}")
+        print("GO: use the whole-cycle rule" if decision["go"] else "NO GO: keep the rule of the first test run")
+    elif args.command == "plan":
+        if args.half == "test" and not (args.tuning and args.devcheck):
+            parser.error("plan test needs --tuning and --devcheck")
+        planned = (
+            plan_tuning() if args.half == "tuning" else plan_test(_json(args.tuning), _json(args.devcheck)["go"])
+        )
+        print(expected_runs(planned) if args.count else json.dumps({"include": planned}))
+    elif args.command == "choose":
+        chosen = choose(_read(args.runs))
+        _write(args.out, chosen)
+        for environment, rows in chosen.items():
+            print(f"{environment}: " + ", ".join(f"{name} {row['best']}" for name, row in rows.items()))
+    else:
+        decision = report(
+            _read(args.runs), _read([args.tuning_runs]), _json(args.tuning), _json(args.devcheck)["go"]
+        )
+        args.out.mkdir(parents=True, exist_ok=True)
+        _write(args.out / "decisions.json", decision)
+        text = describe(decision)
+        (args.out / "decisions.txt").write_text(text + "\n", encoding="utf-8")
+        print(text)
 
 
 if __name__ == "__main__":

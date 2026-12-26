@@ -1,9 +1,10 @@
 # Protocol draft: a twin on plants its calendar was not tuned for
 
-**Status (26 Dec 2026): draft, revised after a first review. No tuning or test seed below has been run in the
-simulator. The run needs a second review and the author's go-ahead.** The first test run stays in the thesis whatever
-happens here ([results](../validation/research/RESULTS.md)): RQ2 and RQ3 were inconclusive, a tie with a well-tuned
-calendar.
+**Status (26 Dec 2026): draft, revised after two reviews. No test seed (3001 to 3060) and none of 1101 to 1130 has been
+run in the simulator. Seeds 1001 to 1010 were used to tune the first run's calendars and are rerun here with new
+intervals and wash hours. The run needs the author's go-ahead.** The first test run stays in the thesis whatever
+happens here ([results](../validation/research/RESULTS.md)): RQ2 and RQ3 were inconclusive against a well-tuned
+calendar, with a clear loss in one case (unconstrained daily cycling, −4.1k USD a year, −7.3k to −1.0k).
 
 ## The claim under test
 
@@ -55,6 +56,8 @@ nominal, which raises the value of washing well. Wide ranges create much of any 
   rolling-year energy, fuel, washes and filter jobs, from which its score follows at any prices (`gate5.reprice`). For
   each test plant, the nominal tuning runs are repriced at that plant's prices and the best mean wins
   (`adaptivity.updated_calendar`). B is therefore tuned as well as A is, with no formula in between.
+* **Fixed beforehand:** A, B and the robust calendar all use intervals that follow from the tuning runs alone. Only the
+  hindsight row looks at the test plant's own eight runs.
 * **Wash hour:** 08:00 in `constant` and `dust_season`, midnight in `daily_cycle`, inside its part-load period. The
   first run washed at midnight everywhere, which cost the calendars 5k to 10k USD a year at steady load.
 
@@ -97,10 +100,12 @@ Each of A and B gets its own result:
 * **negative:** below zero in at least two patterns;
 * **unclear:** anything else.
 
+Read from the top; the first row that fits applies:
+
 | Against A | Against B | Verdict, in these words |
 |---|---|---|
-| negative | any | *Refuted.* The calendar nobody updated earns more than the twin |
-| any other | negative | *Not supported.* A calendar updated for prices earns more than the twin |
+| any | negative | *Refuted.* A calendar updated for prices earns more than the twin (if A is negative too: and so does the calendar nobody updated) |
+| negative | positive or unclear | *Refuted.* The calendar nobody updated earns more than the twin |
 | positive | positive | *Supported* |
 | positive | unclear | *Partly supported.* The twin beats the unadjusted calendar; no advantage is shown over updating it for prices |
 | unclear | positive or unclear | *Inconclusive* |
@@ -115,7 +120,10 @@ not an estimate for a real plant.*
 * The gain over B is the headline. The gain over A is never quoted alone, because part of it is just knowing the
   prices.
 * The abstract and the conclusion also give the mean, sign and interval of the twin against the tuned calendar **under
-  nominal conditions**, on the same 60 plants, labelled secondary. This is the comparison the first run tied on.
+  nominal conditions**, on the same 60 plants, labelled secondary. This is the comparison that was inconclusive in the first run.
+* For A and for B, all three load patterns are shown with the mean, both intervals, and whether they are above zero,
+  below zero or unclear. Any pattern below zero is named next to the verdict, because two good patterns and one clear
+  loss read only as "unclear".
 * Also reported, without a pass mark: the robust and hindsight calendars; good-wash and poor-wash plants separately;
   the gain over B against gas price and fouling speed; the plants where the twin loses.
 
@@ -140,22 +148,33 @@ deterministic weather, no estimator, its own copy of the new wash rule. Directio
 | Hindsight calendar | −2 ± 2 | −9 ± 4 | −3 ± 5 |
 | Tuned calendar, nominal conditions | +4 ± 2 | +1 ± 3 | +1 ± 1 |
 
-The robust calendar comes out the same as A here. The gain comes from finding roughly the right interval without being
+**This forecast assumes the new wash rule.** If the development check says no-go, it does not apply. The robust calendar
+comes out the same as A here. The gain comes from finding roughly the right interval without being
 told; against a calendar that already has it, the twin ties or loses. The spread against B was 15k to 24k USD, so 60 plants
 give a half-width of about 4k to 6k. The full twin will do worse than this model if its estimates are noisier.
 
-## Compute
+## How it runs
 
-About 1,450 core-hours at the first run's cost per simulated year, all runs two years long: 360 twin and 1,620 calendar
-runs in the test, 960 calendar runs in the tuning. The development check adds about 150. New workflows are needed,
-because the old ones refuse to run again.
+| Step | Workflow | Runs (two years each) | Writes |
+|---|---|---|---|
+| Wash rule | `adaptivity-dev.yml` | 120 twin | `docs/validation/research/adaptivity-dev/` |
+| Tuning | `adaptivity-tuning.yml` | 960 calendar | `adaptivity-tuning/`, with `tuning.json` |
+| Test | `adaptivity-test.yml` | 360 twin, 1,620 calendar | `adaptivity-test/`, with `decisions.json` |
+
+About 1,450 core-hours for tuning and test at the first run's cost per simulated year, and 150 for the wash rule.
+
+`python -m turbineiq.validation.adaptivity` plans the jobs, picks the calendars and applies the decision rules. The
+report refuses to give a verdict if a run is missing, doubled or does not belong, or if its length, score, site,
+conditions, prices, wash hour, wash rule or look-ahead (96 h) is not the one written here. It also recomputes the frozen
+calendars from the tuning runs. The test workflow refuses to start without the frozen calendars and the wash rule
+decision, and refuses to start again once there is a verdict.
 
 ## Before the run
 
 1. The development check above, and its go or no-go.
-2. Workflows and report for tuning and test, with tests.
-3. A second review. Then freeze the settings and ranges in a commit, run the tuning, and commit the calendars.
-4. The author's go-ahead for the test run.
+2. A review of the workflows and the report.
+3. The author's go-ahead. Then the settings and ranges are frozen in a commit, the tuning runs, its calendars are
+   committed, and the test runs once.
 
 ## Limits
 

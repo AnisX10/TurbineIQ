@@ -1,0 +1,122 @@
+name: Adaptivity tuning run
+
+# The tuning half of docs/project/ADAPTIVITY_PROTOCOL.md: eight calendar intervals on seeds
+# 1001-1010 (nominal conditions) and 1101-1130 (drawn conditions). The summary job writes the
+# frozen calendars to docs/validation/research/adaptivity-tuning/.
+#
+# Runs by hand, or on a push whose head commit message contains "[adaptivity-tuning-run]".
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-ct2jas]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: adaptivity-tuning
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  OUT: docs/validation/research/adaptivity-tuning
+
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[adaptivity-tuning-run]')
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      expected: ${{ steps.plan.outputs.expected }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - id: plan
+        run: |
+          test ! -f "$OUT/tuning.json" || { echo "the calendars are already frozen"; exit 1; }
+          matrix=$(python -m turbineiq.validation.adaptivity plan tuning)
+          expected=$(python -m turbineiq.validation.adaptivity plan tuning --count)
+          { echo "matrix=$matrix"; echo "expected=$expected"; } >> "$GITHUB_OUTPUT"
+
+  run:
+    needs: plan
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - name: gate 5
+        run: >
+          python -W ignore -m turbineiq.validation.gate5 --workers 4 --days 730 --rolling-year
+          --first-seed ${{ matrix.first_seed }} --seeds ${{ matrix.seeds }}
+          --environments ${{ matrix.environment }}
+          --policies ${{ matrix.policies }}
+          --calendar-hour ${{ matrix.calendar_hour }}
+          --site docs/validation/gate5-site/site.json
+          ${{ matrix.stress && format('--stress {0}', matrix.stress) || '' }}
+          ${{ matrix.twin_flags }}
+          --out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.name }}
+          path: out/runs.jsonl
+          overwrite: true  # a rerun of a failed job replaces its partial file
+
+  summary:
+    needs: [plan, run]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The commit that ran, not the branch tip.
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Choose and commit the frozen calendars
+        run: |
+          mkdir -p "$OUT"
+          cat parts/*/runs.jsonl > "$OUT/runs.jsonl"
+          got=$(wc -l < "$OUT/runs.jsonl")
+          echo "runs: $got of ${{ needs.plan.outputs.expected }}"
+          # Nothing is read or committed from an incomplete run: rerun the failed jobs first.
+          test "$got" -eq "${{ needs.plan.outputs.expected }}" || { echo "missing runs: rerun the failed jobs"; exit 1; }
+          python -W ignore -m turbineiq.validation.adaptivity choose "$OUT/runs.jsonl" --out "$OUT/tuning.json"
+          {
+            echo "Adaptivity tuning run"
+            echo "commit: $GITHUB_SHA"
+            echo "runs: $got of ${{ needs.plan.outputs.expected }} expected"
+            echo "runner: GitHub Actions ubuntu-latest, Python 3.12, 4 workers per job"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > "$OUT/ENV.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$OUT"
+          git commit -m "Adaptivity tuning run: results"
+          git fetch origin "$GITHUB_REF_NAME"
+          git rebase FETCH_HEAD
+          git push origin "HEAD:${GITHUB_REF_NAME}"
