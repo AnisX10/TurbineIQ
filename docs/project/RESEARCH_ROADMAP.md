@@ -13,6 +13,9 @@ A physics twin calibrated to public data can estimate compressor fouling from st
 to time offline washes, and that condition-based timing earns more net margin than a fixed calendar, also when the
 grid and the maintenance crew limit when a wash can happen.
 
+**After the test run (26 Dec 2026), the second half does not hold as written.** The twin beat a 30-day calendar, but
+not a well-tuned one ([results](../validation/research/RESULTS.md)). The claim has to be reworded before the write-up.
+
 ## Research questions
 
 ### RQ1. Can the twin see fouling it does not measure?
@@ -39,7 +42,7 @@ the difference larger than the spread between plants?
 | **Metric** | Net margin per year (true output and fuel from the simulator, minus action costs and margin lost offline), paired per plant; mean gain with a 95 % interval, share of plants won; washes, offline hours and trips as secondary measures |
 | **Baselines** | (a) 30-day calendar, the reference fixed before gate 5; (b) the best fixed interval, tuned on separate tuning seeds, which is the fair calendar a careful operator could pick; (c) a hindsight calendar (best interval per plant, chosen after the fact), which shows how good any fixed calendar could be on that plant; the twin can beat it, so it is a reference, not an upper bound |
 | **Evidence on main** | Gate 5 (4 seeds, generic filter): the twin beat the 30-day calendar in all three load patterns, but only the daily-cycle gain had a 95 % interval above zero. With the real UCI 551 filter (8 seeds): +24k to +50k USD a year against 30 days, 90 % intervals above zero; against 60 days, positive after the low-load wash hold but small. A stress test moves one assumption at a time ([MAINTENANCE_ADVISOR.md](../physics/MAINTENANCE_ADVISOR.md), [REAL_DATA_CHECK.md](../validation/REAL_DATA_CHECK.md)) |
-| **Remaining** | A final run on **fresh seeds** with the protocol below (test seeds 2001 to 2030). The 8 seeds on main were used while fixing the advisor (filter smoothing after the 7 Dec loss, then the low-load hold), so they are now development seeds and should not carry the final claim |
+| **Result** | Inconclusive on 30 fresh seeds: +2.6k, −1.0k and −4.1k USD a year against the tuned calendar; +17.1k, +10.9k and +40.6k against 30 days ([results](../validation/research/RESULTS.md)). The 8 seeds on main were used while fixing the advisor (filter smoothing after the 7 Dec loss, then the low-load hold), so they are now development seeds and should not carry the final claim |
 
 ### RQ3. Does the advantage survive grid and crew constraints?
 
@@ -50,13 +53,13 @@ still beat a calendar that faces the same constraints, and what do the constrain
 |---|---|
 | **Metric** | Same as RQ2, plus the cost of each constraint (gain unconstrained minus gain constrained), washes deferred or refused, and how long recommendations waited |
 | **Baseline** | The same calendars under the same constraints: a calendar wash that falls on a blocked day moves to the next allowed slot |
-| **Evidence on main** | None yet. The low-load wash hold (daily cycling) is a first, single-constraint version: holding a due wash for the next part-load period raised the gain against both calendars |
-| **Remaining** | Phase 8a (grid events, PR 30), a thin Phase 9a (crew availability), and Phase 10 (planner and comparison) |
+| **Evidence before the test run** | The low-load wash hold (daily cycling) is a first, single-constraint version: holding a due wash for the next part-load period raised the gain against both calendars |
+| **Result** | Inconclusive under both constraint sets: between −3.4k and +1.9k USD a year against the tuned calendar, every interval across zero ([results](../validation/research/RESULTS.md)) |
 
 ## Evaluation protocol for RQ2 and RQ3
 
-**Status (25 Dec 2026): tuning finished, everything frozen, test run launched on 25 Dec. The protocol was changed on
-22 Dec after an audit, after the first tuning run and before any test seed was run. See [changes to the protocol](#8-changes-to-the-protocol).**
+**Status (26 Dec 2026): test run finished, RQ2 and RQ3 both inconclusive ([results](../validation/research/RESULTS.md)).
+The protocol was changed on 22 Dec after an audit, after the first tuning run and before any test seed was run. See [changes to the protocol](#8-changes-to-the-protocol).**
 
 Fixed on 2026-12-14, before any tuning or test run. Anything below that changes after a test result has been seen is
 reported as a change, with the reason and both results.

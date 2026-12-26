@@ -31,6 +31,7 @@ Start with the [architecture overview](architecture/OVERVIEW.md), then the [real
 | Document | What it covers |
 |---|---|
 | [Real-data check](validation/REAL_DATA_CHECK.md) | Twin against five years of a real gas turbine (UCI 551): accuracy, filter changes, limits |
+| [Research test run](validation/research/RESULTS.md) | RQ2 and RQ3: the twin against tuned and 30-day calendars, 1,710 two-year runs |
 | [Synthetic scenarios](validation/SYNTHETIC_SCENARIOS.md) | Seeded scenario bank used by the earlier workbench |
 | Raw results | [real-data/](validation/real-data/), [gate5/](validation/gate5/), [gate5-site/](validation/gate5-site/) |
 
