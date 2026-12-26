@@ -300,6 +300,12 @@ def reprice(result: PolicyResult, economics: Economics) -> float:
 
     if result.policy == "twin":
         raise ValueError("a twin's decisions depend on the prices: run it again instead")
+    return score_at(result, economics)
+
+
+def score_at(result: PolicyResult, economics: Economics) -> float:
+    """What the run's stored energy, fuel and jobs are worth at these prices, as a rolling-year score."""
+
     if result.rolling_year_amounts is None:
         raise ValueError("this run has no rolling-year amounts: run it again with --rolling-year")
     amounts = result.rolling_year_amounts
@@ -794,6 +800,11 @@ def main(argv: list[str] | None = None) -> None:
         help="the twin uses the advisor's whole-cycle wash rule",
     )
     parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="print no money, only counts and failures, so that a log shows no partial result",
+    )
+    parser.add_argument(
         "--planner-horizon-h",
         type=float,
         default=None,
@@ -866,7 +877,7 @@ def main(argv: list[str] | None = None) -> None:
             )
             for job in jobs
         ]
-        failed = 0
+        failed = finished = 0
         for future in as_completed(futures):
             try:
                 result = future.result()
@@ -877,6 +888,10 @@ def main(argv: list[str] | None = None) -> None:
             results.append(result)
             with log.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(asdict(result)) + "\n")
+            if args.quiet:
+                finished += 1
+                print(f"done: {finished} of {len(jobs)}", flush=True)
+                continue
             print(
                 f"done {result.policy} {result.environment} seed {result.seed}: "
                 f"{result.net_margin_usd:,.0f} USD",
@@ -893,7 +908,7 @@ def main(argv: list[str] | None = None) -> None:
         and _same_settings(r, args, site)
     ]
     summary = summarise(wanted)
-    for environment, rows in summary.items():
+    for environment, rows in ({} if args.quiet else summary).items():
         for reference in calendar_policies_in(wanted):
             r = rows.get(reference)
             if r:

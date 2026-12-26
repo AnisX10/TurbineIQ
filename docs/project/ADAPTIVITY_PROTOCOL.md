@@ -129,10 +129,22 @@ not an estimate for a real plant.*
 
 ## Conduct
 
-The rules of [section 7](RESEARCH_ROADMAP.md#7-compute-and-conduct) of the first protocol apply: tuning finishes and its
-choices are committed before the test starts; the test runs once, with no look at partial results; a crashed run is
-rerun with the same seed; there is no verdict unless every run is there; a bug found afterwards is fixed, documented, and
-all test runs are repeated, with both results reported.
+The rules of [section 7](RESEARCH_ROADMAP.md#7-compute-and-conduct) of the first protocol apply. In detail:
+
+* **Order:** the tuning finishes and its calendars are committed before the test starts. The test workflow refuses to
+  start if the code, the package versions, the site profile or the workflow itself changed in between, or if the plant or
+  the advisor changed since the wash rule was chosen.
+* **Once:** starting the test pushes a `STARTED.txt` to the branch. After that, neither a rerun of the whole workflow nor
+  a new push can start it again.
+* **No early look:** job logs show counts only, no money. The jobs' files can be downloaded from GitHub, so this part
+  rests on discipline: nobody opens one before the summary job has found every run.
+* **A crashed run** is run again with the same seed ("Re-run failed jobs"). A run that crashes twice is treated as a bug.
+  No plant is ever dropped.
+* **A bug that affects the runs** is fixed and documented, and all test runs are repeated, with the author's go-ahead and
+  both results reported. This is the only reason to remove `STARTED.txt`.
+* **A bug in the report only:** the complete runs are saved before the report reads them. The report is fixed,
+  documented, and applied to those same runs. Nothing is simulated again.
+* **No verdict** unless every run is there.
 
 ## What to expect
 
@@ -150,7 +162,7 @@ deterministic weather, no estimator, its own copy of the new wash rule. Directio
 
 **This forecast assumes the new wash rule.** If the development check says no-go, it does not apply. The robust calendar
 comes out the same as A here. The gain comes from finding roughly the right interval without being
-told; against a calendar that already has it, the twin ties or loses. The spread against B was 15k to 24k USD, so 60 plants
+told; against a calendar that already has it, the twin gains little or loses. The spread against B was 15k to 24k USD, so 60 plants
 give a half-width of about 4k to 6k. The full twin will do worse than this model if its estimates are noisier.
 
 ## How it runs
@@ -165,9 +177,13 @@ About 1,450 core-hours for tuning and test at the first run's cost per simulated
 
 `python -m turbineiq.validation.adaptivity` plans the jobs, picks the calendars and applies the decision rules. The
 report refuses to give a verdict if a run is missing, doubled or does not belong, or if its length, score, site,
-conditions, prices, wash hour, wash rule or look-ahead (96 h) is not the one written here. It also recomputes the frozen
-calendars from the tuning runs. The test workflow refuses to start without the frozen calendars and the wash rule
-decision, and refuses to start again once there is a verdict.
+conditions, prices, wash hour, wash rule or look-ahead (96 h) is not the one written here. The frozen calendars, every
+plant's calendar B and the wash rule decision are recomputed from their committed runs before the first test job starts.
+Tuning and test use fixed [package versions](../validation/research/adaptivity-constraints.txt); the wash rule check
+did not.
+
+The longest calendar job of the first run took 283 minutes for 30 two-year runs on GitHub's runners. Here a calendar job
+holds 20, so about 190 minutes against a limit of 350.
 
 ## Before the run
 

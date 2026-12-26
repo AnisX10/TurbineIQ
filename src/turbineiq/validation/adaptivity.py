@@ -3,13 +3,15 @@
     python -m turbineiq.validation.adaptivity devcheck runs.jsonl --out devcheck.json
     python -m turbineiq.validation.adaptivity plan tuning
     python -m turbineiq.validation.adaptivity choose runs.jsonl --out tuning.json
-    python -m turbineiq.validation.adaptivity plan test --tuning tuning.json --devcheck devcheck.json
+    python -m turbineiq.validation.adaptivity plan test --tuning tuning.json --tuning-runs tuning/runs.jsonl
+        --devcheck devcheck.json --devcheck-runs dev/runs.jsonl
     python -m turbineiq.validation.adaptivity report runs.jsonl --tuning tuning.json
         --tuning-runs tuning/runs.jsonl --devcheck devcheck.json --out results/
 
 * ``devcheck`` compares the whole-cycle wash rule with the rule of the first test run, on
   development plants, and applies the go/no-go rule that the protocol fixed before the runs.
-* ``plan`` prints the gate 5 jobs as a GitHub Actions matrix (``--count``: the number of runs).
+* ``plan`` prints the gate 5 jobs as a GitHub Actions matrix (``--count``: the number of runs). Before
+  the test it first checks everything that the report will need.
 * ``choose`` picks the nominal and the robust calendar from the tuning runs.
 * ``report`` applies the decision rules. It refuses runs made with any other setting than the
   protocol's, and gives no verdict unless every run is there.
@@ -33,6 +35,7 @@ from .gate5 import (
     drawn_conditions,
     paired_intervals,
     reprice,
+    score_at,
 )
 
 DAYS = 730
@@ -47,7 +50,9 @@ NOMINAL_TUNING_SEEDS = tuple(range(1001, 1011))
 DRAWN_TUNING_SEEDS = tuple(range(1101, 1131))
 TEST_SEEDS = tuple(range(3001, 3061))
 CONDITIONS = ("nominal", DRAWN)
-CHUNK = 5  # seeds per job, to stay inside a 6 h runner limit
+# Seeds per job, for a runner with four cores and a 6 h limit: calendars five (20 runs), twins one per core.
+CHUNK = 5
+TWIN_CHUNK = 4
 
 
 def check_run(run: PolicyResult, conditions: str, new_rule: bool | None = None) -> None:
@@ -80,6 +85,9 @@ def check_run(run: PolicyResult, conditions: str, new_rule: bool | None = None) 
             raise ValueError(f"{where}: {name} is {getattr(run, name)!r}, the protocol says {value!r}")
     if run.rolling_year_usd is None or run.rolling_year_amounts is None:
         raise ValueError(f"{where}: not scored on the rolling year")
+    prices = Economics() if conditions == "nominal" else Economics(**drawn_conditions(run.seed).economics)
+    if abs(score_at(run, prices) - run.rolling_year_usd) > 1.0:  # the score is stored to the dollar
+        raise ValueError(f"{where}: the score is not the one at this plant's prices")
 
 
 def _index(runs: Iterable[PolicyResult]) -> dict[tuple[str, str, int], PolicyResult]:
@@ -176,10 +184,10 @@ def plan_test(tuning: dict, new_rule: bool) -> list[dict]:
     """Drawn conditions: twin and every candidate. Nominal conditions: twin and the nominal calendar."""
 
     flags = f"--whole-cycle --planner on --planner-horizon-h {LOOK_AHEAD_H:g}" if new_rule else ""
-    jobs = list(_jobs("drawn-twin", DRAWN, ("twin",), TEST_SEEDS, CHUNK, flags))
+    jobs = list(_jobs("drawn-twin", DRAWN, ("twin",), TEST_SEEDS, TWIN_CHUNK, flags))
     for half, policies in enumerate((CANDIDATES[:4], CANDIDATES[4:])):
         jobs += _jobs(f"drawn-cal{half}", DRAWN, policies, TEST_SEEDS, CHUNK)
-    jobs += _jobs("nominal-twin", "", ("twin",), TEST_SEEDS, CHUNK, flags)
+    jobs += _jobs("nominal-twin", "", ("twin",), TEST_SEEDS, TWIN_CHUNK, flags)
     for job in _jobs("nominal-cal", "", (), TEST_SEEDS, 2 * CHUNK):
         jobs.append(job | {"policies": tuning[job["environment"]]["nominal"]["best"]})
     return jobs
@@ -207,10 +215,13 @@ def devcheck(results: list[PolicyResult]) -> dict:
 
     scores: dict = {}
     for r in results:
-        if r.policy == "twin" and r.seed in DEV_SEEDS and r.stress in (None, DRAWN):
-            if r.whole_cycle != r.planner:
-                raise ValueError("the new rule runs with the planner, the old one without it")
-            scores[r.stress or "nominal", r.environment, r.whole_cycle, r.seed] = r.score_usd
+        key = r.stress or "nominal", r.environment, r.whole_cycle, r.seed
+        if r.policy != "twin" or r.seed not in DEV_SEEDS:
+            raise ValueError(f"not a run of the development check: {r.policy} {key}")
+        check_run(r, key[0] if key[0] == "nominal" else DRAWN, r.whole_cycle)
+        if key in scores:
+            raise ValueError(f"the same run appears twice: {key}")
+        scores[key] = r.score_usd
     cases, go = {}, True
     for condition in CONDITIONS:
         means = []
@@ -295,6 +306,25 @@ def _splits(seed: int) -> tuple[str, str, str]:
     )
 
 
+def check_inputs(tuning: dict, tuning_runs: list[PolicyResult], devcheck_result: dict, dev_runs: list[PolicyResult]):
+    """Everything the report will need, checked before any test plant is simulated.
+
+    Returns the wash rule of the test (True: the whole-cycle rule).
+    """
+
+    if choose(tuning_runs) != tuning:
+        raise ValueError("the frozen calendars are not the ones these tuning runs give")
+    nominal = [r for r in tuning_runs if r.stress is None]
+    for environment in ENVIRONMENTS:
+        for seed in TEST_SEEDS:
+            updated_calendar(nominal, environment, Economics(**drawn_conditions(seed).economics))
+    if json.loads(json.dumps(devcheck(dev_runs))) != devcheck_result:
+        raise ValueError("the wash rule decision is not the one these development runs give")
+    if not isinstance(devcheck_result["go"], bool):
+        raise ValueError("the wash rule decision is neither go nor no-go")
+    return devcheck_result["go"]
+
+
 def report(runs: list[PolicyResult], tuning_runs: list[PolicyResult], tuning: dict, new_rule: bool) -> dict:
     if choose(tuning_runs) != tuning:
         raise ValueError("the frozen calendars are not the ones these tuning runs give")
@@ -309,9 +339,6 @@ def report(runs: list[PolicyResult], tuning_runs: list[PolicyResult], tuning: di
     if nominal.keys() != wanted:
         raise ValueError(f"nominal conditions: {len(nominal.keys() ^ wanted)} runs are missing or do not belong")
     prices = {s: Economics(**drawn_conditions(s).economics) for s in TEST_SEEDS}
-    for (policy, environment, seed), run in drawn.items():
-        if policy != "twin" and abs(reprice(run, prices[seed]) - run.score_usd) > 1.0:
-            raise ValueError(f"{policy} {environment} seed {seed}: not run at this plant's prices")
 
     names = "A_nominal_calendar", "B_updated_calendar", "robust_calendar", "hindsight_calendar"
     results: dict = {name: {} for name in names}
@@ -417,7 +444,9 @@ def main(argv: list[str] | None = None) -> None:
     jobs = sub.add_parser("plan")
     jobs.add_argument("half", choices=("tuning", "test"))
     jobs.add_argument("--tuning", type=Path)
+    jobs.add_argument("--tuning-runs", type=Path)
     jobs.add_argument("--devcheck", type=Path)
+    jobs.add_argument("--devcheck-runs", type=Path)
     jobs.add_argument("--count", action="store_true", help="print the expected number of runs")
     pick = sub.add_parser("choose")
     pick.add_argument("runs", type=Path, nargs="+")
@@ -439,11 +468,16 @@ def main(argv: list[str] | None = None) -> None:
             print(f"{name}: new rule minus old {row['mean_gain_usd']:+,.0f} USD a year{spread}")
         print("GO: use the whole-cycle rule" if decision["go"] else "NO GO: keep the rule of the first test run")
     elif args.command == "plan":
-        if args.half == "test" and not (args.tuning and args.devcheck):
-            parser.error("plan test needs --tuning and --devcheck")
-        planned = (
-            plan_tuning() if args.half == "tuning" else plan_test(_json(args.tuning), _json(args.devcheck)["go"])
-        )
+        if args.half == "tuning":
+            planned = plan_tuning()
+        else:
+            if not (args.tuning and args.tuning_runs and args.devcheck and args.devcheck_runs):
+                parser.error("plan test needs --tuning, --tuning-runs, --devcheck and --devcheck-runs")
+            tuning = _json(args.tuning)
+            new_rule = check_inputs(
+                tuning, _read([args.tuning_runs]), _json(args.devcheck), _read([args.devcheck_runs])
+            )
+            planned = plan_test(tuning, new_rule)
         print(expected_runs(planned) if args.count else json.dumps({"include": planned}))
     elif args.command == "choose":
         chosen = choose(_read(args.runs))

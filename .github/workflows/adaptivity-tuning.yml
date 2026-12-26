@@ -4,14 +4,20 @@ name: Adaptivity tuning run
 # 1001-1010 (nominal conditions) and 1101-1130 (drawn conditions). The summary job writes the
 # frozen calendars to docs/validation/research/adaptivity-tuning/.
 #
-# Runs by hand, or on a push whose head commit message contains "[adaptivity-tuning-run]".
+# Starts by hand with the confirmation typed in, or on a push whose head commit message starts
+# with "[adaptivity-tuning-run]". The plan job claims the run on the branch (STARTED.txt), so it happens once.
+# If jobs fail, use "Re-run failed jobs".
 on:
   workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "run the tuning" to start
+        required: true
   push:
     branches: [claude/project-thread-ct2jas]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: adaptivity-tuning
@@ -26,24 +32,36 @@ env:
 
 jobs:
   plan:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[adaptivity-tuning-run]')
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.confirm == 'run the tuning') ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[adaptivity-tuning-run]'))
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # STARTED.txt
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       expected: ${{ steps.plan.outputs.expected }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Refuse a second run
+        run: .github/adaptivity-claim.sh check "$OUT" tuning.json
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[twin]"
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
       - id: plan
+        name: Check the inputs and plan the jobs
         run: |
-          test ! -f "$OUT/tuning.json" || { echo "the calendars are already frozen"; exit 1; }
-          matrix=$(python -m turbineiq.validation.adaptivity plan tuning)
-          expected=$(python -m turbineiq.validation.adaptivity plan tuning --count)
+          # Assign first: a failure inside echo "$(...)" would be hidden.
+          options=(plan tuning)
+          matrix=$(python -W ignore -m turbineiq.validation.adaptivity "${options[@]}")
+          expected=$(python -W ignore -m turbineiq.validation.adaptivity "${options[@]}" --count)
           { echo "matrix=$matrix"; echo "expected=$expected"; } >> "$GITHUB_OUTPUT"
+      - name: Claim the run
+        run: .github/adaptivity-claim.sh claim "$OUT" tuning.json
 
   run:
     needs: plan
@@ -59,10 +77,10 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[twin]"
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
       - name: gate 5
         run: >
-          python -W ignore -m turbineiq.validation.gate5 --workers 4 --days 730 --rolling-year
+          python -W ignore -m turbineiq.validation.gate5 --quiet --workers 4 --days 730 --rolling-year
           --first-seed ${{ matrix.first_seed }} --seeds ${{ matrix.seeds }}
           --environments ${{ matrix.environment }}
           --policies ${{ matrix.policies }}
@@ -74,7 +92,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.name }}
+          name: part-${{ matrix.name }}
           path: out/runs.jsonl
           overwrite: true  # a rerun of a failed job replaces its partial file
 
@@ -82,6 +100,8 @@ jobs:
     needs: [plan, run]
     if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # the results
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,26 +112,37 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[twin]"
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
       - uses: actions/download-artifact@v4
         with:
           path: parts
-      - name: Choose and commit the frozen calendars
+          pattern: part-*
+      - name: Join the runs, only if all are there
         run: |
           mkdir -p "$OUT"
-          cat parts/*/runs.jsonl > "$OUT/runs.jsonl"
-          got=$(wc -l < "$OUT/runs.jsonl")
+          cat parts/*/runs.jsonl > "$RUNNER_TEMP/runs.jsonl"
+          got=$(wc -l < "$RUNNER_TEMP/runs.jsonl")
           echo "runs: $got of ${{ needs.plan.outputs.expected }}"
-          # Nothing is read or committed from an incomplete run: rerun the failed jobs first.
           test "$got" -eq "${{ needs.plan.outputs.expected }}" || { echo "missing runs: rerun the failed jobs"; exit 1; }
+          mv "$RUNNER_TEMP/runs.jsonl" "$OUT/runs.jsonl"
+      # Kept before anything reads them: if the step below fails, fix it and use these runs again.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-runs
+          path: ${{ env.OUT }}/runs.jsonl
+          overwrite: true
+      - name: Read the runs and commit the results
+        run: |
           python -W ignore -m turbineiq.validation.adaptivity choose "$OUT/runs.jsonl" --out "$OUT/tuning.json"
           {
             echo "Adaptivity tuning run"
             echo "commit: $GITHUB_SHA"
-            echo "runs: $got of ${{ needs.plan.outputs.expected }} expected"
-            echo "runner: GitHub Actions ubuntu-latest, Python 3.12, 4 workers per job"
+            echo "runs: ${{ needs.plan.outputs.expected }}, all there"
+            echo "runner: GitHub Actions ubuntu-latest, 4 workers per job, $(nproc) cores here"
             echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            python --version
+            python -m pip freeze --exclude-editable
           } > "$OUT/ENV.txt"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

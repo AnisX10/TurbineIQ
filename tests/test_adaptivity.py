@@ -15,6 +15,7 @@ from turbineiq.validation.adaptivity import (
     SITE_KEY,
     TEST_SEEDS,
     WASH_HOUR,
+    check_inputs,
     choose,
     devcheck,
     outcome,
@@ -45,6 +46,15 @@ def _calendar(policy: str, environment: str, seed: int, stress: str | None = Non
     run = _run(policy, environment, seed, stress=stress, site=SITE_KEY, calendar_hour=WASH_HOUR[environment],
                rolling_year_amounts=amounts)
     return replace(run, rolling_year_usd=reprice(run, _prices(seed, stress)))
+
+
+def _twin(environment: str, seed: int, score: float, stress: str | None, new: bool) -> PolicyResult:
+    """A twin run whose stored energy gives this score at the plant's prices."""
+
+    energy = score / _prices(seed, stress).power_price_per_mwh
+    return _run("twin", environment, seed, score, stress=stress, site=SITE_KEY, whole_cycle=new, planner=new,
+                planner_horizon_h=96.0 if new else None,
+                rolling_year_amounts={"energy_mwh": energy, "fuel_gj": 0.0, "washes": 0, "filter_jobs": 0})
 
 
 def _tuning() -> list[PolicyResult]:
@@ -88,7 +98,7 @@ def test_updated_calendar_takes_only_the_nominal_tuning_runs() -> None:
 
 def _dev(gain) -> list[PolicyResult]:
     return [
-        _run("twin", e, s, (gain(c, e) + s % 3) if new else 0.0, stress=c, whole_cycle=new, planner=new)
+        _twin(e, s, (gain(c, e) + s % 3) if new else 0.0, c, new)
         for c in (None, DRAWN)
         for e in ENVIRONMENTS
         for s in DEV_SEEDS
@@ -109,8 +119,26 @@ def test_dev_check_refuses_missing_or_mixed_runs() -> None:
     runs = _dev(lambda c, e: 100.0)
     with pytest.raises(ValueError, match="missing"):
         devcheck(runs[1:])
-    with pytest.raises(ValueError, match="planner"):
-        devcheck([replace(runs[0], planner=False), *runs[1:]])
+    for change in ({"planner": False}, {"days": 365}, {"site": None}, {"planner_horizon_h": 48.0}):
+        with pytest.raises(ValueError, match=next(iter(change))):
+            devcheck([replace(runs[0], **change), *runs[1:]])
+    with pytest.raises(ValueError, match="twice"):
+        devcheck([*runs, runs[0]])
+    with pytest.raises(ValueError, match="not a run"):
+        devcheck([*runs, _twin("constant", 3001, 0.0, None, True)])
+
+
+def test_inputs_are_checked_before_the_test_starts() -> None:
+    tuning, dev = _tuning(), _dev(lambda c, e: 100.0)
+    chosen, decided = choose(tuning), json.loads(json.dumps(devcheck(dev)))
+    assert check_inputs(chosen, tuning, decided, dev) is True
+    with pytest.raises(ValueError, match="frozen calendars"):
+        check_inputs({**chosen, "constant": chosen["daily_cycle"] | {"robust": {}}}, tuning, decided, dev)
+    with pytest.raises(ValueError, match="missing"):
+        check_inputs(chosen, tuning[1:], decided, dev)
+    for wrong in ({**decided, "go": False}, {**decided, "go": "true"}):
+        with pytest.raises(ValueError, match="wash rule decision"):
+            check_inputs(chosen, tuning, wrong, dev)
 
 
 def test_verdict_puts_a_loss_to_the_updated_calendar_first() -> None:
@@ -160,8 +188,6 @@ def _test_runs(gain=lambda environment, seed: 1000.0 + seed % 7, new: bool = Tru
 
     tuning = _tuning()
     nominal_runs, chosen = [r for r in tuning if r.stress is None], choose(tuning)
-    flags = {"site": SITE_KEY, "whole_cycle": new, "planner": new, "planner_horizon_h": 96.0 if new else None,
-             "rolling_year_amounts": {}}
     runs = []
     for e in ENVIRONMENTS:
         for s in TEST_SEEDS:
@@ -169,8 +195,8 @@ def _test_runs(gain=lambda environment, seed: 1000.0 + seed % 7, new: bool = Tru
             b = own[updated_calendar(nominal_runs, e, _prices(s, DRAWN))]
             a = _calendar(chosen[e]["nominal"]["best"], e, s)
             runs += [*own.values(), a]
-            runs.append(_run("twin", e, s, b.score_usd + gain(e, s), stress=DRAWN, **flags))
-            runs.append(_run("twin", e, s, a.score_usd + gain(e, s), **flags))
+            runs.append(_twin(e, s, b.score_usd + gain(e, s), DRAWN, new))
+            runs.append(_twin(e, s, a.score_usd + gain(e, s), None, new))
     return runs
 
 
@@ -209,6 +235,7 @@ def test_report_refuses_anything_but_the_protocol() -> None:
     tuning, runs = _tuning(), _test_runs()
     chosen = choose(tuning)
     twin = next(i for i, r in enumerate(runs) if r.policy == "twin")
+    nominal = next(i for i, r in enumerate(runs) if r.stress is None and r.policy != "twin")
     calendar = next(i for i, r in enumerate(runs) if r.stress == DRAWN and r.policy != "twin")
 
     def changed(i, **change):
@@ -222,6 +249,8 @@ def test_report_refuses_anything_but_the_protocol() -> None:
         (changed(calendar, calendar_hour=4), "calendar_hour"),
         (changed(calendar, days=365), "days"),
         (changed(calendar, rolling_year_usd=1.0), "prices"),
+        (changed(twin, rolling_year_usd=runs[twin].score_usd + 50_000), "prices"),
+        (changed(nominal, rolling_year_usd=runs[nominal].score_usd + 50_000), "prices"),
         (changed(calendar, rolling_year_amounts=None), "rolling year"),
     ):
         with pytest.raises(ValueError, match=match):
