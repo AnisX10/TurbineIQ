@@ -1,0 +1,95 @@
+name: Adaptivity development check
+
+# Development plants only (seeds 401-410): the whole-cycle wash rule against the rule of the
+# first test run, with the full twin, under nominal and drawn conditions
+# (docs/project/ADAPTIVITY_PROTOCOL.md, "Choosing the wash rule"). It touches no tuning or
+# test seed. The summary job applies the go/no-go rule and commits the runs.
+#
+# Runs by hand, or on a push whose head commit message contains "[adaptivity-dev-check]".
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-ct2jas]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: adaptivity-dev
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  twins:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[adaptivity-dev-check]')
+    name: ${{ matrix.environment }} ${{ matrix.rule }} ${{ matrix.conditions }} ${{ matrix.first_seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        environment: [constant, dust_season, daily_cycle]
+        conditions: [nominal, drawn]
+        rule: [old, new]
+        first_seed: [401, 406]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - run: >
+          python -W ignore -m turbineiq.validation.gate5 --first-seed ${{ matrix.first_seed }} --seeds 5 --workers 4
+          --days 730 --rolling-year --environments ${{ matrix.environment }} --policies twin
+          --site docs/validation/gate5-site/site.json
+          ${{ matrix.conditions == 'drawn' && '--stress drawn' || '' }}
+          ${{ matrix.rule == 'new' && '--whole-cycle --planner on' || '' }}
+          --out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: twins-${{ matrix.environment }}-${{ matrix.conditions }}-${{ matrix.rule }}-${{ matrix.first_seed }}
+          path: out/runs.jsonl
+
+  summary:
+    needs: twins
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The rule and code of the runs, not whatever the branch holds by then.
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]"
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+      - name: Decide and commit
+        run: |
+          out=docs/validation/research/adaptivity-dev
+          mkdir -p "$out"
+          cat parts/*/runs.jsonl > "$out/runs.jsonl"
+          test "$(wc -l < "$out/runs.jsonl")" -eq 120 || { echo "expected 120 runs, got $(wc -l < "$out/runs.jsonl")"; exit 1; }
+          python -W ignore -m turbineiq.validation.adaptivity devcheck "$out/runs.jsonl" --out "$out/devcheck.json" | tee "$out/devcheck.txt"
+          {
+            echo "Adaptivity protocol, development check (seeds 401-410)"
+            echo "commit: $GITHUB_SHA"
+            echo "runner: GitHub Actions ubuntu-latest, Python 3.12, 4 workers per job"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > "$out/ENV.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$out"
+          git commit -m "Adaptivity development check: results"
+          git fetch origin "$GITHUB_REF_NAME"
+          git rebase FETCH_HEAD
+          git push origin "HEAD:${GITHUB_REF_NAME}"

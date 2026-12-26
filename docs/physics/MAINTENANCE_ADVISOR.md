@@ -67,6 +67,17 @@ real unit.
    wash did not recover becomes the new reference, so the next cycle counts
    only new fouling.
 
+6. **Whole-cycle rule (new, off by default: `wash_whole_cycle`).** Rule 3 counts only the share of the loss a wash
+   recovers, and ignores that a late wash leaves more fouling for the next cycle. Both make it wash too rarely. The
+   whole-cycle rule uses the whole loss since the last wash and adds what waiting costs later. With r the share of the
+   fouling a wash leaves (learned from the flow before and after each wash) and E = exp(−T/τ), it washes when
+
+       L(T) · [1 + rE / (1 − rE)] · T − ∫₀ᵀ L dt ≥ C
+
+   This is the condition for the lowest average cost of a steady, repeating cycle with fouling that levels off
+   exponentially. E comes from the unit's own curve: the loss now over the loss at half the time is 1 + √E. On a steady
+   test unit it lands within 0.2 % of the best fixed interval (`tests/test_advisor.py`).
+
 The advisor never acts on its own. It does not raise a second
 recommendation of the same kind while one is open. A rejected recommendation
 can come back later if the losses keep growing.
@@ -198,6 +209,41 @@ the two plants with the largest surrogate gains, so not a fair sample:
 The gain is real on both but much smaller than on the surrogate, and seed 304 still went 163 days without a wash. So the
 rule reduces the problem and does not remove it, and the surrogate overstates what it is worth. The settings were
 frozen here rather than tuned further.
+
+### Whole-cycle rule: development check (26 Dec 2026)
+
+After the [research test run](../validation/research/RESULTS.md) the wash rule was looked at again. These figures come
+from **surrogates**, not the full twin, and from development seeds. They show direction and size and are not results.
+
+*How much can any twin gain?* A reduced model of the simulated plant (one fouling state, linear losses, seeds 301 to
+330, no constraints) gives the best possible wash dates by dynamic programming. The calendar is tuned over both interval
+and start hour, on the same 30 plants, so it is a strict baseline. USD a year:
+
+| | `constant` | `dust_season` | `daily_cycle` |
+|---|---|---|---|
+| Best calendar | every 40 d at 08:00 | every 35 d at 08:00 | every 65 d at midnight |
+| Perfect foresight over the two years, minus that calendar | +5.7k | +14.9k | +4.4k |
+| Knows its plant, not the end of the run, sees dust when it comes | +4.0k | +8.2k | +2.1k |
+
+So on these simulated plants even a very good twin can beat a well-tuned calendar by only about 0.1 % of the margin.
+
+*What the new rule gains* over the present one, unmodified gate 5 harness with a table of the turbine model and true
+health plus noise, seeds 301 to 315, no constraints, 95 % interval, USD a year:
+
+| | `constant` | `dust_season` | `daily_cycle` |
+|---|---|---|---|
+| New rule | +3.9k ± 1.3k | +4.0k ± 3.4k | −2.1k ± 1.2k |
+| New rule, and the wash planner picks the hour | +5.6k ± 1.3k | +4.7k ± 3.2k | −0.1k ± 0.9k |
+
+The rule needs the planner on a cycling unit: without it, some washes start late in the low-load period and run into
+base load. The rule stays off by default.
+
+*First look with the full twin:* one plant (seed 301), one year, new rule with planner against the present one.
+`constant` +10.6k USD (10 washes against 9), `daily_cycle` −2.3k USD (7 against 6). One plant proves nothing either way,
+and the first figure is flattered: the present rule washed on day 355, too late to earn that wash back within the year.
+The full twin also washed earlier than the surrogate did on the same plant. The proper check, on ten fresh development
+plants over two years with a rule fixed beforehand, is in the
+[adaptivity protocol](../project/ADAPTIVITY_PROTOCOL.md#choosing-the-wash-rule).
 
 ## Also changed
 

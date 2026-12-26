@@ -1,0 +1,177 @@
+name: Adaptivity test run
+
+# The test half of docs/project/ADAPTIVITY_PROTOCOL.md, on seeds 3001-3060. It is run once, and
+# only on the author's go-ahead. It needs the frozen calendars and the wash rule decision.
+# Nobody opens a job's artifact before the summary job has found every run.
+#
+# Starts by hand with the confirmation typed in, or on a push whose head commit message starts
+# with "[adaptivity-test-run]". The plan job claims the run on the branch (STARTED.txt), so it happens once.
+# If jobs fail, use "Re-run failed jobs". Push nothing else while a start or a rerun is queued:
+# every push shares the concurrency group and could replace it.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type "run the test once" to start
+        required: true
+  push:
+    branches: [claude/project-thread-ct2jas]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: adaptivity-test
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  OUT: docs/validation/research/adaptivity-test
+  TUNING: docs/validation/research/adaptivity-tuning
+  DEV: docs/validation/research/adaptivity-dev
+
+jobs:
+  plan:
+    # One branch only: the claim that makes this happen once lives on the branch.
+    if: >-
+      github.ref == 'refs/heads/claude/project-thread-ct2jas' && (
+      (github.event_name == 'workflow_dispatch' && inputs.confirm == 'run the test once') ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[adaptivity-test-run]')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # STARTED.txt
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      expected: ${{ steps.plan.outputs.expected }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Refuse a second run
+        run: .github/adaptivity-claim.sh check "$OUT" decisions.json
+      - name: Refuse if anything changed since the tuning or the wash rule decision
+        run: |
+          for file in "$TUNING/ENV.txt" "$TUNING/tuning.json" "$TUNING/runs.jsonl" \
+                      "$DEV/ENV.txt" "$DEV/devcheck.json" "$DEV/runs.jsonl"; do
+            test -f "$file" || { echo "missing: $file"; exit 1; }
+          done
+          tuned=$(sed -n 's/^commit: //p' "$TUNING/ENV.txt")
+          decided=$(sed -n 's/^commit: //p' "$DEV/ENV.txt")
+          same() { git diff --exit-code --stat "$1" HEAD -- "${@:2}" || { echo "changed since $1"; exit 1; }; }
+          # Everything that makes a run or reads it.
+          same "$tuned" src pyproject.toml docs/validation/gate5-site/site.json \
+            docs/validation/research/adaptivity-constraints.txt .github/adaptivity-claim.sh \
+            .github/workflows/adaptivity-test.yml "$DEV"
+          # The plant and the twin that the wash rule was chosen with.
+          same "$decided" src/turbineiq/plant src/turbineiq/twin src/turbineiq/engineering docs/validation/gate5-site/site.json
+          # Gate 5 changed once since then, for --quiet and score_at only, which was reviewed.
+          same 0a01123d90f5f01bbea69dd1db4a3ded7c7564e6 src/turbineiq/validation/gate5.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - id: plan
+        name: Check the inputs and plan the jobs
+        run: |
+          # Assign first: a failure inside echo "$(...)" would be hidden.
+          options=(plan test --tuning "$TUNING/tuning.json" --tuning-runs "$TUNING/runs.jsonl"
+            --devcheck "$DEV/devcheck.json" --devcheck-runs "$DEV/runs.jsonl")
+          matrix=$(python -W ignore -m turbineiq.validation.adaptivity "${options[@]}")
+          expected=$(python -W ignore -m turbineiq.validation.adaptivity "${options[@]}" --count)
+          { echo "matrix=$matrix"; echo "expected=$expected"; } >> "$GITHUB_OUTPUT"
+      - name: Claim the run
+        run: .github/adaptivity-claim.sh claim "$OUT" decisions.json
+
+  run:
+    needs: plan
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - name: gate 5
+        run: >
+          python -W ignore -m turbineiq.validation.gate5 --quiet --workers 4 --days 730 --rolling-year
+          --first-seed ${{ matrix.first_seed }} --seeds ${{ matrix.seeds }}
+          --environments ${{ matrix.environment }}
+          --policies ${{ matrix.policies }}
+          --calendar-hour ${{ matrix.calendar_hour }}
+          --site docs/validation/gate5-site/site.json
+          ${{ matrix.stress && format('--stress {0}', matrix.stress) || '' }}
+          ${{ matrix.twin_flags }}
+          --out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-${{ matrix.name }}
+          path: out/runs.jsonl
+          overwrite: true  # a rerun of a failed job replaces its partial file
+
+  summary:
+    needs: [plan, run]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # the results
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The commit that ran, not the branch tip.
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+          pattern: part-*
+      - name: Join the runs, only if all are there
+        run: |
+          mkdir -p "$OUT"
+          cat parts/*/runs.jsonl > "$RUNNER_TEMP/runs.jsonl"
+          got=$(wc -l < "$RUNNER_TEMP/runs.jsonl")
+          echo "runs: $got of ${{ needs.plan.outputs.expected }}"
+          test "$got" -eq "${{ needs.plan.outputs.expected }}" || { echo "missing runs: rerun the failed jobs"; exit 1; }
+          mv "$RUNNER_TEMP/runs.jsonl" "$OUT/runs.jsonl"
+      # Kept before anything reads them: if the step below fails, fix it and use these runs again.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-runs
+          path: ${{ env.OUT }}/runs.jsonl
+          overwrite: true
+      - name: Read the runs and commit the results
+        run: |
+          python -W ignore -m turbineiq.validation.adaptivity report "$OUT/runs.jsonl" --tuning "$TUNING/tuning.json" \
+            --tuning-runs "$TUNING/runs.jsonl" --devcheck "$DEV/devcheck.json" --out "$OUT"
+          {
+            echo "Adaptivity test run"
+            echo "commit: $GITHUB_SHA"
+            echo "runs: ${{ needs.plan.outputs.expected }}, all there"
+            echo "runner: GitHub Actions ubuntu-latest, 4 workers per job, $(nproc) cores here"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            python --version
+            python -m pip freeze --exclude-editable
+          } > "$OUT/ENV.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$OUT"
+          git commit -m "Adaptivity test run: results"
+          git fetch origin "$GITHUB_REF_NAME"
+          git rebase FETCH_HEAD
+          git push origin "HEAD:${GITHUB_REF_NAME}"

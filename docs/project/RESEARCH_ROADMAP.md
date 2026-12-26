@@ -14,7 +14,9 @@ to time offline washes, and that condition-based timing earns more net margin th
 grid and the maintenance crew limit when a wash can happen.
 
 **After the test run (26 Dec 2026), the second half does not hold as written.** The twin beat a 30-day calendar
-under steady load and daily cycling, but not a well-tuned one ([results](../validation/research/RESULTS.md)). The claim has to be reworded before the write-up.
+under steady load and daily cycling, but not a well-tuned one ([results](../validation/research/RESULTS.md)). The next run
+tests a different claim, chosen on 26 Dec 2026: the twin adapts when conditions differ from those the calendar was
+tuned for ([protocol draft](ADAPTIVITY_PROTOCOL.md)). The result above stays reported beside it.
 
 ## Research questions
 

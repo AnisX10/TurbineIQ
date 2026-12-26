@@ -76,6 +76,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import statistics
 import sys
 import tempfile
@@ -145,6 +146,38 @@ STRESS: dict[str, Stress] = {
     ),
     "dear_wash": Stress("a wash costs 30k USD (base 15k)", economics={"wash_direct_cost": 30_000.0}),
 }
+
+
+# ``--stress drawn``: every plant draws its own changed conditions (docs/project/ADAPTIVITY_PROTOCOL.md).
+DRAWN = "drawn"
+GAS_HEAT_RATE_GJ_PER_MWH = 11.0  # the unit's approximate heat rate, to keep a drawn price worth running for
+
+
+def drawn_conditions(seed: int) -> Stress:
+    """This seed's changed conditions, the same in every load pattern.
+
+    A random stream of its own, so the plant behind the seed stays the same.
+    """
+
+    rng = np.random.default_rng([seed, 20261226])
+
+    def between(low: float, high: float) -> float:
+        return float(np.exp(rng.uniform(np.log(low), np.log(high))))
+
+    speed, depth = between(0.5, 2.0), between(0.5, 1.5)
+    residual = (0.30, 0.50) if seed % 2 else (0.08, 0.25)  # odd seeds wash poorly: an exact half
+    gas = between(2.85, 8.0)
+    return Stress(
+        DRAWN,
+        fouling_speed=speed,
+        fouling_depth=depth,
+        wash_residual=residual,
+        economics={
+            "fuel_price_per_gj": gas,
+            "power_price_per_mwh": gas * GAS_HEAT_RATE_GJ_PER_MWH + between(12.0, 40.0),
+            "wash_direct_cost": between(10_000.0, 30_000.0),
+        },
+    )
 
 
 def plant_rates(
@@ -227,6 +260,12 @@ class PolicyResult:
     rolling_year_usd: float | None = None
     # With it, the net margin of the first 365 days alone (the protocol's earlier score).
     first_year_usd: float | None = None
+    # The adaptivity protocol: hour at which a calendar's washes start, and the twin's wash rule.
+    calendar_hour: int = 0
+    whole_cycle: bool = False
+    # With ``rolling_year_usd``: the same mean over 365-day windows of energy, fuel and jobs.
+    # The score is linear in the prices, so these four give it at any prices (``reprice``).
+    rolling_year_amounts: dict[str, float] | None = None
 
     @property
     def score_usd(self) -> float:
@@ -252,6 +291,32 @@ def rolling_year_margin(net_by_day: list[float]) -> float:
     return statistics.fmean(total[d + 365] - total[d] for d in range(windows))
 
 
+def reprice(result: PolicyResult, economics: Economics) -> float:
+    """A calendar run's rolling-year score at other prices.
+
+    Only for calendars: they never look at a price, so the plant's run stays the same. A twin
+    would have washed at other times.
+    """
+
+    if result.policy == "twin":
+        raise ValueError("a twin's decisions depend on the prices: run it again instead")
+    return score_at(result, economics)
+
+
+def score_at(result: PolicyResult, economics: Economics) -> float:
+    """What the run's stored energy, fuel and jobs are worth at these prices, as a rolling-year score."""
+
+    if result.rolling_year_amounts is None:
+        raise ValueError("this run has no rolling-year amounts: run it again with --rolling-year")
+    amounts = result.rolling_year_amounts
+    return (
+        amounts["energy_mwh"] * economics.power_price_per_mwh
+        - amounts["fuel_gj"] * economics.fuel_price_per_gj
+        - amounts["washes"] * economics.wash_direct_cost
+        - amounts["filter_jobs"] * economics.filter_direct_cost
+    )
+
+
 def site_key(site: SiteProfile | None) -> str | None:
     if site is None:
         return None
@@ -272,12 +337,17 @@ def run_policy(
     planner_config: PlannerConfig | None = None,
     climate: str | None = None,
     rolling_year: bool = False,
+    calendar_hour: int = 0,
+    whole_cycle: bool = False,
 ) -> PolicyResult:
     """One run (a year by default) of one policy on this seed's plant.
 
     With a site profile, the calendar policies change the filter at the
     site's own change limit instead of the generic 20 mbar alarm, and the
     advisor uses the site's settings.
+
+    ``calendar_<N>d`` washes every N days, at ``calendar_hour``. ``whole_cycle`` turns on
+    the advisor's whole-cycle wash rule.
 
     With ``planner`` "auto" the twin plans its washes (``twin.planner``) whenever crews or
     a grid calendar limit them, "on" always, "off" never. A planned twin does not use the
@@ -316,6 +386,8 @@ def run_policy(
         estimator = HealthEstimator(offdesign=twin_model)
         estimator.begin_baseline(BASELINE_SAMPLES)
         config = None if site is None else site.advisor_config()
+        if whole_cycle:
+            config = replace(config or AdvisorConfig(), wash_whole_cycle=True)
         if use_planner:
             config = replace(config or AdvisorConfig(), wash_low_load_window_h=0.0)
         loss_model = LossModel(twin_model, economics)
@@ -332,14 +404,15 @@ def run_policy(
                 grid=calendar,
             )
     filter_alarm = FILTER_ALARM_MBAR if site is None else site.filter_change_dp_mbar
-    interval_h = int(policy.split("_")[1].rstrip("d")) * 24 if policy != "twin" else None
+    interval_h = None if policy == "twin" else _interval_days(policy) * 24
 
     margin = energy = fuel = direct = offline = 0.0
     washes = filters = trips = 0
     wash_days: list[int] = []
     net_by_day: list[float] = []
+    amounts_by_day: list[tuple[float, float, int, int]] = []  # cumulative, like net_by_day
     filter_due = False  # a filter change the crews or the grid refused; asked again each step
-    last_wash_h = 0.0
+    last_wash_h = calendar_hour  # so that every calendar wash starts at this hour
     steps = days * 24 // STEP_H
     tripped = False
     for step in range(steps):
@@ -445,6 +518,7 @@ def run_policy(
                         advisor.on_maintenance(WASH, sim.time)
         if (step + 1) % (24 // STEP_H) == 0:
             net_by_day.append(margin - direct)
+            amounts_by_day.append((energy, fuel, washes, filters + trips))
 
     waits = [e.waited_h for e in sim.maintenance_log.entries if e.kind == WASH and e.cause == "planned"]
     if WASH in sim.open_requests:  # still waiting at the end of the run
@@ -482,6 +556,14 @@ def run_policy(
         site=site_key(site),
         rolling_year_usd=round(rolling_year_margin(net_by_day), 0) if rolling_year else None,
         first_year_usd=round(net_by_day[364], 0) if rolling_year else None,
+        calendar_hour=calendar_hour if advisor is None else 0,
+        whole_cycle=whole_cycle and advisor is not None,
+        rolling_year_amounts={
+            name: round(rolling_year_margin([day[i] for day in amounts_by_day]), 6)
+            for i, name in enumerate(("energy_mwh", "fuel_gj", "washes", "filter_jobs"))
+        }
+        if rolling_year
+        else None,
     )
 
 
@@ -499,7 +581,10 @@ def _worker_init() -> None:
 
 
 def _run(args: tuple) -> PolicyResult:
-    *job, site, stress, crews, grid, planner, climate, horizon_h, rolling_year = args
+    *job, site, stress, crews, grid, planner, climate, horizon_h, rolling_year, calendar_hour, whole_cycle = args
+    drawn = stress == DRAWN
+    if drawn:
+        stress = drawn_conditions(job[-1])
     result = run_policy(
         *job,
         site=site,
@@ -510,8 +595,16 @@ def _run(args: tuple) -> PolicyResult:
         climate=climate,
         planner_config=None if horizon_h is None else PlannerConfig(horizon_h=horizon_h),
         rolling_year=rolling_year,
+        calendar_hour=calendar_hour,
+        whole_cycle=whole_cycle,
     )
-    return replace(result, stress=next((name for name, s in STRESS.items() if s == stress), None))
+    return replace(result, stress=DRAWN if drawn else next((name for name, s in STRESS.items() if s == stress), None))
+
+
+def _policy(name: str) -> str:
+    if name != "twin" and not re.fullmatch(r"calendar_[1-9]\d*d", name):
+        raise argparse.ArgumentTypeError(f"unknown policy {name!r}: twin or calendar_<N>d")
+    return name
 
 
 def _interval_days(policy: str) -> int:
@@ -662,9 +755,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--stress",
-        choices=sorted(STRESS),
+        choices=[*sorted(STRESS), DRAWN],
         default=None,
-        help="push one simulator assumption up or down (see STRESS)",
+        help="push one simulator assumption up or down (see STRESS), or let every plant draw its own",
     )
     parser.add_argument(
         "--crews",
@@ -687,11 +780,29 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--policies",
         nargs="+",
-        choices=KNOWN_POLICIES,
+        type=_policy,
         default=list(POLICIES),
-        help="policies to run: twin and calendar_<N>d for N in "
+        help="policies to run: twin and calendar_<N>d; "
+        "the first protocol's N are "
         + ", ".join(map(str, CALENDAR_INTERVALS_D))
         + " (default: twin, calendar_30d, calendar_60d)",
+    )
+    parser.add_argument(
+        "--calendar-hour",
+        type=int,
+        choices=range(0, 24, STEP_H),
+        default=0,
+        help="hour of the day at which calendar washes start",
+    )
+    parser.add_argument(
+        "--whole-cycle",
+        action="store_true",
+        help="the twin uses the advisor's whole-cycle wash rule",
+    )
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="print no money, only counts and failures, so that a log shows no partial result",
     )
     parser.add_argument(
         "--planner-horizon-h",
@@ -718,7 +829,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.climate == "generic":
         args.climate = None
     site = SiteProfile.load(args.site) if args.site else None
-    stress = STRESS[args.stress] if args.stress else None
+    stress = DRAWN if args.stress == DRAWN else STRESS[args.stress] if args.stress else None
     args.out.mkdir(parents=True, exist_ok=True)
     log = args.out / "runs.jsonl"
 
@@ -742,7 +853,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.climate is not None:
         print(f"site climate: {args.climate}", flush=True)
     if stress is not None:
-        print(f"stress: {args.stress}: {stress.description}", flush=True)
+        what = "every plant draws its own conditions" if stress == DRAWN else stress.description
+        print(f"stress: {args.stress}: {what}", flush=True)
     jobs = [job for job in every if job not in done]
     print(f"{len(done)} runs already done, {len(jobs)} to run", flush=True)
     with ProcessPoolExecutor(max_workers=args.workers, initializer=_worker_init) as pool:
@@ -759,11 +871,13 @@ def main(argv: list[str] | None = None) -> None:
                     args.climate,
                     args.planner_horizon_h,
                     args.rolling_year,
+                    args.calendar_hour,
+                    args.whole_cycle,
                 ),
             )
             for job in jobs
         ]
-        failed = 0
+        failed = finished = 0
         for future in as_completed(futures):
             try:
                 result = future.result()
@@ -774,6 +888,10 @@ def main(argv: list[str] | None = None) -> None:
             results.append(result)
             with log.open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(asdict(result)) + "\n")
+            if args.quiet:
+                finished += 1
+                print(f"done: {finished} of {len(jobs)}", flush=True)
+                continue
             print(
                 f"done {result.policy} {result.environment} seed {result.seed}: "
                 f"{result.net_margin_usd:,.0f} USD",
@@ -790,7 +908,7 @@ def main(argv: list[str] | None = None) -> None:
         and _same_settings(r, args, site)
     ]
     summary = summarise(wanted)
-    for environment, rows in summary.items():
+    for environment, rows in ({} if args.quiet else summary).items():
         for reference in calendar_policies_in(wanted):
             r = rows.get(reference)
             if r:
@@ -821,6 +939,11 @@ def _same_settings(result: PolicyResult, args, site: SiteProfile | None) -> bool
         and result.site == site_key(site)
         and (result.rolling_year_usd is not None) == args.rolling_year
         and _planner_matches(result, args)
+        and (
+            result.whole_cycle == args.whole_cycle
+            if result.policy == "twin"
+            else result.calendar_hour == args.calendar_hour
+        )
     )
 
 
