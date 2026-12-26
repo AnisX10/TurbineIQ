@@ -128,6 +128,39 @@ def test_a_long_cycle_with_little_loss_is_not_overdue() -> None:
         assert advisor.update(_estimate(hour, 0.0, -0.005), _tags()) == []
 
 
+def _steady_unit(residual: float, tau_h: float, wash_every_h: int | None = None, **config) -> float:
+    """Average cost (USD/h) of fouling and washes on a unit that fouls towards 70 USD/h.
+
+    Counted over whole cycles, from the eighth wash on, once the cycles repeat.
+    """
+
+    advisor = MaintenanceAdvisor(StubLossModel(), AdvisorConfig(loss_smoothing_h=4, **config))
+    level, last, total, washes = 0.0, 0, 0.0, []
+    for hour in range(0, 30_000, 4):
+        level = 1.0 - (1.0 - level) * math.exp(-4 / tau_h)
+        total += 70.0 * level * 4
+        if wash_every_h is None:
+            recs = advisor.update(_estimate(hour, -0.035 * level, -0.0175 * level), _tags())
+            wash = any(rec.kind == WASH for rec in recs)
+        else:
+            wash = hour - last >= wash_every_h
+        if wash:
+            advisor.on_maintenance(WASH, START + timedelta(hours=hour))
+            level, last, total = level * residual, hour, total + 15_000 + 800 * 8
+            washes.append((hour, total))
+    (h0, t0), (h1, t1) = washes[7], washes[-1]
+    return (t1 - t0) / (h1 - h0)
+
+
+@pytest.mark.parametrize(("residual", "tau_h"), [(0.1, 1200.0), (0.25, 1200.0), (0.25, 700.0)])
+def test_the_whole_cycle_rule_finds_the_best_steady_interval(residual, tau_h) -> None:
+    best = min(_steady_unit(residual, tau_h, wash_every_h=d * 24) for d in range(15, 130, 3))
+    whole = _steady_unit(residual, tau_h, wash_whole_cycle=True)
+    plain = _steady_unit(residual, tau_h)
+    assert whole <= best * 1.002
+    assert whole < plain
+
+
 def test_baselining_estimates_are_ignored() -> None:
     advisor = MaintenanceAdvisor(StubLossModel())
     assert advisor.update(_estimate(0, -0.5, -0.5, status=BASELINING), _tags()) == []
