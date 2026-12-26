@@ -311,6 +311,11 @@ class MaintenanceAdvisor:
             self._wash.integral,
         )
 
+    def hold(self, kind: str) -> None:
+        """A recommendation of this kind is already open: do not raise another."""
+
+        self._pending.add(kind)
+
     def on_decision(self, kind: str, approved: bool) -> None:
         if not approved:
             self._pending.discard(kind)

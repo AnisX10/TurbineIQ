@@ -150,6 +150,22 @@ def test_views_debrief_and_the_live_stream() -> None:
         assert ws.receive_json()["type"] == "instructor"
 
 
+def test_a_new_session_clears_the_last_debrief_and_pages_hear_of_a_lost_bus() -> None:
+    state = TrainingState(ASSET)
+    state.on_training(_json({"type": "state", "session_id": "one", "state": "ended"}))
+    state.on_training(_json({"type": "debrief", "session_id": "one", "debrief": {"verdict": "Ok."}}))
+    state.on_training(_json({"type": "state", "session_id": "one", "state": "ended"}))
+    assert state.snapshot()["debrief"] == {"verdict": "Ok."}
+
+    state.on_training(_json({"type": "state", "session_id": "two", "state": "running"}))
+    assert state.snapshot()["debrief"] is None
+
+    with _client(state=state).websocket_connect("/api/training/stream") as socket:
+        assert socket.receive_json()["data"]["connected"] is False
+        state.set_connected(True)
+        assert socket.receive_json() == {"type": "connection", "data": {"connected": True}}
+
+
 class FakeMqtt:
     def __init__(self, state: TrainingState, reply: dict | None) -> None:
         self.state, self.reply, self.published = state, reply, []

@@ -31,9 +31,10 @@ import threading
 import uuid
 from typing import Any, Literal, Protocol
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket
 from pydantic import BaseModel, Field
 
+from turbineiq.api.stream import stream as stream_events
 from turbineiq.plant.grid import MAX_FREQUENCY_OFFSET_HZ, MAX_SAG_DEPTH_PU
 from turbineiq.training.engine import TRAINING_ASSET_PREFIX
 from turbineiq.training.scenario import SCENARIO_DIR, ScenarioError, load_all
@@ -76,10 +77,19 @@ class TrainingState:
             if body.get("type") == "debrief":
                 self.debrief = body.get("debrief")
             elif body.get("type") == "state":
+                last = self.trainee
+                if last is not None and last.get("session_id") != body.get("session_id"):
+                    self.debrief = None  # the last session's; a new one has started
                 self.trainee = body
         if self.forward is not None:
             self.forward(body)
         self._publish("trainee", body)
+
+    def set_connected(self, connected: bool) -> None:
+        with self._lock:
+            changed, self.connected = self.connected != connected, connected
+        if changed:
+            self._publish("connection", {"connected": connected})
 
     def on_instructor(self, payload: bytes) -> None:
         body = _json_object(payload)
@@ -189,11 +199,11 @@ class TrainingBridge:
         )
 
         def on_connect(c, *_):
-            self.state.connected = True
+            self.state.set_connected(True)
             c.subscribe([(topic, 1) for topic in routes])
 
         def on_disconnect(*_):
-            self.state.connected = False
+            self.state.set_connected(False)
 
         client.on_connect = on_connect
         client.on_disconnect = on_disconnect
@@ -356,16 +366,7 @@ def create_training_router(
 
     @router.websocket("/stream")
     async def stream(websocket: WebSocket) -> None:
-        await websocket.accept()
-        queue = state.subscribe(asyncio.get_running_loop())
-        try:
-            await websocket.send_json({"type": "snapshot", "data": state.instructor_snapshot()})
-            while True:
-                await websocket.send_json(await queue.get())
-        except WebSocketDisconnect:
-            pass
-        finally:
-            state.unsubscribe(queue)
+        await stream_events(websocket, state, state.instructor_snapshot)
 
     return router
 

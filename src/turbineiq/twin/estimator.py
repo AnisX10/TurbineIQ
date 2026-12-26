@@ -170,18 +170,29 @@ class HealthEstimator:
         self.ukf = UnscentedKalmanFilter(
             dim_x=3, dim_z=len(MEASURED_TAGS), dt=1.0, hx=self._hx, fx=_identity, points=points
         )
-        self.ukf.x = np.array(initial_health, dtype=float)
-        self.ukf.P = np.diag(np.square(self.config.initial_std))
+        self._initial_health = initial_health
         self._last_prediction: dict[str, float] = {}
         self._input_gain: np.ndarray | None = None
         self._excluded: set[str] = set()
         self._window: deque[tuple[float, np.ndarray]] = deque(maxlen=self.config.parity_window)
-        self._parity_vector: np.ndarray | None = None
-        self._last_time: datetime | None = None
-        self.alarm: SensorAlarm | None = None
+        self.restart()
         self.baseline = baseline
         self._baseline_target = 0
         self._baseline_samples: list[tuple[datetime, dict[str, float], np.ndarray]] = []
+
+    def restart(self) -> None:
+        """Forget the unit's history: the next sample may carry any time. The baseline stays."""
+
+        self.ukf.x = np.array(self._initial_health, dtype=float)
+        self.ukf.P = np.diag(np.square(self.config.initial_std))
+        self._last_prediction = {}
+        self._input_gain = None
+        self._excluded.clear()
+        self._window.clear()
+        self._parity_vector: np.ndarray | None = None
+        self._last_time: datetime | None = None
+        self.alarm: SensorAlarm | None = None
+        self._baseline_samples = []
 
     # -- baseline ---------------------------------------------------------------
 

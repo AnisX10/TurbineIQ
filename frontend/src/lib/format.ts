@@ -28,6 +28,13 @@ export function formatUtcTimestamp(value: string | null | undefined): string {
   return time === MISSING_VALUE ? MISSING_VALUE : `${time} UTC`
 }
 
+/** A simulated date and time. The simulator's clock is UTC, so the reader's own zone would mislead. */
+export function formatUtcDateTime(value: string | null | undefined): string {
+  const time = formatUtcTimestamp(value)
+  if (!value || time === MISSING_VALUE) return MISSING_VALUE
+  return `${new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })}, ${time}`
+}
+
 export function metricDigits(unit?: string): number {
   return unit === 'K' || unit === '%' ? 1 : 2
 }

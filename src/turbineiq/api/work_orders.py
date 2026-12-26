@@ -25,7 +25,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import AwareDatetime, Field
 
-from turbineiq.api.live import Approver, Decision, LiveState, Operator
+from turbineiq.api.live import Approver, Decision, LiveState, Operator, Unavailable
 from turbineiq.plant.work_orders import BoardError, Order, WorkOrderBoard
 
 BOARD_DIR = Path("data/generated/work_orders")
@@ -54,7 +54,7 @@ def attach_board(
     def _call(action, *args) -> dict:
         try:
             return action(*args)
-        except ValueError as exc:
+        except (ValueError, Unavailable) as exc:
             raise BoardError(str(exc)) from exc
         except Exception as exc:  # noqa: BLE001 - the database or the broker is down
             raise BoardError(f"the decision could not be recorded ({type(exc).__name__})") from exc

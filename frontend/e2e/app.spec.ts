@@ -614,3 +614,47 @@ test('unavailable WebGL keeps the static schematic visible and explains the fall
   await expect(page.locator('.model-state')).toHaveText('Static schematic')
   await expect(page.locator('.viewer-note')).toHaveText('WebGL is unavailable; showing the static schematic.')
 })
+
+test('the page comes back by itself once the engine is started', async ({ page }) => {
+  let up = false
+  await page.route('**/api/**', async (route) => {
+    if (up) await route.fallback()
+    else await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'offline for test' }) })
+  })
+  await page.goto('/#/overview?scenario=compressor_fouling&seed=42&i=48')
+  await expect(page.locator('.engine-banner')).toBeVisible()
+  up = true
+  await expect(page.locator('.kpi-row')).toBeVisible({ timeout: 15000 })
+  await expect(page.locator('.engine-banner')).toHaveCount(0)
+})
+
+test('a page opened from the rail keeps the sample chosen on the slider', async ({ page }) => {
+  await page.goto('/#/overview?scenario=compressor_fouling&seed=42&i=48')
+  await ready(page, 'overview')
+  await page.locator('#sample-range').fill('60')
+  await page.getByRole('navigation', { name: 'Primary navigation' }).getByRole('link', { name: 'Components' }).click()
+  await ready(page, 'components')
+  await expect(page).toHaveURL(/components\/compressor\?.*i=60/)
+  await expect(page.locator('#metric-ledger-title + span')).toContainText('Sample 61')
+})
+
+test('rail labels appear beside their own icon', async ({ page }) => {
+  await page.goto('/#/overview?scenario=compressor_fouling&seed=42&i=48')
+  await ready(page, 'overview')
+  const link = page.locator('.rail-link[aria-label="Work orders"]')
+  await link.hover()
+  const [icon, label] = [await link.boundingBox(), await link.locator('.rail-tooltip').boundingBox()]
+  expect(Math.abs(icon!.y + icon!.height / 2 - (label!.y + label!.height / 2))).toBeLessThan(6)
+})
+
+test('each assistant answer keeps the mode it was given in', async ({ page }) => {
+  await page.route('**/api/assistant/ask', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ answer: 'A local answer.', mode: 'local', warning: null, tool_calls: [], synthetic_only: true }) }))
+  await page.goto('/#/assistant?scenario=compressor_fouling&seed=42&i=48')
+  await ready(page, 'assistant')
+  await page.getByRole('textbox', { name: 'Ask TurbineIQ' }).fill('Explain this sample.')
+  await page.getByRole('button', { name: 'Ask', exact: true }).click()
+  await expect(page.getByText('A local answer.')).toBeVisible()
+  await page.getByRole('button', { name: 'Cloud', exact: true }).click()
+  await page.getByRole('button', { name: 'Continue to Cloud' }).click()
+  await expect(page.locator('.assistant-answer-meta')).toContainText('Local')
+})

@@ -143,7 +143,7 @@ export function siteAssets(latest: LiveTelemetry | null, health: LiveHealth | nu
       label: 'Control room and twin',
       role: 'Unit control plus the twin services. Twin commands reach the plant simulator only.',
       tone: alarm ? 'health_alert' : 'nominal',
-      status: alarm ? 'Sensor check failed' : streamOpen ? 'Twin connected' : 'Twin stream closed',
+      status: alarm ? 'Sensor check failed' : streamOpen ? 'Twin connected' : 'No live data',
       values: [
         { label: 'Health estimate', value: health ? health.status.replaceAll('_', ' ') : 'none yet' },
         ...(health ? [{ label: 'Relative to', value: health.reference }] : []),

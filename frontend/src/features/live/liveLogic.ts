@@ -68,11 +68,21 @@ export function reduceLive(state: LiveState, action: LiveAction): LiveState {
       }
     case 'ack':
       return { ...state, snapshot: { ...snap, acks: [...snap.acks, event.data].slice(-50) } }
+    case 'connection':
+      return { ...state, snapshot: { ...snap, connected: event.data.connected } }
     case 'grid':
       return { ...state, snapshot: { ...snap, grid: event.data } }
     default:
       return state
   }
+}
+
+/** What the page can say about its data: the stream to the API, then the API's link to the plant. */
+export function linkText({ snapshot, link }: LiveState): string {
+  if (link === 'closed') return 'Stream closed, retrying'
+  if (link === 'connecting' || !snapshot) return 'Connecting'
+  if (!snapshot.connected) return 'No connection to the simulator'
+  return snapshot.telemetry.length > 0 ? 'Receiving telemetry' : 'Waiting for the simulator'
 }
 
 export function healthTone(delta: number): HealthTone {

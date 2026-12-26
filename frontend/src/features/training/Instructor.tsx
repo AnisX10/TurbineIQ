@@ -250,6 +250,7 @@ function SessionPanel({ view, instructor, name }: { view: TraineeView; instructo
       )}
       {control.message && <p className="live-alarm" role="alert">{control.message}</p>}
       {view.debrief === 'pending' && <p className="live-note training-pad">Computing the debrief: the reference runs can take a few minutes if they are not cached.</p>}
+      {view.debrief === 'failed' && <p className="live-alarm" role="alert">The debrief could not be computed{instructor?.debrief_error ? ` (${instructor.debrief_error})` : ''}. You can start a new session.</p>}
     </section>
   )
 }
@@ -308,6 +309,7 @@ function DebriefPanel({ debrief }: { debrief: Debrief }) {
       <div className="training-card">
         <p><strong>{debrief.verdict}</strong></p>
         <p>{debrief.teaching_point}</p>
+        {debrief.ended_early_h != null && <p>Ended early, after {hours(debrief.ended_early_h)} of {hours(debrief.scenario.duration_h)}. Every run below stops at that hour.</p>}
       </div>
       <table className="training-table">
         <thead><tr><th>Run</th><th>Net</th><th>Trainee vs this run</th><th>Trips</th><th>Washes</th><th>Filter changes</th><th>Offline h</th></tr></thead>
@@ -356,7 +358,7 @@ export default function Instructor() {
   const running = view !== null && view.state !== 'ended'
 
   return (
-    <div className="training-page">
+    <div className="overview-page training-page" id="route-outlet">
       <div className="live-status-row">
         <span className={`live-chip link-${stream.link}${snap?.connected ? ' is-connected' : ''}`}>{enabled ? (stream.link === 'open' ? (snap?.connected ? 'Training bus connected' : 'Waiting for the bus') : 'Connecting') : 'Training off'}</span>
         <span className="live-status-text">Training runs on its own simulated unit ({snap?.asset_id || 'TIQ-TRAIN-01'}). Commands reach the plant simulator only.</span>
@@ -374,7 +376,7 @@ export default function Instructor() {
           <ActivityPanel view={view} instructor={instructor} />
         </>
       )}
-      {enabled && view && !running && view.debrief === 'pending' && !snap?.debrief && <SessionPanel view={view} instructor={instructor} name={name} />}
+      {enabled && view && !running && view.debrief && !snap?.debrief && <SessionPanel view={view} instructor={instructor} name={name} />}
       {enabled && snap?.debrief && <DebriefPanel debrief={snap.debrief} />}
     </div>
   )

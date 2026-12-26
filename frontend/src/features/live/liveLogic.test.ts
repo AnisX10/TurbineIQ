@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { LiveHealth, LiveSnapshot, LiveTelemetry } from '../../types'
-import { HISTORY, filterTone, healthTone, liveComponents, percent, reduceLive, siteSummary } from './liveLogic'
+import { HISTORY, filterTone, healthTone, linkText, liveComponents, percent, reduceLive, siteSummary } from './liveLogic'
 import type { LiveState } from './liveLogic'
 
 const snapshot: LiveSnapshot = {
@@ -28,6 +28,17 @@ const health: LiveHealth = {
 }
 
 describe('reduceLive', () => {
+  it('says so when the bus goes down, and when a new run has no sample yet', () => {
+    let state: LiveState = { snapshot: { ...snapshot, connected: true, telemetry: [telemetry(1)] }, link: 'open' }
+    expect(linkText(state)).toBe('Receiving telemetry')
+    state = reduceLive(state, { type: 'event', event: { type: 'connection', data: { connected: false } } })
+    expect(state.snapshot?.telemetry).toHaveLength(1)
+    expect(linkText(state)).toBe('No connection to the simulator')
+    state = reduceLive(state, { type: 'event', event: { type: 'snapshot', data: { ...snapshot, connected: true } } })
+    expect(linkText(state)).toBe('Waiting for the simulator')
+    expect(linkText({ snapshot: null, link: 'open' })).toBe('Connecting')
+  })
+
   const start: LiveState = { snapshot, link: 'open' }
 
   it('ignores events before the snapshot arrives', () => {

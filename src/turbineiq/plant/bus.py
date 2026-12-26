@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from .sensors import TAGS
 from .simulator import COMMANDS
@@ -23,6 +23,8 @@ from .simulator import COMMANDS
 TOPIC_ROOT = "turbineiq"
 TELEMETRY_FIELDS = frozenset({"time", "asset_id", "seq", "status", "tags"})
 COMMAND_FIELDS = frozenset({"command", "mw", "request_id"})
+# Simulated time this far back is a new run, not a late message.
+RESTART_JUMP = timedelta(hours=1)
 
 
 class ContractError(ValueError):
@@ -73,6 +75,27 @@ def validate_telemetry(message: dict) -> dict:
         if not math.isfinite(value):
             raise ContractError(f"tag {tag} must be finite")
     return message
+
+
+def starts_new_run(previous: dict, message: dict) -> bool:
+    """True when ``message`` is from a simulator started again since ``previous``.
+
+    A run counts its samples from 1 and its clock only goes forward, whatever start time
+    it was given.
+    """
+
+    if message["time"] == previous["time"]:
+        return False
+    back = datetime.fromisoformat(previous["time"]) - datetime.fromisoformat(message["time"])
+    return message["seq"] <= 1 or back > RESTART_JUMP
+
+
+def is_repeat(previous: dict, message: dict) -> bool:
+    """True for a sample already seen, or older than the last one (QoS 1 can deliver twice)."""
+
+    return not starts_new_run(previous, message) and datetime.fromisoformat(
+        message["time"]
+    ) <= datetime.fromisoformat(previous["time"])
 
 
 def encode_telemetry(message: dict) -> bytes:

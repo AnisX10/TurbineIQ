@@ -51,7 +51,8 @@ The tone rules are the same as the web page (`frontend/src/features/site/siteLay
 
 3. **Live link.** `Runtime/TwinLink.cs` opens `ws://<api>/api/live/stream` on a background thread and applies
    frames on the main thread each frame, so there is no polling delay. If the API cannot be reached three
-   times before any snapshot arrives, it replays a recording from `Assets/StreamingAssets`. **Settings → Recording**
+   times before any snapshot arrives, it replays a recording from `Assets/StreamingAssets`. Once it has been live it
+   never falls back: it keeps trying and shows "No plant data". **Settings → Recording**
    chooses which: `grid-record.jsonl` (the default: two days with a line outage, a wash, the work orders and crews) or
    `live-record.jsonl` (six weeks of fouling on the cloud twin, from before the switchyard and the work orders).
    Approve, Reject and the order buttons are disabled in replay.

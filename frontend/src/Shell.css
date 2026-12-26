@@ -66,7 +66,7 @@
 
 .rail-nav { width: 44px; display: flex; flex-direction: column; align-items: center; }
 .rail-nav-group { width: 44px; display: grid; grid-auto-rows: 40px; justify-items: center; }
-.rail-nav-group > .rail-link { height: 44px; margin-block: -2px; }
+.rail-nav-group > .rail-link { position: relative; height: 44px; margin-block: -2px; }
 .rail-separator { width: 20px; height: 1px; flex: 0 0 1px; margin: 8px 0; background: var(--control); }
 
 .rail-link:hover,

@@ -31,6 +31,7 @@ from dataclasses import dataclass, field, fields
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from .bus import starts_new_run
 from .field_service import (
     SEARCH_HORIZON_H,
     SEARCH_STEP_MIN,
@@ -50,11 +51,9 @@ IN_PROGRESS, DONE, CANCELLED = "in_progress", "done", "cancelled"
 WAITING = (DRAFT, PLANNED, ASSIGNED)  # not started: can still be planned or cancelled
 JOB_KINDS = (OFFLINE_WASH, FILTER_CHANGE)
 
-# How late after its slot an approved job may still be sent, how long the plant has to answer,
-# and how far simulated time must go back to count as a restarted simulator.
+# How late after its slot an approved job may still be sent, and how long the plant has to answer.
 SLOT_GRACE = timedelta(hours=1)
 ACK_TIMEOUT = timedelta(hours=1)
-RESTART_JUMP = timedelta(hours=1)
 CALENDAR_DAYS = 14
 
 # The board's crews (assumptions): one on days and one on nights, Monday to Friday.
@@ -324,9 +323,15 @@ class WorkOrderBoard:
                 self._changed(order, f"linked to recommendation {rec_id}")
 
     def on_decision(self, decision: dict) -> None:
-        """A recommendation turned down elsewhere cancels its job. An approval needs nothing
-        here: the command's acknowledgement follows."""
+        """A recommendation turned down elsewhere, or expired, cancels its job. An approval
+        needs nothing here: the command's acknowledgement follows."""
 
+        reason = {
+            "rejected": "The recommendation was rejected.",
+            "expired": "The recommendation was from an earlier run of the simulator.",
+        }.get(decision.get("status"))
+        if reason is None:
+            return
         with self._lock:
             for order in self.orders:
                 if (
@@ -334,9 +339,8 @@ class WorkOrderBoard:
                     and order.state in WAITING
                     and order.sent_at is None
                     and order.id not in self._busy
-                    and decision.get("status") == "rejected"
                 ):
-                    self._close(order, "The recommendation was rejected.")
+                    self._close(order, reason)
 
     def on_ack(self, ack: dict, tags: dict[str, float] | None = None) -> None:
         """``tags``: the readings when the ack came, if it was held back (default: the latest)."""
@@ -396,7 +400,10 @@ class WorkOrderBoard:
         if time is None or status is None:
             return
         with self._lock:
-            if self.now is not None and time < self.now - RESTART_JUMP:
+            if self.now is not None and starts_new_run(
+                {"time": self.now.isoformat()},
+                {"time": time.isoformat(), "seq": message.get("seq", 2)},  # 2: not a first sample
+            ):
                 self._new_run()
             if self.now is not None and time <= self.now:
                 return
@@ -640,7 +647,7 @@ class WorkOrderBoard:
         return self._changed(order, "cancelled", by)
 
     def _new_run(self) -> None:
-        """Simulated time went back: the open jobs belong to a run that no longer exists."""
+        """The simulator was started again: the open jobs belong to a run that no longer exists."""
 
         for order in self.orders:
             if order.state not in (DONE, CANCELLED):

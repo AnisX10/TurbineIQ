@@ -111,7 +111,9 @@ namespace TurbineIQ
         public WaitingCost Wash, Filter;
         public readonly List<TrainingNotice> Notices = new List<TrainingNotice>();
         public readonly List<TrainingNotice> Advice = new List<TrainingNotice>();
-        public bool DebriefPending;
+        public bool DebriefPending, DebriefFailed;
+        /// <summary>Hours played when the instructor ended the session early, or null.</summary>
+        public double? EndedEarlyH;
         // The debrief, once the session has ended.
         public string Verdict;
         public readonly List<DebriefRow> Debrief = new List<DebriefRow>();
@@ -248,6 +250,14 @@ namespace TurbineIQ
 
         public event Action Changed;
 
+        /// <summary>Forgets everything: another source is about to feed it, and may never answer.</summary>
+        public void Clear()
+        {
+            ApplySnapshot(new Dictionary<string, object> { { "asset_id", "…" } });
+            HasSnapshot = false;
+            Changed?.Invoke();
+        }
+
         public void Apply(string message)
         {
             var root = Json.Parse(message) as Dictionary<string, object>;
@@ -288,6 +298,10 @@ namespace TurbineIQ
                     break;
                 case "crews" when HasSnapshot:
                     ReadCrews(data as List<object>);
+                    break;
+                case "connection" when HasSnapshot:
+                    // The API's own link to the plant simulator. A snapshot can also come mid-stream: a new run.
+                    BusConnected = Json.Bool(data, "connected");
                     break;
                 case "grid" when HasSnapshot:
                     GridEvents = ParseGridEvents(data);
@@ -461,6 +475,7 @@ namespace TurbineIQ
             foreach (var a in Json.Arr(data, "advice") ?? new List<object>())
                 view.Advice.Add(new TrainingNotice { AtH = Json.Num(a, "at_h") ?? 0, Text = Json.Str(a, "text", ""), Source = "advisor", Kind = Json.Str(a, "kind", "") });
             view.DebriefPending = Json.Str(data, "debrief") == "pending" && !view.HasDebrief;
+            view.DebriefFailed = Json.Str(data, "debrief") == "failed" && !view.HasDebrief;
             Training = view;
         }
 
@@ -484,6 +499,7 @@ namespace TurbineIQ
             view.Verdict = Json.Str(d, "verdict", "");
             view.TeachingPoint = Json.Str(d, "teaching_point", view.TeachingPoint);
             view.TailDays = Json.Num(d, "tail_days") ?? 0;
+            view.EndedEarlyH = Json.Num(d, "ended_early_h");
             view.Limits = Json.Str(d, "limits", "");
             view.Debrief.Clear();
             var runs = Json.Obj(d, "runs");

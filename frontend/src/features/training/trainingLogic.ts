@@ -55,7 +55,7 @@ export interface TraineeView {
   price_multiplier: number
   cost_of_waiting: CostOfWaiting
   advice?: Advice[]
-  debrief?: 'pending'
+  debrief?: 'pending' | 'failed'
 }
 
 export interface TraineeAction {
@@ -87,6 +87,7 @@ export interface InstructorView {
   actions: TraineeAction[]
   pending_events: Array<{ id: string; kind: string; at_h: number }>
   injected: Array<{ event: string; at_h: number; by: string }>
+  debrief_error?: string | null
 }
 
 export interface DebriefRun {
@@ -101,6 +102,8 @@ export interface Debrief {
   session_id?: string
   trainee?: string
   standard?: boolean
+  /** Hours played when the instructor ended the session early; null when it ran to its end. */
+  ended_early_h?: number | null
   scenario: ScenarioCard
   verdict: string
   teaching_point: string
@@ -126,6 +129,7 @@ export interface TrainingSnapshot {
 export type TrainingEvent =
   | { type: 'snapshot'; data: TrainingSnapshot }
   | { type: 'trainee'; data: TraineeView | { type: 'debrief'; debrief: Debrief } }
+  | { type: 'connection'; data: { connected: boolean } }
   | { type: 'instructor'; data: InstructorView | { type: 'debrief'; debrief: Debrief } | { type: string } }
 
 export interface TrainingState {
@@ -142,6 +146,7 @@ export function reduceTraining(state: TrainingState, action: TrainingAction): Tr
   const { event } = action
   if (event.type === 'snapshot') return { ...state, snapshot: event.data }
   const base: TrainingSnapshot = state.snapshot ?? { asset_id: '', connected: true, trainee: null, instructor: null, debrief: null }
+  if (event.type === 'connection') return { ...state, snapshot: { ...base, connected: event.data.connected } }
   const data = event.data as { type?: string; debrief?: Debrief }
   if (data.type === 'debrief' && data.debrief) return { ...state, snapshot: { ...base, debrief: data.debrief } }
   if (event.type === 'trainee' && data.type === 'state') {
@@ -196,13 +201,15 @@ export function usd(value: number | null | undefined): string {
 }
 
 export function signedUsd(value: number): string {
-  return `${value >= 0 ? '+' : '-'}${Math.abs(Math.round(value)).toLocaleString('en-US')} USD`
+  const rounded = Math.round(value)
+  return `${rounded > 0 ? '+' : rounded < 0 ? '-' : ''}${Math.abs(rounded).toLocaleString('en-US')} USD`
 }
 
 export function hours(value: number): string {
   if (!Number.isFinite(value)) return '-'
-  const whole = Math.floor(value)
-  const minutes = Math.round((value - whole) * 60)
+  const total = Math.round(value * 60) // whole minutes first, or 1.999 h reads "1 h 60"
+  const whole = Math.floor(total / 60)
+  const minutes = total - whole * 60
   return minutes === 0 ? `${whole} h` : `${whole} h ${String(minutes).padStart(2, '0')}`
 }
 

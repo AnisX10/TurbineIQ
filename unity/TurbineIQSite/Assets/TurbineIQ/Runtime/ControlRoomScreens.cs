@@ -263,7 +263,7 @@ namespace TurbineIQ
             var latest = state.Latest;
             bool running = SiteModel.IsRunning(latest);
             string status = latest == null ? "No sample yet" : running ? "Unit running" : $"Unit {SiteModel.Pretty(latest.Status)}";
-            if (!streamOpen) status += " · stream closed";
+            if (!streamOpen) status += " · no live data";
             else if (replay) status += " · recorded replay";
             unitStatus.text = status;
             unitStatus.style.color = latest == null || !streamOpen ? Dim : running ? SiteModel.ToneColor(Tone.Nominal) : SiteModel.ToneColor(Tone.Watch);
@@ -339,7 +339,8 @@ namespace TurbineIQ
                 items.Add(($"Grid: {grid.Label}", $"Since {grid.StartedAt:dd MMM HH:mm} simulated time. Line breaker {SiteModel.BreakerText(SiteModel.BreakerClosed(latest, "LINE_BKR")).ToLowerInvariant()}.",
                     grid.Kind == "line_trip" ? Tone.Alert : Tone.Watch));
             if (estimate?.Alarm != null)
-                items.Add(($"Sensor check failed: {estimate.Alarm.Suspect ?? "a sensor"}", $"Residual statistic {SiteModel.Number(estimate.Alarm.Statistic, 1)}. Health is estimated without it.", Tone.Alert));
+                items.Add(($"Sensor check failed: {estimate.Alarm.Suspect ?? "sensor not known"}", $"Residual statistic {SiteModel.Number(estimate.Alarm.Statistic, 1)}. Health "
+                    + (estimate.Alarm.Suspect != null ? "is estimated without it." : "may be biased."), Tone.Alert));
             var filter = SiteModel.FilterTone(latest?.Tag("FILTER_DP"));
             if (filter != Tone.Nominal)
                 items.Add(($"Inlet filter ΔP {Value(latest, "FILTER_DP", 1, "mbar")}", SiteModel.ToneLabel(filter), filter));

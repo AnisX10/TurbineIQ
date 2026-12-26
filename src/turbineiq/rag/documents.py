@@ -84,8 +84,16 @@ def _markdown_sections(text: str) -> list[tuple[str | None, str]]:
     sections: list[tuple[str | None, str]] = []
     heading: str | None = None
     current: list[str] = []
+    fence: str | None = None  # inside a code block, "# ..." is a comment, not a heading
     for line in text.splitlines():
-        match = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line)
+        marker = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
+        if marker and fence is None:
+            fence = marker.group(1)
+        elif marker and marker.group(1).startswith(fence) and not line.strip().strip(fence[0]):
+            fence = None
+        match = (
+            re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$", line) if fence is None else None
+        )
         if match:
             body = "\n".join(current).strip()
             if body:

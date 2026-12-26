@@ -36,29 +36,34 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any, Protocol
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket
 from pydantic import BaseModel, Field
 
 from turbineiq.api.grid import GridWatch
+from turbineiq.api.stream import stream as stream_events
 from turbineiq.plant.bus import (
     ContractError,
     ack_topic,
     decode_telemetry,
+    is_repeat,
+    starts_new_run,
     telemetry_topic,
 )
 from turbineiq.plant.simulator import ASSET_ID
-from turbineiq.twin.health_service import health_topic
+from turbineiq.twin.health_service import EXPIRED, health_topic
 from turbineiq.twin.recommendations import decisions_topic, recommendations_topic
 
 _log = logging.getLogger(__name__)
 
 HISTORY = 500
+LOGS = ("telemetry", "health", "acks", "operations")  # the snapshot's append-only lists
 
 # The only commands a person can send to the unit directly: load from the control room, an offline
 # compressor wash from the compressor section of the package, and a filter change from the inlet filter house.
 UNIT_COMMANDS = ("base_load", "load_setpoint", "offline_wash", "filter_change")
 # A sanity cap for typed set points; the simulator decides the floor (its turndown) and what it can carry.
 MAX_SETPOINT_MW = 60.0
+NOT_CONNECTED = "the twin is not connected to the plant simulator"
 
 
 class LiveState:
@@ -91,6 +96,18 @@ class LiveState:
         if message["asset_id"] != self.asset_id:
             return
         with self._lock:
+            last = self.telemetry[-1] if self.telemetry else None
+            restarted = last is not None and starts_new_run(last, message)
+            if last is not None and not restarted and is_repeat(last, message):
+                return
+            if restarted:
+                # The simulator was started again: charts must not join the two runs.
+                for log in (self.telemetry, self.health, self.acks, self.operations):
+                    log.clear()
+                self._grid = GridWatch()
+        if restarted:
+            self._publish("snapshot", self.snapshot())
+        with self._lock:
             self.telemetry.append(message)
             grid = self._grid.status() if self._grid.update(message) else None
         self._publish("telemetry", message)
@@ -102,6 +119,8 @@ class LiveState:
         if estimate is None or "mean" not in estimate:
             return
         with self._lock:
+            if self.telemetry and _later(estimate.get("time"), self.telemetry[-1]["time"]):
+                return  # about an earlier run: the estimator was behind when the simulator restarted
             self.health.append(estimate)
         self._publish("health", estimate)
 
@@ -135,6 +154,8 @@ class LiveState:
         if decision is None or not isinstance(decision.get("id"), int):
             return
         status = "approved" if decision.get("approved") else "rejected"
+        if decision.get("status") == EXPIRED:  # from an earlier run of the simulator
+            status = EXPIRED
         with self._lock:
             rec = self.recommendations.get(decision["id"])
             if rec is not None:
@@ -163,6 +184,14 @@ class LiveState:
             with self._lock:
                 self.training = view
         self._publish("training", view)
+
+    def set_connected(self, connected: bool) -> None:
+        """Whether the bus is up. An open page is told, or it would go on showing "live"."""
+
+        with self._lock:
+            changed, self.connected = self.connected != connected, connected
+        if changed:
+            self._publish("connection", {"connected": connected})
 
     # -- outputs ------------------------------------------------------------------
 
@@ -227,12 +256,23 @@ def _offer(queue: asyncio.Queue, event: dict) -> None:
     queue.put_nowait(event)
 
 
+def _later(time: object, than: str) -> bool:
+    try:
+        return datetime.fromisoformat(str(time)) > datetime.fromisoformat(than)
+    except (TypeError, ValueError):
+        return False
+
+
 def _json_object(payload: bytes) -> dict | None:
     try:
         value = json.loads(payload)
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
     return value if isinstance(value, dict) else None
+
+
+class Unavailable(RuntimeError):
+    """Something the request needs is down. Trying again later can work."""
 
 
 class Approver(Protocol):
@@ -269,11 +309,11 @@ class Bridge:
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id)
 
         def on_connect(c, *_):
-            self.state.connected = True
+            self.state.set_connected(True)
             c.subscribe([(topic, 1) for topic in routes])
 
         def on_disconnect(*_):
-            self.state.connected = False
+            self.state.set_connected(False)
 
         client.on_connect = on_connect
         client.on_disconnect = on_disconnect
@@ -306,10 +346,17 @@ class Bridge:
         from turbineiq.twin.ingest import database_dsn
         from turbineiq.twin.recommendations import command_for, decide
 
-        with psycopg.connect(database_dsn()) as connection:
-            decision = decide(connection, rec_id, approved, decided_by)
-        if decision["asset_id"] != self.state.asset_id:
-            raise ValueError("recommendation belongs to another asset")
+        # Check first: a decision that is recorded but never sent could not be made again.
+        if self.client is None or not self.state.connected:
+            raise ValueError(NOT_CONNECTED)
+        try:
+            with psycopg.connect(database_dsn(), connect_timeout=5) as connection:
+                decision = decide(
+                    connection, rec_id, approved, decided_by, asset_id=self.state.asset_id
+                )
+        except psycopg.OperationalError as exc:
+            _log.warning("decision on recommendation %s not recorded: %s", rec_id, exc)
+            raise Unavailable("the twin's database can't be reached; nothing was decided") from exc
         if approved:
             self.client.publish(command_topic(decision["asset_id"]), command_for(decision), qos=1)
         self.client.publish(
@@ -327,7 +374,7 @@ class Bridge:
         if command not in UNIT_COMMANDS:
             raise ValueError(f"{command!r} is not a unit command")
         if self.client is None or not self.state.connected:
-            raise ValueError("the twin is not connected to the plant simulator")
+            raise ValueError(NOT_CONNECTED)
         request_id = f"op-{uuid.uuid4().hex[:12]}"
         payload = encode_command(command, mw=mw, request_id=request_id)
         self.client.publish(command_topic(self.state.asset_id), payload, qos=1)
@@ -376,6 +423,8 @@ def create_router(
             decision = approver(rec_id, approved, body.decided_by)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Unavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         return {
             "id": rec_id,
             "status": "approved" if approved else "rejected",
@@ -419,16 +468,7 @@ def create_router(
 
     @router.websocket("/stream")
     async def stream(websocket: WebSocket) -> None:
-        await websocket.accept()
-        queue = state.subscribe(asyncio.get_running_loop())
-        try:
-            await websocket.send_json({"type": "snapshot", "data": state.snapshot()})
-            while True:
-                await websocket.send_json(await queue.get())
-        except WebSocketDisconnect:
-            pass
-        finally:
-            state.unsubscribe(queue)
+        await stream_events(websocket, state, state.snapshot, LOGS)
 
     return router
 

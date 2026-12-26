@@ -97,7 +97,15 @@ is therefore reported **relative to the reference period**, and each
 Behaviour of `twin.health_service`:
 
 * On first start it learns a baseline from 48 running samples. That needs
-  to cover the usual daily load and ambient range.
+  to cover the usual daily load and ambient range. Gate 4 uses hourly samples,
+  so 48 is two days; the live simulator sends one every 15 minutes, so 48 is
+  only 12 hours and `--baseline-samples 192` is needed for two days.
+* The parity test treats the baseline as exact, so the error of a short one
+  counts as a sensor fault. On a healthy plant, five simulated days at 15-minute
+  steps, the statistic peaked at 2.1, 3.2 and 4.2σ (seeds 12, 7 and 11) with 48
+  samples and at 2.3σ (seed 7) with 192. With 8 samples, seed 7 passed 5σ and
+  raised a false alarm. The alarm then stays until the service or the simulator
+  is restarted.
 * It saves the baseline to `data/generated/baseline/<asset>.json` and
   reuses it on later starts.
 * `--rebaseline` discards the saved baseline, for example after an overhaul.

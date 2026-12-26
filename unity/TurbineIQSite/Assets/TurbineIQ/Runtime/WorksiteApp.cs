@@ -231,6 +231,7 @@ namespace TurbineIQ
             {
                 orbit.SetTour(false);
                 orbit.enabled = false;
+                hud.StopTyping();
                 walker.Begin();
             }
             else
@@ -428,6 +429,8 @@ namespace TurbineIQ
                 if (hud.SettingsOpen) hud.ToggleSettings();
                 else Select(null, false);
             }
+            // A click on the site takes the keyboard back from a name field, or W, A, S and D would go into the name.
+            if (hud.Typing && PointerInput.Pressed(0) && !hud.IsOverHud(PointerInput.Position)) hud.StopTyping();
             if (!hud.SettingsOpen && !hud.Typing)
             {
                 if (PointerInput.KeyDown(KeyCode.F)) FrameSite();
@@ -463,7 +466,7 @@ namespace TurbineIQ
             {
                 dirty = false;
                 lastRender = Time.unscaledTime;
-                bool open = link.Status == LinkStatus.Open || link.Status == LinkStatus.Replaying;
+                bool open = link.Status == LinkStatus.Replaying || (link.Status == LinkStatus.Open && link.State.BusConnected);
                 views = SiteModel.Evaluate(link.State, open);
                 hud.Render(link.State, views);
                 binder.SetTones(views);

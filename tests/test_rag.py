@@ -104,3 +104,14 @@ def test_search_rejects_bad_top_k() -> None:
 
     with pytest.raises(ValueError, match="top_k"):
         search_documents("compressor", chunks, top_k=0)
+
+
+def test_comments_in_a_code_block_are_not_section_headings() -> None:
+    chunks = load_document_bytes(
+        "guide.md",
+        b"## Install\nRun this:\n```bash\n# get the tools\npip install turbineiq\n```\nThen start it.\n"
+        b"## Use\nOpen the page.",
+    )
+
+    assert [chunk.section for chunk in chunks] == ["Install", "Use"]
+    assert "Then start it." in chunks[0].text

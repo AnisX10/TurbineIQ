@@ -243,6 +243,18 @@ def test_cancel_and_reject_follow_each_other() -> None:
         plant.board.approve("WO-0002", "Mo")
 
 
+def test_advice_from_an_earlier_run_closes_its_job() -> None:
+    plant = Plant()
+    plant.step(1)
+    plant.recommend(1)
+
+    plant.state.on_decision(
+        _json({"id": 1, "kind": "offline_wash", "approved": False, "status": "expired"})
+    )
+
+    assert plant.order()["state"] == "cancelled" and "earlier run" in plant.order()["reason"]
+
+
 def test_direct_commands_are_logged_and_close_the_open_job() -> None:
     plant = Plant()
     plant.step(1)
@@ -294,6 +306,18 @@ def test_the_board_survives_an_api_restart_but_not_a_new_run(tmp_path) -> None:
     path.write_text("{", encoding="utf-8")
     assert WorkOrderBoard(crews=DAY, path=path).orders == []
     assert path.with_suffix(".unreadable").exists()
+
+
+def test_a_run_that_starts_at_a_later_date_closes_the_last_runs_jobs() -> None:
+    plant = Plant()
+    plant.step(2)
+    plant.board.create("offline_wash", "Mo")
+
+    plant.sim = PlantSimulator(start=MONDAY + timedelta(days=30), step_minutes=60.0, seed=3)
+    plant.step(1)
+
+    assert plant.order()["state"] == "cancelled" and "restarted" in plant.order()["reason"]
+    assert plant.board.now == MONDAY + timedelta(days=30, hours=1)
 
 
 def test_a_slow_send_does_not_stall_telemetry_or_lose_the_answer() -> None:

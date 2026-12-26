@@ -62,3 +62,17 @@ def test_anomaly_detector_rejects_missing_column_or_bad_threshold(
 
     with pytest.raises(ValueError):
         detect_anomalies(frame, column=column, threshold=threshold)
+
+
+def test_quality_report_finds_values_it_cannot_read() -> None:
+    frame = generate_scenario("baseline", samples=12).astype(
+        {"timestamp_utc": object, "pressure_ratio": object}
+    )
+    frame.loc[2, "timestamp_utc"] = "yesterday"
+    frame.loc[3, "pressure_ratio"] = "bad"
+
+    report = assess_data_quality(frame)
+
+    assert not report.passes
+    assert "1 unreadable timestamp(s) found" in report.findings
+    assert "1 non-numeric value(s) in pressure_ratio" in report.findings
