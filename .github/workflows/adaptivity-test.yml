@@ -6,7 +6,8 @@ name: Adaptivity test run
 #
 # Starts by hand with the confirmation typed in, or on a push whose head commit message starts
 # with "[adaptivity-test-run]". The plan job claims the run on the branch (STARTED.txt), so it happens once.
-# If jobs fail, use "Re-run failed jobs".
+# If jobs fail, use "Re-run failed jobs". Push nothing else while a start or a rerun is queued:
+# every push shares the concurrency group and could replace it.
 on:
   workflow_dispatch:
     inputs:
@@ -34,9 +35,11 @@ env:
 
 jobs:
   plan:
+    # One branch only: the claim that makes this happen once lives on the branch.
     if: >-
+      github.ref == 'refs/heads/claude/project-thread-ct2jas' && (
       (github.event_name == 'workflow_dispatch' && inputs.confirm == 'run the test once') ||
-      (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[adaptivity-test-run]'))
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[adaptivity-test-run]')))
     runs-on: ubuntu-latest
     permissions:
       contents: write  # STARTED.txt
@@ -64,6 +67,8 @@ jobs:
             .github/workflows/adaptivity-test.yml "$DEV"
           # The plant and the twin that the wash rule was chosen with.
           same "$decided" src/turbineiq/plant src/turbineiq/twin src/turbineiq/engineering docs/validation/gate5-site/site.json
+          # Gate 5 changed once since then, for --quiet and score_at only, which was reviewed.
+          same 0a01123d90f5f01bbea69dd1db4a3ded7c7564e6 src/turbineiq/validation/gate5.py
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

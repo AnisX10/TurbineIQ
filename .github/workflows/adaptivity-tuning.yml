@@ -6,7 +6,8 @@ name: Adaptivity tuning run
 #
 # Starts by hand with the confirmation typed in, or on a push whose head commit message starts
 # with "[adaptivity-tuning-run]". The plan job claims the run on the branch (STARTED.txt), so it happens once.
-# If jobs fail, use "Re-run failed jobs".
+# If jobs fail, use "Re-run failed jobs". Push nothing else while a start or a rerun is queued:
+# every push shares the concurrency group and could replace it.
 on:
   workflow_dispatch:
     inputs:
@@ -29,12 +30,15 @@ defaults:
 
 env:
   OUT: docs/validation/research/adaptivity-tuning
+  DEV: docs/validation/research/adaptivity-dev
 
 jobs:
   plan:
+    # One branch only: the claim that makes this happen once lives on the branch.
     if: >-
+      github.ref == 'refs/heads/claude/project-thread-ct2jas' && (
       (github.event_name == 'workflow_dispatch' && inputs.confirm == 'run the tuning') ||
-      (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[adaptivity-tuning-run]'))
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, '[adaptivity-tuning-run]')))
     runs-on: ubuntu-latest
     permissions:
       contents: write  # STARTED.txt
@@ -47,6 +51,12 @@ jobs:
           fetch-depth: 0
       - name: Refuse a second run
         run: .github/adaptivity-claim.sh check "$OUT" tuning.json
+      - name: Refuse before the wash rule is decided
+        run: |
+          # The test compares these with the tuning commit, so they have to be there first.
+          for file in "$DEV/ENV.txt" "$DEV/devcheck.json" "$DEV/runs.jsonl"; do
+            test -f "$file" || { echo "missing: $file"; exit 1; }
+          done
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

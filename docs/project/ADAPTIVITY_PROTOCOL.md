@@ -131,17 +131,22 @@ not an estimate for a real plant.*
 
 The rules of [section 7](RESEARCH_ROADMAP.md#7-compute-and-conduct) of the first protocol apply. In detail:
 
-* **Order:** the tuning finishes and its calendars are committed before the test starts. The test workflow refuses to
-  start if the code, the package versions, the site profile or the workflow itself changed in between, or if the plant or
-  the advisor changed since the wash rule was chosen.
-* **Once:** starting the test pushes a `STARTED.txt` to the branch. After that, neither a rerun of the whole workflow nor
-  a new push can start it again.
+* **Order:** first the wash rule results are committed, then the tuning runs, then its calendars are committed, then the
+  test runs. The tuning refuses to start without the wash rule results. The test refuses to start if the code, the
+  package versions, the site profile or the workflow itself changed since the tuning, or if the plant, the advisor or the
+  gate 5 harness changed since the wash rule was chosen (one reviewed change to the harness aside, for quiet logs).
+* **Once:** starting the tuning or the test pushes a `STARTED.txt` to the branch. After that, neither a rerun of the whole workflow nor
+  a new push can start it again. Both run on the working branch only.
+* **A start that never ran:** if the plan job failed after claiming and no run job ever started, `STARTED.txt` may be
+  removed, in a commit that links that workflow run.
 * **No early look:** job logs show counts only, no money. The jobs' files can be downloaded from GitHub, so this part
   rests on discipline: nobody opens one before the summary job has found every run.
 * **A crashed run** is run again with the same seed ("Re-run failed jobs"). A run that crashes twice is treated as a bug.
   No plant is ever dropped.
 * **A bug that affects the runs** is fixed and documented, and all test runs are repeated, with the author's go-ahead and
-  both results reported. This is the only reason to remove `STARTED.txt`.
+  both results reported. Any fix under `src` means tuning again too, and a fix to the plant, the advisor, the turbine model
+  or gate 5 means the wash rule check again as well. The old results folders are moved aside, not deleted, which also
+  clears the way for the new start.
 * **A bug in the report only:** the complete runs are saved before the report reads them. The report is fixed,
   documented, and applied to those same runs. Nothing is simulated again.
 * **No verdict** unless every run is there.

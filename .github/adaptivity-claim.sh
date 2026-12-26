@@ -2,7 +2,8 @@
 # Claim a one-shot run of the adaptivity protocol: refuse if the branch already holds one of the
 # files named after the folder, else push STARTED.txt to the branch. The check reads the branch
 # tip, not the commit that triggered the run, so "Re-run all jobs" and a second push both stop
-# here. "Re-run failed jobs" skips the plan job and still works.
+# here. "Re-run failed jobs" still works once the plan job has succeeded, because it is skipped then.
+# If the plan job failed after its claim, see "Conduct" in docs/project/ADAPTIVITY_PROTOCOL.md.
 #
 #     adaptivity-claim.sh check docs/validation/research/<folder> <result file>
 #     adaptivity-claim.sh claim docs/validation/research/<folder> <result file>
