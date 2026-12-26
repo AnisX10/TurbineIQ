@@ -1,0 +1,167 @@
+{
+ "go": false,
+ "cases": {
+  "nominal constant": {
+   "mean_gain_usd": 2218.0,
+   "mean_gain_ci95_usd": [
+    -964.0,
+    5399.0
+   ],
+   "mean_gain_boot95_usd": [
+    -443.0,
+    4799.0
+   ],
+   "median_gain_usd": 2738.0,
+   "against_zero": "unclear",
+   "seeds_won": 8,
+   "gains_usd": [
+    3591.0,
+    781.0,
+    -4001.0,
+    2158.0,
+    3318.0,
+    9187.0,
+    7705.0,
+    891.0,
+    -4991.0,
+    3537.0
+   ]
+  },
+  "nominal dust_season": {
+   "mean_gain_usd": 4809.0,
+   "mean_gain_ci95_usd": [
+    91.0,
+    9527.0
+   ],
+   "mean_gain_boot95_usd": [
+    1280.0,
+    8957.0
+   ],
+   "median_gain_usd": 2530.0,
+   "against_zero": "above",
+   "seeds_won": 8,
+   "gains_usd": [
+    11558.0,
+    2871.0,
+    288.0,
+    -2845.0,
+    5563.0,
+    19032.0,
+    2189.0,
+    2064.0,
+    -973.0,
+    8343.0
+   ]
+  },
+  "nominal daily_cycle": {
+   "mean_gain_usd": -2852.0,
+   "mean_gain_ci95_usd": [
+    -4659.0,
+    -1045.0
+   ],
+   "mean_gain_boot95_usd": [
+    -4388.0,
+    -1461.0
+   ],
+   "median_gain_usd": -2814.0,
+   "against_zero": "below",
+   "seeds_won": 2,
+   "gains_usd": [
+    -1303.0,
+    -4378.0,
+    -8117.0,
+    325.0,
+    -3014.0,
+    -4677.0,
+    198.0,
+    -2613.0,
+    -3442.0,
+    -1502.0
+   ]
+  },
+  "nominal mean of the load patterns": {
+   "mean_gain_usd": 1391.0
+  },
+  "drawn constant": {
+   "mean_gain_usd": 10937.0,
+   "mean_gain_ci95_usd": [
+    -2548.0,
+    24422.0
+   ],
+   "mean_gain_boot95_usd": [
+    1547.0,
+    22860.0
+   ],
+   "median_gain_usd": 1766.0,
+   "against_zero": "unclear",
+   "seeds_won": 8,
+   "gains_usd": [
+    1740.0,
+    1792.0,
+    38367.0,
+    1605.0,
+    3883.0,
+    9020.0,
+    53055.0,
+    -915.0,
+    1108.0,
+    -283.0
+   ]
+  },
+  "drawn dust_season": {
+   "mean_gain_usd": 15125.0,
+   "mean_gain_ci95_usd": [
+    -2947.0,
+    33198.0
+   ],
+   "mean_gain_boot95_usd": [
+    1383.0,
+    31066.0
+   ],
+   "median_gain_usd": 3366.0,
+   "against_zero": "unclear",
+   "seeds_won": 6,
+   "gains_usd": [
+    -4384.0,
+    2192.0,
+    38399.0,
+    13691.0,
+    -3708.0,
+    -1010.0,
+    59406.0,
+    -9711.0,
+    4539.0,
+    51839.0
+   ]
+  },
+  "drawn daily_cycle": {
+   "mean_gain_usd": -1101.0,
+   "mean_gain_ci95_usd": [
+    -8042.0,
+    5839.0
+   ],
+   "mean_gain_boot95_usd": [
+    -6725.0,
+    5020.0
+   ],
+   "median_gain_usd": -2168.0,
+   "against_zero": "unclear",
+   "seeds_won": 2,
+   "gains_usd": [
+    -9964.0,
+    -455.0,
+    -4077.0,
+    -2752.0,
+    -16498.0,
+    -4867.0,
+    12711.0,
+    -128.0,
+    -1584.0,
+    16601.0
+   ]
+  },
+  "drawn mean of the load patterns": {
+   "mean_gain_usd": 8320.0
+  }
+ }
+}

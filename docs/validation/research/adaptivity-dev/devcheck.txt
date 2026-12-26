@@ -1,0 +1,9 @@
+nominal constant: new rule minus old +2,218 USD a year, 95 % [-964.0, 5399.0]
+nominal dust_season: new rule minus old +4,809 USD a year, 95 % [91.0, 9527.0]
+nominal daily_cycle: new rule minus old -2,852 USD a year, 95 % [-4659.0, -1045.0]
+nominal mean of the load patterns: new rule minus old +1,391 USD a year
+drawn constant: new rule minus old +10,937 USD a year, 95 % [-2548.0, 24422.0]
+drawn dust_season: new rule minus old +15,125 USD a year, 95 % [-2947.0, 33198.0]
+drawn daily_cycle: new rule minus old -1,101 USD a year, 95 % [-8042.0, 5839.0]
+drawn mean of the load patterns: new rule minus old +8,320 USD a year
+NO GO: keep the rule of the first test run
