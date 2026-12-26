@@ -38,6 +38,10 @@ jobs:
         first_seed: [1001, 1006]
     steps:
       - uses: actions/checkout@v4
+      - name: Refuse once the test run is decided
+        run: |
+          test ! -f docs/validation/research/test/decisions.json || {
+            echo "the tuning choices are frozen: the test run used them"; exit 1; }
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

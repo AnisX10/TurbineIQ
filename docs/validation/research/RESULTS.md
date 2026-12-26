@@ -5,9 +5,10 @@ launched on 25 Dec 2026 with every setting frozen (commit be76e1e). All 1,710 tw
 rerun. The decisions were recomputed from `test/*/runs.jsonl` with a separate script and agree.
 
 **Outcome: both questions are inconclusive by the rules fixed in advance.** The twin did not earn measurably more than
-a fixed calendar that had been tuned on similar plants, with or without crew and grid limits. It clearly beat the
-30-day calendar without constraints. Everything here is simulated: these are differences between policies on the same
-simulated plants, not savings at a real site.
+a fixed calendar that had been tuned on similar plants, with or without crew and grid limits. It beat a 30-day calendar
+under steady load and daily cycling. In `dust_season` that lead depends on the hour at which the calendar washes
+([below](#the-calendars-wash-hour-matters)). Everything here is simulated: these are differences between policies on the
+same simulated plants, not savings at a real site.
 
 ## Decisions
 
@@ -44,13 +45,60 @@ picked per plant after the fact would have gained over 30 days, without any tuni
 
 ### Cost of the constraints
 
-Gain under C0 minus gain under the constraint, per plant, thousand USD a year. The tuned calendar differs between C0
-(60 days) and C1/C2 (90 days) in `daily_cycle`, so that column mixes both effects.
+Gain under C0 minus gain under the constraint, per plant, thousand USD a year:
 
 | | `constant` | `dust_season` | `daily_cycle` |
 |---|---|---|---|
 | C1 | +3.6 (+2.7 to +4.6) | +2.4 (+0.1 to +4.7) | −4.9 (−8.2 to −1.7) |
 | C2 | +3.4 (+2.4 to +4.3) | +1.9 (−2.6 to +6.4) | −6.0 (−9.0 to −3.0) |
+
+**This is not a loss caused by the crew.** In `constant` and `dust_season` the twin itself earns *more* under C1 than
+under C0 (+1.8 and +3.3). Its lead shrinks because the calendar gains more still (+5.5 and +5.7), largely from the wash
+hour explained next. In `daily_cycle` everybody loses under C1, and the tuned calendar also changes from 60 to 90 days,
+so that column mixes several effects.
+
+### Refusals and waits
+
+Per plant over two years. A refusal is one blocked 4 h step, not one wash, and the twin books its slot ahead, so its
+refusals are not comparable with a calendar's.
+
+| | Policy | Washes | Crew refusals | Grid refusals | Mean wait, h | Longest wait, h |
+|---|---|---|---|---|---|---|
+| C1 `constant` | twin / 45 d | 13.9 / 15.7 | 7.5 / 65.6 | 0 / 0 | 26 / 14 | 112 / 96 |
+| C1 `dust_season` | twin / 45 d | 14.4 / 15.7 | 12.7 / 72.8 | 0 / 0 | 28 / 14 | 112 / 96 |
+| C1 `daily_cycle` | twin / 90 d | 9.4 / 8.0 | 7.3 / 39.7 | 0 / 0 | 30 / 16 | 92 / 72 |
+| C2 `constant` | twin / 45 d | 13.8 / 15.4 | 8.3 / 65.0 | 1.6 / 15.5 | 30 / 18 | 172 / 168 |
+| C2 `dust_season` | twin / 45 d | 14.4 / 15.4 | 12.2 / 68.3 | 4.1 / 17.2 | 28 / 18 | 116 / 168 |
+| C2 `daily_cycle` | twin / 90 d | 9.8 / 8.0 | 7.7 / 38.8 | 1.1 / 6.1 | 38 / 17 | 140 / 144 |
+
+## The calendar's wash hour matters
+
+Without constraints a calendar wash starts at midnight, because the run does. With the day crew it starts at 08:00.
+At steady load midnight is an expensive time to be off line (cool air, more output), and on a cycling unit it is the
+cheapest. The committed runs show the size of it. Change in each policy's score from C0 to C1, thousand USD a year:
+
+| | twin | `calendar_30d` | `calendar_45d` | `calendar_90d` |
+|---|---|---|---|---|
+| `constant` | +1.8 (+0.9 to +2.8) | +9.9 (+9.5 to +10.3) | +5.5 (+5.2 to +5.7) | not run |
+| `dust_season` | +3.3 (+1.3 to +5.3) | +10.1 (+9.5 to +10.7) | +5.7 (+5.1 to +6.3) | not run |
+| `daily_cycle` | −7.3 (−9.1 to −5.4) | −18.8 (−19.2 to −18.4) | not run | −7.1 (−7.3 to −6.9) |
+
+The estimate of 4,000 USD a year given in the protocol was too low for these intervals. The calendar in C0 is therefore
+weaker than it needs to be in `constant` and `dust_season`. A rough check, **made after seeing the results**: compare
+the C0 twin with the C1 calendar, as if the unconstrained calendar had washed at 08:00.
+
+| C0 twin minus C1 calendar | `constant` | `dust_season` |
+|---|---|---|
+| 45 days (tuned) | −2.9 (−6.3 to +0.6) | −6.7 (−11.1 to −2.3) |
+| 30 days | +7.2 (+2.8 to +11.6) | +0.8 (−4.9 to +6.5) |
+
+* **The RQ2 verdict is sensitive to this.** `daily_cycle` is already below zero. With `dust_season` below zero as well,
+  the pre-set rule would read *refuted*, not inconclusive. The registered verdict stays inconclusive, because this
+  check was not planned.
+* **The lead over 30 days in `dust_season` depends on the midnight start.** With equal hours (C1) it is +4.1
+  (−1.1 to +9.2), and in the rough check it is close to zero.
+* These are estimates. C1 also delays some washes and skips a few, so it is not the same as a calendar moved to 08:00.
+  No calendar was run at 08:00 without constraints.
 
 ## The one-year score, reported beside the decision
 
@@ -87,20 +135,29 @@ So the score decides RQ2. The C0 "supported" should not be quoted as a finding: 
 
 ## What this supports
 
-* **Supported:** without constraints, condition-based washing beats a 30-day calendar in all three load patterns
-  (secondary comparison), and under crew and grid limits in two of three.
+* **Supported (secondary comparison):** condition-based washing beats a 30-day calendar under steady load and daily
+  cycling, with and without crew and grid limits.
+* **Not established:** that it beats a 30-day calendar in `dust_season`. The interval is above zero only when the
+  calendar washes at midnight.
 * **Suggested, on 10 plants per case:** when fouling is slower or faster, or gas is dearer, than the calendar was tuned
   for, the twin adjusts without retuning and earns more than that calendar on average. It is not always best: with
   export-price gas and daily cycling the 30-day calendar earned 17.6k more (−38.4k to +3.3k).
-* **Not supported:** that it earns more than a well-tuned fixed calendar.
+* **Not supported:** that it earns more than a well-tuned fixed calendar. It may earn slightly less, if that calendar
+  also washes at a good hour.
 
 ## Limits
 
 * Twin and plant share a model family, which favours the twin.
-* Without constraints a calendar wash starts at midnight. At base load a morning start would earn a calendar roughly
-  4,000 USD a year more (surrogate estimate), which favours the twin in `constant` and `dust_season`; on a cycling
-  unit midnight is the cheapest time.
+* The calendar's midnight wash favours the twin in `constant` and `dust_season` without constraints (see above). The
+  same holds for the C0 sensitivity cases.
+* With crews and a grid calendar the planner sees future absences and announced outages, while a calendar only retries.
+  A review estimated this at up to about 1,000 USD a year in C2, in the twin's favour.
 * `calendar_tuned` had 60 simulated two-year runs per pattern on plants like the test plants. A real operator
   has no such runs, so it is a strong baseline.
 * The settings were changed on development seeds before the freeze. The test seeds are now used and cannot carry
   another confirmatory claim: any improved advisor needs new seeds and a new protocol.
+
+## Software
+
+Every job installed the same versions (from the job logs): Python 3.12 on `ubuntu-latest`, tespy 0.12.4, CoolProp 8.1.0,
+filterpy 2.0.0, numpy 2.5.5, scipy 1.18.1, pandas 3.1.2, pint 0.26.2, fluprodia 4.4.
