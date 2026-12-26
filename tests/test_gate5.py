@@ -1,7 +1,9 @@
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
+from turbineiq.engineering.offdesign import HealthState
 from turbineiq.plant.degradation import DegradationRates
 from turbineiq.twin.site import SiteProfile
 from turbineiq.validation.gate5 import PolicyResult, plant_rates, summarise
@@ -238,27 +240,53 @@ def test_drawn_conditions_stay_in_range_and_keep_the_seed_plant() -> None:
         assert changed.dust_season == base.dust_season
         assert changed.filter_loading_mbar_per_h == base.filter_loading_mbar_per_h
         assert changed.fouling_time_constant_h == base.fouling_time_constant_h / d.fouling_speed
-    assert 30 <= sum(d.wash_residual == (0.30, 0.50) for d in drawn) <= 70
+    assert sum(d.wash_residual == (0.30, 0.50) for d in drawn) == 50
 
 
-def test_price_aware_calendar_follows_prices_only() -> None:
-    from turbineiq.engineering.offdesign import Ge6b03OffDesign
+class _LinearTurbine:
+    """Straight-line stand-in for the TESPy model, so that a simulated year takes seconds."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        self.apply_health(HealthState())
+
+    def apply_health(self, health) -> None:
+        self.loss = -health.compressor_flow_delta - health.compressor_efficiency_delta
+
+    def base_load(self, ambient_c, ambient_bar=1.0):
+        return self._at(45.0 * (1 - self.loss) - 0.2 * (ambient_c - 15))
+
+    def dispatch(self, load_mw, ambient_c, ambient_bar=1.0):
+        return self._at(load_mw)
+
+    def _at(self, mw):
+        point = SimpleNamespace(
+            net_output_mw=mw,
+            fuel_mass_flow_kg_s=0.6 + 0.05 * mw * (1 + self.loss),
+            compressor_discharge_pressure_bar=12.0,
+            compressor_discharge_temperature_c=350.0,
+            exhaust_temperature_c=550.0,
+            compressor_inlet_temperature_c=20.0,
+            firing_temperature_c=1100.0,
+            net_efficiency_lhv=0.3,
+        )
+        return SimpleNamespace(point=point, igv_closure_deg=0.0, mode="base")
+
+
+def test_calendar_runs_can_be_repriced(monkeypatch) -> None:
     from turbineiq.twin.advisor import Economics
-    from turbineiq.validation.gate5 import price_aware_days
+    from turbineiq.validation.gate5 import Stress, reprice, run_policy
 
-    model = Ge6b03OffDesign()
-    for environment in ("constant", "daily_cycle"):
-        days = {
-            name: price_aware_days(40, environment, Economics(**prices), model)
-            for name, prices in {
-                "same": {},
-                "dear wash": {"wash_direct_cost": 30_000.0},
-                "export": {"fuel_price_per_gj": 8.0, "power_price_per_mwh": 110.0},
-            }.items()
-        }
-        assert days["same"] == 40
-        assert 40 < days["dear wash"] < 40 * 2**0.5 + 1  # downtime does not double with the wash price
-        assert days["export"] < 40
+    monkeypatch.setattr("turbineiq.plant.simulator.Ge6b03OffDesign", _LinearTurbine)
+    dear = {"fuel_price_per_gj": 8.0, "power_price_per_mwh": 110.0, "wash_direct_cost": 30_000.0}
+    runs = [
+        run_policy("calendar_90d", "daily_cycle", days=366, seed=7, rolling_year=True, stress=stress)
+        for stress in (None, Stress("dear", economics=dear))
+    ]
+    assert runs[0].wash_days == runs[1].wash_days and runs[0].washes == 4
+    assert reprice(runs[0], Economics()) == pytest.approx(runs[0].rolling_year_usd, abs=1.0)
+    assert reprice(runs[0], Economics(**dear)) == pytest.approx(runs[1].rolling_year_usd, abs=1.0)
+    with pytest.raises(ValueError, match="twin"):
+        reprice(replace(runs[0], policy="twin"), Economics())
 
 
 def test_calendar_hour_sets_when_washes_start() -> None:
@@ -273,23 +301,10 @@ def test_calendar_hour_sets_when_washes_start() -> None:
 def test_policy_names_are_checked() -> None:
     import argparse
 
-    import pytest
-
     from turbineiq.validation.gate5 import _policy
 
-    for name in ("twin", "calendar_40d", "calendar_45d_prices"):
+    for name in ("twin", "calendar_40d", "calendar_45d"):
         assert _policy(name) == name
     for name in ("calendar_0d", "calendar_45", "twins"):
         with pytest.raises(argparse.ArgumentTypeError):
             _policy(name)
-
-
-def test_price_rescaled_calendar_is_no_candidate_interval() -> None:
-    results = [
-        _result(policy, 1, usd)
-        for policy, usd in (("twin", 5.0), ("calendar_30d", 1.0), ("calendar_60d", 2.0), ("calendar_60d_prices", 9.0))
-    ]
-    rows = summarise(results)["constant"]
-    assert rows["best_calendar"] == "calendar_60d"
-    assert set(rows["calendar_means_usd"]) == {"calendar_30d", "calendar_60d"}
-    assert rows["calendar_60d_prices"]["mean_gain_usd"] == -4.0

@@ -1,120 +1,163 @@
-# Protocol draft: does the twin adapt when conditions change?
+# Protocol draft: a twin on plants its calendar was not tuned for
 
-**Status (26 Dec 2026): draft. Nothing below has been run, no test seed has been used, and the run needs the
-author's go-ahead.** The first test run stays in the thesis whatever happens here
-([results](../validation/research/RESULTS.md)): RQ2 and RQ3 were inconclusive, a tie with a well-tuned calendar.
+**Status (26 Dec 2026): draft, revised after a first review. No tuning or test seed below has been run in the
+simulator. The run needs a second review and the author's go-ahead.** The first test run stays in the thesis whatever
+happens here ([results](../validation/research/RESULTS.md)): RQ2 and RQ3 were inconclusive, a tie with a well-tuned
+calendar.
 
 ## The claim under test
 
-A wash calendar is tuned for expected conditions. When a plant's fouling, wash recovery or prices turn out
-different, a twin that measures the loss and prices it as it goes earns more net margin than that calendar, without
-being retuned.
+> When a plant's fouling, wash recovery and prices differ from those its wash calendar was tuned for, the twin earns
+> more on average than that calendar, and more than the same calendar updated for the actual prices, without being
+> retuned. This holds for simulated plants over the assumed ranges.
 
-This is not the claim that a twin beats the best calendar for the conditions it meets. That comparison is reported
-beside the result.
+Conditions differ between plants and stay constant during each run. The short form "adapts when conditions change"
+promises more than that and should not be used for this result: nothing changes partway. A change on a seeded day would
+earn the word, but needs work on the advisor, and is left for later.
 
 **How this claim was chosen.** After the first test run was known. Its sensitivity runs on seeds 2001 to 2010 showed
-gains over the unadjusted calendar with slow or fast fouling and export prices, and losses with poor wash recovery.
-So the claim comes from data already seen, and only new plants can test it. The thesis has to say so.
+gains over the unadjusted calendar with slow or fast fouling and export prices, and losses with poor wash recovery. The
+ranges below were also set after that. New plants keep the test itself clean, but they do not undo either choice. The
+thesis has to say so.
 
-## What "conditions change" means here
+## Conditions
 
-Each plant draws its own conditions, once, on top of its usual seeded draws. They hold for the whole run. The calendar
-was tuned for the nominal ones. This models a plant that differs from what was planned for, not a change halfway
-through a run.
+Each plant draws its own, once, on top of its usual seeded draws, and keeps them in all three load patterns
+(`gate5 --stress drawn`). The draws use a random stream of their own, so the plant behind a seed stays the same.
 
-| Condition | Nominal | Drawn from | Basis |
-|---|---|---|---|
-| Fouling speed | 1 | 0.5 to 2 times, log-uniform | Range of the existing stress cases |
-| Fouling depth | 1 | 0.5 to 1.5 times, log-uniform | Range of the existing stress cases |
-| Share of fouling a wash leaves | 8 to 25 % | half the plants 8 to 25 %, half 30 to 50 % | Includes the case where the twin lost |
-| Gas price | 2.85 USD/GJ | 2.85 to 8 USD/GJ, log-uniform | Base case to the export case |
-| Power price | 50 USD/MWh | 11 GJ/MWh times the gas price, plus 12 to 40 USD/MWh, log-uniform | Keeps the unit worth running |
-| Direct cost of a wash | 15k USD | 10k to 30k USD, log-uniform | Up to the dear-wash case |
+| Condition | Nominal | Drawn from |
+|---|---|---|
+| Fouling speed | 1 | 0.5 to 2 times, log-uniform |
+| Fouling depth | 1 | 0.5 to 1.5 times, log-uniform |
+| Share of fouling a wash leaves | 8 to 25 % | even seeds 8 to 25 %, odd seeds 30 to 50 %, so exactly half each |
+| Gas price | 2.85 USD/GJ | 2.85 to 8 USD/GJ, log-uniform |
+| Power price | 50 USD/MWh | 11 GJ/MWh times the gas price, plus 12 to 40 USD/MWh, log-uniform |
+| Direct cost of a wash | 15k USD | 10k to 30k USD, log-uniform |
 
-These ranges are **assumptions**, not measurements. They span the stress cases already in the code. Field sources
-disagree enough that a wide range is reasonable, but they do not fix its ends: Meher-Homji, Bromley and Stalder
-([2013](https://turbolab.tamu.edu/wp-content/uploads/2018/08/METS2Tutorial5.pdf)) cite fouling that levels off after
-1,000 to 2,000 hours, and say a correct offline wash restores nearly all the lost output. That makes the 30 to 50 %
-residual a pessimistic case. *To do before freezing: check both statements against the paper itself, and look for
-measured spreads between units.*
+**These ranges are a design choice, not measurements.** They span the stress cases already in the code. Three of the
+four cases run on the first test's plants (slow fouling, fast fouling, export prices) are ones where the twin had
+already gained; poor wash recovery is the one where it lost, and gets half the plants. Gas prices only go up from
+nominal, which raises the value of washing well. Wide ranges create much of any gain, so its size depends on them.
 
 ## Policies
 
 | Policy | What it knows | Role |
 |---|---|---|
-| `twin` | Its sensors, the actual prices. Whole-cycle wash rule and planner on ([MAINTENANCE_ADVISOR.md](../physics/MAINTENANCE_ADVISOR.md)), settings frozen before the run | |
-| `calendar_nominal` | The best interval for nominal conditions | Baseline A |
-| `calendar_price_aware` | The nominal interval rescaled for the actual prices: T = T0 · √(K / K0), where K is the cost of a wash (direct cost plus margin lost off line) over the margin lost at full nominal fouling. It does not know the fouling | Baseline B, the strictest practical one: prices are public, so a careful operator would do this |
-| `calendar_robust` | One interval, the best on average over plants with drawn conditions | Secondary |
-| Hindsight calendar | The best interval for each plant, after the fact | Reference only |
+| `twin` | Its sensors and the actual prices. Wash rule chosen [below](#choosing-the-wash-rule) | |
+| A: nominal calendar | Best interval for nominal fouling and nominal prices | The calendar nobody updated |
+| **B: updated calendar** | Best interval for nominal fouling and the **actual** prices | **The decisive comparison.** Prices are public, so a careful operator would do this |
+| Robust calendar | One interval, best on average over plants with drawn conditions | Secondary |
+| Hindsight calendar | Best interval for each plant, after the fact | Reference only |
 
-**Wash hour.** All calendars start at 08:00 in `constant` and `dust_season`, and at midnight in `daily_cycle`, inside
-its part-load period. The first run washed at midnight everywhere, which cost the calendars 5k to 10k USD a year at
-steady load and favoured the twin.
+* **Candidates:** 20, 30, 40, 50, 60, 75, 90 and 120 days, chosen per load pattern by the highest mean score over the
+  tuning plants; a tie goes to the shorter.
+* **How B is chosen:** a calendar never looks at a price, so its run does not depend on prices. Each run stores its
+  rolling-year energy, fuel, washes and filter jobs, from which its score follows at any prices (`gate5.reprice`). For
+  each test plant, the nominal tuning runs are repriced at that plant's prices and the best mean wins
+  (`adaptivity.updated_calendar`). B is therefore tuned as well as A is, with no formula in between.
+* **Wash hour:** 08:00 in `constant` and `dust_season`, midnight in `daily_cycle`, inside its part-load period. The
+  first run washed at midnight everywhere, which cost the calendars 5k to 10k USD a year at steady load.
+
+## Choosing the wash rule
+
+The twin runs either with the **new** settings (`--whole-cycle --planner on`) or the **old** ones of the first test run
+(neither). Everything else in the advisor and planner is as in the frozen commit. Every run records both settings.
+
+The choice is made once, on development seeds 401 to 410, which nothing has used before: two years, three load
+patterns, nominal and drawn conditions (five poor-wash plants), both rules, 120 twin runs with the full estimator.
+
+* **Go** if the mean gain of new over old, averaged over the load patterns, is positive under nominal conditions and
+  under drawn ones, and none of the six cases is below zero (t and bootstrap 95 % intervals both under zero).
+* **Otherwise the old settings run in the test.** No third variant is tried on these seeds.
+
+*Seen before this rule was written:* surrogate runs on seeds 301 to 330, and the full twin on one plant for one year
+(seed 301: +10.6k USD in `constant`, −2.3k in `daily_cycle`;
+[details](../physics/MAINTENANCE_ADVISOR.md#whole-cycle-rule-development-check-26-dec-2026)). None of the runs above.
 
 ## Seeds
 
 | Set | Seeds | Use |
 |---|---|---|
-| Tuning, nominal | 1001 to 1010 | `calendar_nominal`. Candidates 20, 30, 40, 50, 60, 75, 90 and 120 days |
-| Tuning, drawn conditions | 1101 to 1120 | `calendar_robust`, same candidates |
-| Test | 3001 to 3060 | Run once |
+| Development | 7, 51, 101 to 108, 301 to 330, 401 to 410 | Designing and choosing the wash rule |
+| Tuning, nominal | 1001 to 1010 | Calendars A and B |
+| Tuning, drawn conditions | 1101 to 1130 | Robust calendar |
+| Test | 3001 to 3060 | Run once, with drawn and with nominal conditions |
 
-Seeds 2001 to 2030 are spent. The conditions come from a separate random stream, so the plant behind a seed stays
-the same.
+Seeds 2001 to 2030 are spent. The reduced model below used the two tuning sets, never a test seed.
 
 ## Score, statistics and decision
 
-Score, load patterns, site profile and intervals are those of the first protocol
-([sections 2 and 4](RESEARCH_ROADMAP.md#2-what-is-fixed-before-the-test-run)): two years, rolling-year net margin,
-paired per plant, 95 % t-interval checked with a bootstrap. No crew or grid limits.
+Site profile, load patterns, score (two years, rolling-year net margin) and paired statistics are those of the first
+protocol ([sections 2 and 4](RESEARCH_ROADMAP.md#2-what-is-fixed-before-the-test-run)). No crew or grid limits.
 
-A comparison is **positive** if the interval is above zero in at least two of the three load patterns and the mean is
-positive in all three. It is **negative** if the interval is below zero in at least two patterns.
+Each of A and B gets its own result:
 
-* *Supported:* positive against baseline A **and** baseline B.
-* *Partly supported:* positive against A but not B. The text must then say that updating the calendar for prices
-  does as well, as far as this test can tell.
-* *Refuted:* negative against A.
-* *Inconclusive:* anything else.
+* a load pattern is **above** (or **below**) zero only if the t and the bootstrap 95 % intervals both are;
+* **positive:** above zero in at least two patterns, and a positive mean in all three;
+* **negative:** below zero in at least two patterns;
+* **unclear:** anything else.
 
-Always reported beside the verdict, without a pass mark:
+| Against A | Against B | Verdict, in these words |
+|---|---|---|
+| negative | any | *Refuted.* The calendar nobody updated earns more than the twin |
+| any other | negative | *Not supported.* A calendar updated for prices earns more than the twin |
+| positive | positive | *Supported* |
+| positive | unclear | *Partly supported.* The twin beats the unadjusted calendar; no advantage is shown over updating it for prices |
+| unclear | positive or unclear | *Inconclusive* |
 
-* The twin against `calendar_nominal` on the same 60 plants **under nominal conditions**. This is the tuned-calendar
-  comparison of the first run, with a fair wash hour.
-* The twin against `calendar_robust`, and against the hindsight calendar (seeds 3001 to 3020).
-* Good-wash and poor-wash plants separately, and the plants where the twin loses.
+Asking for both needs no correction for multiple tests; it only makes support harder to reach.
+
+Every verdict carries this sentence: *averaged over the assumed ranges; the size of the gain depends on them and is
+not an estimate for a real plant.*
+
+**Reporting, promised now:**
+
+* The gain over B is the headline. The gain over A is never quoted alone, because part of it is just knowing the
+  prices.
+* The abstract and the conclusion also give the mean, sign and interval of the twin against the tuned calendar **under
+  nominal conditions**, on the same 60 plants, labelled secondary. This is the comparison the first run tied on.
+* Also reported, without a pass mark: the robust and hindsight calendars; good-wash and poor-wash plants separately;
+  the gain over B against gas price and fouling speed; the plants where the twin loses.
+
+## Conduct
+
+The rules of [section 7](RESEARCH_ROADMAP.md#7-compute-and-conduct) of the first protocol apply: tuning finishes and its
+choices are committed before the test starts; the test runs once, with no look at partial results; a crashed run is
+rerun with the same seed; there is no verdict unless every run is there; a bug found afterwards is fixed, documented, and
+all test runs are repeated, with both results reported.
 
 ## What to expect
 
-From a reduced model (one fouling state, deterministic weather, no estimator), so direction and size only. Twin minus
-calendar on development plants with drawn conditions, thousand USD a year:
+From a reduced model ([script, table and output](../validation/research/adaptivity-estimate/)): one fouling state,
+deterministic weather, no estimator, its own copy of the new wash rule. Direction and size only. Twin minus calendar,
+30 development plants with drawn conditions, thousand USD a year, ± the 95 % t half-width:
 
-| Against | Plants | `constant` | `dust_season` | `daily_cycle` |
-|---|---|---|---|---|
-| `calendar_nominal` | 15 | +39 ± 22 | +29 ± 23 | +19 ± 13 |
-| `calendar_robust` | 15 | +39 ± 22 | +33 ± 22 | +24 ± 14 |
-| `calendar_price_aware` | 15 | +26 ± 15 | +23 ± 20 | +12 ± 10 |
-| Hindsight calendar | 15 | +0 ± 2 | −3 ± 5 | −2 ± 5 |
+| Against | `constant` | `dust_season` | `daily_cycle` |
+|---|---|---|---|
+| A, nominal calendar | +26 ± 10 | +20 ± 11 | +15 ± 9 |
+| **B, updated calendar** | **+21 ± 9** | **+14 ± 9** | **+8 ± 6** |
+| B, poor-wash plants only | +17 ± 13 | +6 ± 12 | +6 ± 10 |
+| Hindsight calendar | −2 ± 2 | −9 ± 4 | −3 ± 5 |
+| Tuned calendar, nominal conditions | +4 ± 2 | +1 ± 3 | +1 ± 1 |
 
-The gain comes from finding roughly the right interval without being told, not from beating a calendar that already
-has it. Against baseline B the spread between plants was about 19k to 35k USD, so 60 plants give a half-width of
-about 5k to 9k. The wide ranges create much of the gain, so its size says little about a real plant.
+The robust calendar comes out the same as A here. The gain comes from finding roughly the right interval without being
+told; against a calendar that already has it, the twin ties or loses. The spread against B was 15k to 24k USD, so 60 plants
+give a half-width of about 4k to 6k. The full twin will do worse than this model if its estimates are noisier.
 
 ## Compute
 
-About 900 core-hours, by the per-year costs of the first run: 360 twin runs, up to about 1,000 test calendar runs and
-720 tuning runs, two years each. It needs new workflows, because the old ones refuse to run again.
+About 1,450 core-hours at the first run's cost per simulated year, all runs two years long: 360 twin and 1,620 calendar
+runs in the test, 960 calendar runs in the tuning. The development check adds about 150. New workflows are needed,
+because the old ones refuse to run again.
 
 ## Before the run
 
-1. Check the whole-cycle rule with the full twin. It has only been checked on a fast approximation.
-2. Review of this protocol, then build and test the harness: drawn conditions, wash hour, price-aware calendar, report.
-3. Freeze the ranges, the advisor settings and the calendars in a commit.
-4. The author's go-ahead.
+1. The development check above, and its go or no-go.
+2. Workflows and report for tuning and test, with tests.
+3. A second review. Then freeze the settings and ranges in a commit, run the tuning, and commit the calendars.
+4. The author's go-ahead for the test run.
 
 ## Limits
 
 Simulator only, with assumed fouling and prices. The twin shares its turbine equations with the simulated plant, so
-model error is not tested here. Conditions do not change during a run, and the twin is told the prices.
+model error is not tested here. Conditions do not change during a run. The twin and calendar B are told the prices.

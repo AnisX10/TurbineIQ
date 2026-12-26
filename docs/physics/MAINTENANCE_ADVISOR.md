@@ -236,7 +236,14 @@ health plus noise, seeds 301 to 315, no constraints, 95 % interval, USD a year:
 | New rule, and the wash planner picks the hour | +5.6k ± 1.3k | +4.7k ± 3.2k | −0.1k ± 0.9k |
 
 The rule needs the planner on a cycling unit: without it, some washes start late in the low-load period and run into
-base load. Not yet checked with the full estimator, so the rule stays off by default.
+base load. The rule stays off by default.
+
+*First look with the full twin:* one plant (seed 301), one year, new rule with planner against the present one.
+`constant` +10.6k USD (10 washes against 9), `daily_cycle` −2.3k USD (7 against 6). One plant proves nothing either way,
+and the first figure is flattered: the present rule washed on day 355, too late to earn that wash back within the year.
+The full twin also washed earlier than the surrogate did on the same plant. The proper check, on ten fresh development
+plants over two years with a rule fixed beforehand, is in the
+[adaptivity protocol](../project/ADAPTIVITY_PROTOCOL.md#choosing-the-wash-rule).
 
 ## Also changed
 

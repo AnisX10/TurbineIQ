@@ -93,7 +93,7 @@ from turbineiq.plant.field_service import ROSTERS as ROSTER_NAMES
 from turbineiq.plant.field_service import CrewRoster, roster
 from turbineiq.plant.grid import GRID_CALENDARS, grid_calendar
 from turbineiq.plant.sensors import SensorModel
-from turbineiq.plant.simulator import FILTER_TRIP, RUNNING, AmbientProfile, PlantSimulator
+from turbineiq.plant.simulator import FILTER_TRIP, RUNNING, PlantSimulator
 from turbineiq.plant.site_climate import SITE_CLIMATES, site_climate
 from turbineiq.twin.advisor import (
     FILTER,
@@ -154,7 +154,10 @@ GAS_HEAT_RATE_GJ_PER_MWH = 11.0  # the unit's approximate heat rate, to keep a d
 
 
 def drawn_conditions(seed: int) -> Stress:
-    """This seed's changed conditions. A stream of its own, so the plant behind the seed stays the same."""
+    """This seed's changed conditions, the same in every load pattern.
+
+    A random stream of its own, so the plant behind the seed stays the same.
+    """
 
     rng = np.random.default_rng([seed, 20261226])
 
@@ -162,7 +165,7 @@ def drawn_conditions(seed: int) -> Stress:
         return float(np.exp(rng.uniform(np.log(low), np.log(high))))
 
     speed, depth = between(0.5, 2.0), between(0.5, 1.5)
-    residual = (0.08, 0.25) if rng.random() < 0.5 else (0.30, 0.50)
+    residual = (0.30, 0.50) if seed % 2 else (0.08, 0.25)  # odd seeds wash poorly: an exact half
     gas = between(2.85, 8.0)
     return Stress(
         DRAWN,
@@ -260,6 +263,9 @@ class PolicyResult:
     # The adaptivity protocol: hour at which a calendar's washes start, and the twin's wash rule.
     calendar_hour: int = 0
     whole_cycle: bool = False
+    # With ``rolling_year_usd``: the same mean over 365-day windows of energy, fuel and jobs.
+    # The score is linear in the prices, so these four give it at any prices (``reprice``).
+    rolling_year_amounts: dict[str, float] | None = None
 
     @property
     def score_usd(self) -> float:
@@ -285,38 +291,31 @@ def rolling_year_margin(net_by_day: list[float]) -> float:
     return statistics.fmean(total[d + 365] - total[d] for d in range(windows))
 
 
+def reprice(result: PolicyResult, economics: Economics) -> float:
+    """A calendar run's rolling-year score at other prices.
+
+    Only for calendars: they never look at a price, so the plant's run stays the same. A twin
+    would have washed at other times.
+    """
+
+    if result.policy == "twin":
+        raise ValueError("a twin's decisions depend on the prices: run it again instead")
+    if result.rolling_year_amounts is None:
+        raise ValueError("this run has no rolling-year amounts: run it again with --rolling-year")
+    amounts = result.rolling_year_amounts
+    return (
+        amounts["energy_mwh"] * economics.power_price_per_mwh
+        - amounts["fuel_gj"] * economics.fuel_price_per_gj
+        - amounts["washes"] * economics.wash_direct_cost
+        - amounts["filter_jobs"] * economics.filter_direct_cost
+    )
+
+
 def site_key(site: SiteProfile | None) -> str | None:
     if site is None:
         return None
     digest = hashlib.sha256(json.dumps(asdict(site), sort_keys=True, default=str).encode()).hexdigest()
     return f"{site.name}#{digest[:10]}"
-
-
-def price_aware_days(days: int, environment: str, economics: Economics, model: Ge6b03OffDesign) -> int:
-    """A calendar interval tuned at the default prices, rescaled for these ones.
-
-    Early in a cycle the best interval grows with the square root of a wash's cost over the
-    margin lost to fouling. Only prices change here: the fouling is the nominal one, because
-    an operator without a twin does not know the plant's own.
-    """
-
-    ambient = AmbientProfile()
-    nominal = DegradationRates()
-    fouled = np.array([-nominal.fouling_flow_asymptote, -nominal.fouling_efficiency_asymptote, 0.0])
-    cycling = environment == "daily_cycle"
-    share = len(PART_LOAD_END_HOURS) * STEP_H / 24 if cycling else 0.0
-
-    def cost_over_loss(prices: Economics) -> float:
-        losses = LossModel(model, prices)
-        at = (ambient.annual_mean_c, ambient.pressure_bar)
-        loss = (1 - share) * float(losses.sensitivity(*at).d_margin_d_health @ fouled)
-        if cycling:
-            loss += share * float(losses.sensitivity(*at, PART_LOAD_MW).d_margin_d_health @ fouled)
-        # A calendar on a cycling unit washes in the part-load period.
-        idle = losses.downtime_cost(prices.wash_downtime_h, *at, PART_LOAD_MW if cycling else None)
-        return (prices.wash_direct_cost + idle) / loss
-
-    return max(1, round(days * (cost_over_loss(economics) / cost_over_loss(Economics())) ** 0.5))
 
 
 def run_policy(
@@ -341,9 +340,8 @@ def run_policy(
     site's own change limit instead of the generic 20 mbar alarm, and the
     advisor uses the site's settings.
 
-    ``calendar_<N>d`` washes every N days, at ``calendar_hour``. ``calendar_<N>d_prices``
-    first rescales N for the prices of the run (``price_aware_days``). ``whole_cycle``
-    turns on the advisor's whole-cycle wash rule.
+    ``calendar_<N>d`` washes every N days, at ``calendar_hour``. ``whole_cycle`` turns on
+    the advisor's whole-cycle wash rule.
 
     With ``planner`` "auto" the twin plans its washes (``twin.planner``) whenever crews or
     a grid calendar limit them, "on" always, "off" never. A planned twin does not use the
@@ -400,17 +398,13 @@ def run_policy(
                 grid=calendar,
             )
     filter_alarm = FILTER_ALARM_MBAR if site is None else site.filter_change_dp_mbar
-    interval_h = None
-    if policy != "twin":
-        interval_d = _interval_days(policy)
-        if policy.endswith(PRICES):
-            interval_d = price_aware_days(interval_d, environment, economics, Ge6b03OffDesign())
-        interval_h = interval_d * 24
+    interval_h = None if policy == "twin" else _interval_days(policy) * 24
 
     margin = energy = fuel = direct = offline = 0.0
     washes = filters = trips = 0
     wash_days: list[int] = []
     net_by_day: list[float] = []
+    amounts_by_day: list[tuple[float, float, int, int]] = []  # cumulative, like net_by_day
     filter_due = False  # a filter change the crews or the grid refused; asked again each step
     last_wash_h = calendar_hour  # so that every calendar wash starts at this hour
     steps = days * 24 // STEP_H
@@ -518,6 +512,7 @@ def run_policy(
                         advisor.on_maintenance(WASH, sim.time)
         if (step + 1) % (24 // STEP_H) == 0:
             net_by_day.append(margin - direct)
+            amounts_by_day.append((energy, fuel, washes, filters + trips))
 
     waits = [e.waited_h for e in sim.maintenance_log.entries if e.kind == WASH and e.cause == "planned"]
     if WASH in sim.open_requests:  # still waiting at the end of the run
@@ -557,6 +552,12 @@ def run_policy(
         first_year_usd=round(net_by_day[364], 0) if rolling_year else None,
         calendar_hour=calendar_hour if advisor is None else 0,
         whole_cycle=whole_cycle and advisor is not None,
+        rolling_year_amounts={
+            name: round(rolling_year_margin([day[i] for day in amounts_by_day]), 6)
+            for i, name in enumerate(("energy_mwh", "fuel_gj", "washes", "filter_jobs"))
+        }
+        if rolling_year
+        else None,
     )
 
 
@@ -594,12 +595,9 @@ def _run(args: tuple) -> PolicyResult:
     return replace(result, stress=DRAWN if drawn else next((name for name, s in STRESS.items() if s == stress), None))
 
 
-PRICES = "_prices"  # a calendar rescaled for the actual prices
-
-
 def _policy(name: str) -> str:
-    if name != "twin" and not re.fullmatch(rf"calendar_[1-9]\d*d({PRICES})?", name):
-        raise argparse.ArgumentTypeError(f"unknown policy {name!r}: twin, calendar_<N>d or calendar_<N>d{PRICES}")
+    if name != "twin" and not re.fullmatch(r"calendar_[1-9]\d*d", name):
+        raise argparse.ArgumentTypeError(f"unknown policy {name!r}: twin or calendar_<N>d")
     return name
 
 
@@ -635,10 +633,8 @@ def summarise(results: list[PolicyResult]) -> dict:
             ]
             if gains:
                 rows[reference] = _gain_row(gains)
-        # A price-rescaled calendar has another interval on each plant, so it is no candidate.
-        fixed = [c for c in calendars if not c.endswith(PRICES)]
-        if len(fixed) > 1:
-            rows.update(_calendar_ranking(by_key, environment, seeds, fixed))
+        if len(calendars) > 1:
+            rows.update(_calendar_ranking(by_key, environment, seeds, calendars))
         gate = rows.get("calendar_30d")
         rows["verdict"] = "pass" if gate and gate["mean_gain_usd"] > 0 else "FAIL"
         summary[environment] = rows
@@ -780,7 +776,7 @@ def main(argv: list[str] | None = None) -> None:
         nargs="+",
         type=_policy,
         default=list(POLICIES),
-        help="policies to run: twin, calendar_<N>d, calendar_<N>d_prices (rescaled for the run's prices); "
+        help="policies to run: twin and calendar_<N>d; "
         "the first protocol's N are "
         + ", ".join(map(str, CALENDAR_INTERVALS_D))
         + " (default: twin, calendar_30d, calendar_60d)",
