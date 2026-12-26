@@ -126,6 +126,8 @@ washes, two years each.
 * none of the four cases is below zero;
 * on `daily_cycle`, both twins wash on the same days and score the same to the dollar.
 
+**Started 26 Dec 2026**, after review, from the commit that adds this line.
+
 **If it fails, the old settings run in the test, or there is no test. This is the last development round:** no other
 rule is tried before the test, whatever the result.
 
