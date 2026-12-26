@@ -213,3 +213,17 @@ def test_open_requests_show_a_job_still_waiting():
     assert not sim.handle_command({"command": "offline_wash"}).accepted
     assert sim.open_requests == {"offline_wash": MONDAY + timedelta(days=5)}
     assert sim.maintenance_log.entries == []
+
+
+def test_day_and_night_crew_covers_weeknights():
+    from datetime import datetime, timezone
+
+    from turbineiq.plant.field_service import roster
+
+    crews = roster("day_and_night_crew", seed=7)
+    tuesday_night = datetime(2026, 1, 6, 22, tzinfo=timezone.utc)
+    day_only = roster("day_crew", seed=7)
+    assert day_only.free_crew(tuesday_night, 8.0) is None
+    # The night crew may be drawn absent on a given night; some weeknight in a month is free.
+    nights = [tuesday_night.replace(day=d) for d in range(6, 31) if tuesday_night.replace(day=d).weekday() < 5]
+    assert any(crews.free_crew(n, 8.0) is not None for n in nights)

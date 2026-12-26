@@ -1,4 +1,9 @@
+from dataclasses import replace
+
+import pytest
+
 from turbineiq.plant.degradation import DegradationRates
+from turbineiq.twin.site import SiteProfile
 from turbineiq.validation.gate5 import PolicyResult, plant_rates, summarise
 
 
@@ -80,3 +85,133 @@ def test_paired_intervals_are_95_percent_and_reproducible() -> None:
     assert out == paired_intervals(gains)  # fixed seed
     assert out["median_gain_usd"] == 8.0
     assert paired_intervals([1.0])["mean_gain_ci95_usd"] is None
+
+
+def test_climate_option_runs_and_is_recorded() -> None:
+    from turbineiq.validation.gate5 import run_policy
+
+    result = run_policy("calendar_30d", "constant", days=3, seed=101, climate="hassi_rmel")
+    assert result.climate == "hassi_rmel"
+    assert result.energy_mwh > 0
+    plain = run_policy("calendar_30d", "constant", days=3, seed=101)
+    assert plain.climate is None
+    assert result.energy_mwh < plain.energy_mwh  # thinner air at 794 m
+
+
+def test_summary_ranks_calendars_and_compares_with_hindsight() -> None:
+    results = [
+        _result("twin", 1, 100.0),
+        _result("calendar_20d", 1, 80.0),
+        _result("calendar_45d", 1, 95.0),
+        _result("calendar_120d", 1, 70.0),
+        _result("twin", 2, 100.0),
+        _result("calendar_20d", 2, 104.0),
+        _result("calendar_45d", 2, 90.0),
+        _result("calendar_120d", 2, 60.0),
+    ]
+    summary = summarise(results)["constant"]
+    assert summary["calendar_45d"]["gains_usd"] == [5.0, 10.0]
+    # Means: 20 d 92, 45 d 92.5, 120 d 65 -> 45 d is the tuned choice.
+    assert summary["best_calendar"] == "calendar_45d"
+    assert summary["calendar_seeds"] == 2
+    hindsight = summary["hindsight"]
+    assert hindsight["interval_by_seed"] == {"1": "calendar_45d", "2": "calendar_20d"}
+    assert hindsight["gains_usd"] == [5.0, -4.0]
+    assert summary["verdict"] == "FAIL"  # no 30-day calendar: the gate has no reference
+
+
+def test_tie_between_calendars_picks_the_shorter_interval() -> None:
+    results = [_result("calendar_90d", 1, 50.0), _result("calendar_30d", 1, 50.0)]
+    assert summarise(results)["constant"]["best_calendar"] == "calendar_30d"
+
+
+def test_policies_option_knows_every_candidate_interval() -> None:
+    from turbineiq.validation.gate5 import CALENDAR_INTERVALS_D, KNOWN_POLICIES, POLICIES
+
+    assert CALENDAR_INTERVALS_D == (20, 30, 45, 60, 90, 120)
+    assert set(POLICIES) <= set(KNOWN_POLICIES)
+    assert "calendar_120d" in KNOWN_POLICIES
+
+
+def test_tuning_picks_calendar_per_constraint_and_planner_horizon() -> None:
+    from dataclasses import replace
+
+    from turbineiq.validation.tuning import choose
+
+    def r(policy, seed, margin, crews=None, horizon=None):
+        base = _result(policy, seed, margin, "daily_cycle")
+        planner = policy == "twin" and horizon is not None
+        return replace(base, crews=crews, planner=planner, planner_horizon_h=horizon)
+
+    results = [
+        r("calendar_30d", 1, 10.0), r("calendar_45d", 1, 12.0),
+        r("calendar_30d", 2, 10.0), r("calendar_45d", 2, 9.0),
+        r("calendar_30d", 1, 5.0, "day_crew"), r("calendar_60d", 1, 7.0, "day_crew"),
+        r("twin", 1, 20.0, "day_crew", 48.0), r("twin", 1, 20.0, "day_crew", 96.0),
+        r("twin", 1, 19.0, "day_crew", 168.0),
+    ]
+    chosen = choose(results)["daily_cycle"]
+    assert chosen["calendar_tuned"]["C0"]["best"] == "calendar_45d"  # 10.5 vs 10.0
+    assert chosen["calendar_tuned"]["C1"]["best"] == "calendar_60d"
+    assert chosen["calendar_tuned"]["C2"]["best"] == "calendar_60d"
+    assert chosen["planner_horizon_h"]["best"] == 96.0  # tie with 48 h goes to the default
+
+
+def _sawtooth(interval_d: int, days: int, cost: float = 600.0, growth: float = 1.0) -> list[float]:
+    """Cumulative net margin of a calendar: 100 a day, less a loss that grows until each wash."""
+
+    total, out = 0.0, []
+    for day in range(days):
+        age = day % interval_d
+        if day and age == 0:
+            total -= cost
+        total += 100.0 - growth * age
+        out.append(total)
+    return out
+
+
+def test_rolling_year_removes_the_day_360_penalty() -> None:
+    """Every candidate interval divides 360, so a 365-day score ends just after a paid wash."""
+
+    from turbineiq.validation.gate5 import CALENDAR_INTERVALS_D, rolling_year_margin
+
+    fixed, rolling = {}, {}
+    for interval in CALENDAR_INTERVALS_D:
+        steady = 365 * (100.0 - (interval - 1) / 2 - 600.0 / interval)  # whole cycles
+        fixed[interval] = _sawtooth(interval, 365)[-1] - steady
+        rolling[interval] = rolling_year_margin(_sawtooth(interval, 730)) - steady
+    assert max(abs(e) for e in rolling.values()) < 0.1 * 600.0  # a tenth of one wash
+    assert max(abs(e) for e in fixed.values()) > 0.4 * 600.0
+    with pytest.raises(ValueError):
+        rolling_year_margin([1.0] * 364)
+
+
+def test_rolling_year_of_a_single_year_is_its_net_margin() -> None:
+    from turbineiq.validation.gate5 import rolling_year_margin
+
+    daily = _sawtooth(30, 365)
+    assert rolling_year_margin(daily) == pytest.approx(daily[-1])
+    stored = _result("twin", 1, 5.0)
+    assert stored.score_usd == 5.0
+    assert replace(stored, rolling_year_usd=7.0).score_usd == 7.0
+
+
+def test_resume_never_mixes_settings() -> None:
+    from argparse import Namespace
+
+    from turbineiq.validation.gate5 import _same_settings, site_key
+
+    args = Namespace(crews=None, grid=None, climate=None, stress=None, rolling_year=False,
+                     planner="auto", planner_horizon_h=None)
+    site = SiteProfile(name="a site")
+    stored = _result("twin", 1, 0.0)
+    assert _same_settings(stored, args, None)
+    assert not _same_settings(stored, args, site)
+    assert _same_settings(replace(stored, site=site_key(site)), args, site)
+    assert site_key(site) != site_key(SiteProfile(name="a site", filter_change_dp_mbar=site.filter_change_dp_mbar + 1))
+    assert not _same_settings(stored, Namespace(**{**vars(args), "stress": "fast_fouling"}), None)
+    assert not _same_settings(stored, Namespace(**{**vars(args), "rolling_year": True}), None)
+    # A crew-limited twin run without its planner is not the default (auto) run.
+    crewed = Namespace(**{**vars(args), "crews": "day_crew"})
+    assert not _same_settings(replace(stored, crews="day_crew", planner=False), crewed, None)
+    assert _same_settings(replace(stored, crews="day_crew", planner=True, planner_horizon_h=96.0), crewed, None)

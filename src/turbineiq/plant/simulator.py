@@ -28,6 +28,7 @@ from .degradation import (
     filter_change,
     offline_wash,
 )
+from .dust import DustCalendar
 from .field_service import CrewRoster, LogEntry, MaintenanceLog, readings
 from .grid import RESTART_H, GridCalendar, GridModel
 from .sensors import TAGS, SensorModel
@@ -136,6 +137,9 @@ class TruthRecord:
     firing_temperature_c: float | None = None
     net_efficiency_lhv: float | None = None
     mode: str | None = None
+    # Share of the interval the unit was on line, for a ``running`` sample whose interval
+    # began in a restart after a line outage (coarse steps only). Otherwise 1.
+    online_fraction: float = 1.0
 
     def to_dict(self) -> dict:
         payload = asdict(self)
@@ -166,6 +170,9 @@ class PlantSimulator:
     # When the grid lets the unit off and when the line is out (synthetic, Phase 10).
     # None = no grid calendar: the line only opens when a training scenario opens it.
     grid_calendar: GridCalendar | None = None
+    # Dust days from a site's dust climate (Phase 11, plant.dust). They set when filters
+    # load and the compressor fouls; None = the same rate every day, as before.
+    dust: DustCalendar | None = None
 
     def __post_init__(self) -> None:
         if self.step_minutes <= 0:
@@ -189,6 +196,10 @@ class PlantSimulator:
         self._last_readings: dict[str, float] = {}
         # First refused request of each kind since the last job of that kind started.
         self._requested: dict[str, datetime] = {}
+        # After a line outage: when the restart is done (None: no restart to do). Kept
+        # whatever the unit's status, so work that outlasts the outage cannot skip it.
+        self._restart_until: datetime | None = None
+        self._line_was_open = False
 
     @property
     def open_requests(self) -> dict[str, datetime]:
@@ -214,8 +225,8 @@ class PlantSimulator:
                 return CommandResult(command, False, f"unit already offline ({self.status})")
             calendar = self.grid_calendar
             if (
+                # Inside a line outage the calendar allows it; a restart after one does not count.
                 calendar is not None
-                and self.status != GRID_TRIP
                 and not calendar.outage_allowed(self.time, spec.duration_h)
             ):
                 self._requested.setdefault(name, self.time)
@@ -273,22 +284,34 @@ class PlantSimulator:
         if self.grid_calendar is not None:
             self.grid.line_open = self.grid_calendar.line_out(interval_start, self.time)
 
-        # Off line after a line trip: the restart clock starts once the line is back.
+        # The restart clock starts once the line is back, also while a wash is still running.
+        if self.grid.line_open:
+            self._restart_until = None
+        elif self._line_was_open:
+            self._restart_until = interval_start + timedelta(hours=RESTART_H)
+        self._line_was_open = self.grid.line_open
         if self.status == GRID_TRIP:
-            if self.grid.line_open:
-                self.offline_until = None
-            elif self.offline_until is None:
-                self.offline_until = interval_start + timedelta(hours=RESTART_H)
+            self.offline_until = self._restart_until
 
         # A sample stands for the interval that ends at it, so the unit is
         # offline up to and including the sample at offline_until.
         if self.offline_until is not None and self.time > self.offline_until:
             self.status = RUNNING
             self.offline_until = None
+        online = 1.0
         if self.status == RUNNING and self.grid.line_open:
             # The line trips during this interval: both breakers open (nothing is fired).
             self.status = GRID_TRIP
             self.offline_until = None
+        elif self.status == RUNNING and self._restart_until is not None:
+            if self.time <= self._restart_until:
+                # The work is done but the restart is not.
+                self.status = GRID_TRIP
+                self.offline_until = self._restart_until
+            else:
+                late = (self._restart_until - interval_start).total_seconds() / 3600
+                online = 1.0 - max(late, 0.0) / hours
+                self._restart_until = None
 
         ambient_c = self.ambient.temperature_c(self.time) + self.ambient_offset_k
         ambient_bar = self.ambient.pressure_bar
@@ -299,7 +322,9 @@ class PlantSimulator:
                 self.rates.season_multiplier(self.time.timetuple().tm_yday)
                 * self.environment_multiplier
             )
-            self.degradation = advance(self.degradation, hours, self.rates, multiplier)
+            if self.dust is not None:
+                multiplier *= self.dust.multiplier(interval_start)
+            self.degradation = advance(self.degradation, hours * online, self.rates, multiplier)
             if self.degradation.filter_dp_mbar >= self.rates.filter_dp_trip_mbar:
                 self._trip()
                 status = self.status
@@ -313,8 +338,11 @@ class PlantSimulator:
         truth_tags = self._true_tags(ambient_c, ambient_bar, point)
         output_mw = truth_tags.get("DWATT")
         power_factor = None
-        if output_mw is not None and self.grid.voltage_depth_pu != 0.0:
-            power_factor = self.grid.power_factor(output_mw)  # voltage support during a sag
+        if output_mw is not None and (
+            self.grid.voltage_depth_pu != 0.0 or self.grid.at_mva_limit(output_mw)
+        ):
+            # Voltage support during a sag, or the MVA rating in cold weather.
+            power_factor = self.grid.power_factor(output_mw)
         truth_tags.update(
             self.auxiliary.step(
                 hours, ambient_c, truth_tags.get("FUEL_FLOW"), output_mw, power_factor
@@ -334,6 +362,7 @@ class PlantSimulator:
             firing_temperature_c=None if point is None else point.point.firing_temperature_c,
             net_efficiency_lhv=None if point is None else point.point.net_efficiency_lhv,
             mode=None if point is None else point.mode,
+            online_fraction=online,
         )
         return telemetry, truth
 
@@ -354,6 +383,10 @@ class PlantSimulator:
             if droop == 0.0:
                 return self.offdesign.dispatch(self.load_setpoint_mw, ambient_c, ambient_bar)
             target = self.load_setpoint_mw + droop
+            if droop < 0.0:
+                # A set point above what the unit can make today: droop acts on the real output.
+                base = self.offdesign.base_load(ambient_c, ambient_bar)
+                target = min(self.load_setpoint_mw, base.point.net_output_mw) + droop
         # The governor does not take the unit below its turndown floor.
         return self.offdesign.dispatch(max(target, MIN_SETPOINT_MW), ambient_c, ambient_bar)
 

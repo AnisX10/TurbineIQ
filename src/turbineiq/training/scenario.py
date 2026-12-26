@@ -274,6 +274,11 @@ def parse_scenario(data: dict) -> Scenario:
     if not isinstance(raw_events, list):
         raise ScenarioError("events must be an array of tables ([[events]])")
     events = tuple(_event(raw, i, duration) for i, raw in enumerate(raw_events))
+    for e in events:
+        first = math.ceil(round(e.at_h * 60 / step, 6)) * step / 60
+        if not e.active_at(first):
+            raise ScenarioError(f"{e.id}: falls between two steps, so it would never happen; "
+                                f"make it cover a multiple of {step:g} minutes")
     ids = [e.id for e in events]
     if len(set(ids)) != len(ids):
         raise ScenarioError("event ids must be unique")

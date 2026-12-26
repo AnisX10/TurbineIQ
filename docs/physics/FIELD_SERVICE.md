@@ -15,11 +15,11 @@ see [work orders](WORK_ORDERS.md). Studies use only what is on this page.
 |---|---|---|
 | Shift | A crew works a daily window on set weekdays. A night shift may cross midnight | Day crew 07:00 to 19:00, Monday to Friday |
 | Fit | A job must start and finish inside one shift. An 8 h wash can start 07:00 to 11:00; a 4 h filter change 07:00 to 15:00 | Wash 8 h, filter change 4 h (as in the simulator) |
-| Absence | A crew is away for a whole shift with a fixed chance per day (leave, training, another unit's job) | `day_crew` 10 %, `shared_crew` 50 % |
+| Absence | A crew is away for a whole shift with a fixed chance per day (leave, training, another unit's job) | `day_crew` 10 %, `shared_crew` 50 %, `day_and_night_crew` 10 % each |
 | Booking | A crew does one job at a time | |
 | Trip | A filter change after a high-ΔP protection trip does not wait for the roster. It is logged as a call-out | |
 
-Rosters: `unlimited` (always free), `day_crew`, `shared_crew` (`ROSTERS` in the module). Absences come from a random
+Rosters: `unlimited` (always free), `day_crew`, `shared_crew`, and `day_and_night_crew` (the day crew plus a night crew, 19:00 to 07:00 on weeknights, for the Phase 10 night-crew sensitivity) (`ROSTERS` in the module). Absences come from a random
 stream of the roster's own, drawn per crew and per day, so asking in a different order gives the same answer and no
 other random stream in the plant moves.
 

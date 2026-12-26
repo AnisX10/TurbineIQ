@@ -21,6 +21,7 @@ Start with the [architecture overview](architecture/OVERVIEW.md), then the [real
 | [Plant simulator](physics/PLANT_SIMULATOR.md) | Hidden degradation, sensors, control, MQTT contract |
 | [Grid model](physics/GRID_MODEL.md) | Synthetic switchyard and grid tags, droop, line trips, grid events |
 | [Field service](physics/FIELD_SERVICE.md) | Synthetic crew shifts, maintenance log with before and after readings, draft work orders |
+| [Site climate](physics/SITE_CLIMATE.md) | Phase 11a: Hassi R'Mel temperatures, air pressure and dust days from station reports |
 | [Work orders](physics/WORK_ORDERS.md) | Phase 9b: jobs from advice to done, synthetic crew calendar, wash and filter log |
 | [Wash planner](physics/WASH_PLANNER.md) | Phase 10: books the cheapest wash slot the crews and the grid allow; synthetic grid calendar |
 | [Health estimator](physics/HEALTH_ESTIMATOR.md) | Unscented Kalman filter, sensor-fault checks, gate 4 |
@@ -31,6 +32,7 @@ Start with the [architecture overview](architecture/OVERVIEW.md), then the [real
 | Document | What it covers |
 |---|---|
 | [Real-data check](validation/REAL_DATA_CHECK.md) | Twin against five years of a real gas turbine (UCI 551): accuracy, filter changes, limits |
+| [Research test run](validation/research/RESULTS.md) | RQ2 and RQ3: the twin against tuned and 30-day calendars, 1,710 two-year runs |
 | [Synthetic scenarios](validation/SYNTHETIC_SCENARIOS.md) | Seeded scenario bank used by the earlier workbench |
 | Raw results | [real-data/](validation/real-data/), [gate5/](validation/gate5/), [gate5-site/](validation/gate5-site/) |
 

@@ -63,18 +63,21 @@ def test_simulator_refuses_a_wash_on_a_no_outage_day_and_opens_the_line_in_an_ou
     result = sim.handle_command({"command": "offline_wash"})
     assert not result.accepted and result.reason.startswith("grid")
     assert "offline_wash" in sim.open_requests
-    statuses = {}
+    statuses, online = {}, {}
     for _ in range(12):  # to Tuesday 00:00 + 24 h
-        telemetry, _ = sim.step()
+        telemetry, truth = sim.step()
         statuses[sim.time] = telemetry.status
+        online[sim.time] = truth.online_fraction
         if sim.time == MONDAY + timedelta(days=1, hours=12):
             # In the line outage: a wash is allowed even though it is a grid trip.
             assert telemetry.status == GRID_TRIP
             assert sim.handle_command({"command": "offline_wash"}).accepted
     assert statuses[MONDAY + timedelta(days=1, hours=8)] == "running"
     assert statuses[MONDAY + timedelta(days=1, hours=16)] == OFFLINE_WASH
-    # Back on line once the wash is over and the line has been back for the 2 h restart.
+    # The wash ends at 20:00 with the line outage; the 2 h restart takes half of 20:00-24:00.
     assert statuses[MONDAY + timedelta(days=2)] == "running"
+    assert online[MONDAY + timedelta(days=2)] == pytest.approx(0.5)
+    assert online[MONDAY + timedelta(days=1, hours=8)] == 1.0
 
 
 def test_an_empty_grid_calendar_changes_nothing():
@@ -191,11 +194,37 @@ def test_planner_skips_announced_no_outage_days_and_falls_back_beyond_the_horizo
     assert plan.start == MONDAY + timedelta(days=4, hours=8)  # Friday 08:00
 
 
-def test_in_a_grid_trip_the_first_step_forgoes_no_margin():
-    planner = _planner()
+@pytest.mark.parametrize("trip_h", [5, 9, 12, 48])
+def test_in_an_unplanned_trip_only_the_first_step_is_free_whatever_its_real_length(trip_h):
+    """Nobody knows when an unplanned trip ends, so the plan must not depend on it."""
+
     now = MONDAY + timedelta(hours=12)
-    free, overlap = planner.downtime_cost(now, now, in_grid_trip=True)
-    assert overlap and free == pytest.approx(4 * 900.0)  # only the second interval costs
+    trip = GridWindow(LINE_OUTAGE, now - timedelta(hours=1), now + timedelta(hours=trip_h), 0.0, False)
+    planner = _planner(grid=GridCalendar((trip,)))
+    cost, overlap = planner.downtime_cost(now, now)
+    assert overlap and cost == pytest.approx(4 * 900.0)  # only the second interval costs
+
+
+def test_a_trip_that_is_over_or_has_not_shown_yet_is_not_free():
+    now = MONDAY + timedelta(hours=12)
+    over = GridWindow(LINE_OUTAGE, now - timedelta(hours=8), now - timedelta(hours=1), 0.0, False)
+    starting = GridWindow(LINE_OUTAGE, now, now + timedelta(hours=6), 0.0, False)
+    for window in (over, starting):
+        cost, overlap = _planner(grid=GridCalendar((window,))).downtime_cost(now, now)
+        assert not overlap and cost == pytest.approx(8 * 900.0)
+
+
+def test_a_restart_after_a_trip_does_not_override_a_no_outage_day():
+    tight = GridWindow(NO_OUTAGE, MONDAY, MONDAY + timedelta(days=1))
+    trip = GridWindow(LINE_OUTAGE, MONDAY + timedelta(hours=1), MONDAY + timedelta(hours=5), 0.0, False)
+    sim = PlantSimulator(start=MONDAY, step_minutes=240, grid_calendar=GridCalendar((tight, trip)))
+    sim.step()
+    assert sim.handle_command({"command": "offline_wash"}).accepted is True  # 04:00, line out
+    sim = PlantSimulator(start=MONDAY, step_minutes=240, grid_calendar=GridCalendar((tight, trip)))
+    sim.step()
+    sim.step()  # 08:00: the line is back, the last sample still says grid_trip
+    assert sim.status == GRID_TRIP
+    assert not sim.handle_command({"command": "offline_wash"}).accepted
 
 
 def test_gate5_uses_the_planner_only_under_constraints():

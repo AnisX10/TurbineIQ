@@ -98,6 +98,10 @@ The three findings above are now settings of a **site profile** (`src/turbineiq/
 
 ## Maintenance advice with the real filter (simulated plant)
 
+*Development results: one-year runs whose calendars wash on day 360, which favours the twin, and an advisor without the
+later overdue rule. The final comparison is the [research test run](research/RESULTS.md), where the twin roughly tied a
+tuned calendar.*
+
 Gate 5 compares the twin's maintenance advice with fixed calendars (an offline wash every 30 or 60 days) on the simulated 6B.03 over one year, in three operating patterns, with 8 random plants per pattern. Here the simulated plant uses this unit's real filter behaviour from the site profile (`docs/validation/gate5-site/site.json`).
 
 The first try (7 Dec) lost everywhere: the advisor checked the filter limit on single noisy readings, and with a real filter band of only 1.55 mbar it changed filters far too often. The advisor now checks the limit on a 7-day average of readings (`AdvisorConfig.filter_dp_smoothing_h`, 168 h for real-data site profiles, 0 by default so older behaviour is unchanged).

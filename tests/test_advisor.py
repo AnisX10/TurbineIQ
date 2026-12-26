@@ -90,6 +90,44 @@ def test_wash_recommended_when_loss_area_reaches_cost() -> None:
     assert recommended_at == pytest.approx(expected_h, rel=0.05)
 
 
+def _dusty_year(factor: float) -> list[tuple[int, str]]:
+    """Two steady cycles, then fouling that jumps up and levels off. (hour, reason) per wash."""
+
+    config = AdvisorConfig(loss_smoothing_h=1, wash_effectiveness=1.0, wash_overdue_factor=factor)
+    advisor = MaintenanceAdvisor(StubLossModel(), config)
+    washes, last = [], 0
+    for hour in range(0, 6000, 4):
+        age = hour - last
+        # Steady: the loss triangle reaches the cost after about 1,000 h, at about 43 USD/h.
+        # Dusty: up to 70 USD/h within 100 h, then flat, so the score stays far below the cost.
+        loss = 70.0 * min(age / 100, 1.0) if len(washes) >= 2 else 0.043 * age
+        for rec in advisor.update(_estimate(hour, 0.0, -loss / 2000), _tags()):
+            washes.append((age, rec.justification))
+            advisor.on_maintenance(rec.kind, START + timedelta(hours=hour))
+            last = hour
+    return washes
+
+
+def test_a_levelled_off_loss_is_washed_after_a_usual_cycle() -> None:
+    stuck, fixed = _dusty_year(0.0), _dusty_year(1.0)
+    assert len(stuck) == 2  # the cost rule alone never washes again
+    assert len(fixed) >= 4
+    usual = [age for age, _ in fixed[:2]]
+    assert [age for age, _ in stuck] == usual  # the steady cycles are not touched
+    for age, reason in fixed[2:]:
+        assert age == pytest.approx(sum(usual) / 2, abs=8)
+        assert "levelled off" in reason and "lowers the long-run average" not in reason
+
+
+def test_a_long_cycle_with_little_loss_is_not_overdue() -> None:
+    """Clean air: the unit outlasts its usual cycle, but loses too little to wash."""
+
+    advisor = MaintenanceAdvisor(StubLossModel(), AdvisorConfig(loss_smoothing_h=1))
+    advisor._wash_cycles.append((1000.0, 43.0))
+    for hour in range(0, 2000, 4):
+        assert advisor.update(_estimate(hour, 0.0, -0.005), _tags()) == []
+
+
 def test_baselining_estimates_are_ignored() -> None:
     advisor = MaintenanceAdvisor(StubLossModel())
     assert advisor.update(_estimate(0, -0.5, -0.5, status=BASELINING), _tags()) == []

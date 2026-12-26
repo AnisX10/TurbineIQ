@@ -54,7 +54,14 @@ real unit.
    For a loss that grows linearly, that means acting when the loss triangle
    equals the action cost. Acting at that point minimises the long-run
    average cost per hour.
-4. **Learning.** Twelve hours after a wash, the advisor compares the
+4. **Overdue rule.** The cost rule can stall. In a dusty period fouling rises fast and
+   levels off; with L constant, `L·t − ∫L dt` stops growing, and it can stay just below C
+   for months after the dust has gone, although a wash would then last again. So a wash is
+   also due once the unit has run as long as its earlier cycles and still loses at least
+   what justified those washes (medians over the washes the cost rule asked for;
+   `wash_overdue_factor`, 1 by default, 0 turns it off). It needs one earlier wash since
+   the advisor started, and does not know when a dusty period ends.
+5. **Learning.** Twelve hours after a wash, the advisor compares the
    recovery it predicted with the recovery it observed, and updates its wash
    effectiveness (starting at 0.9, with a 50 % learning rate). Whatever the
    wash did not recover becomes the new reference, so the next cycle counts
@@ -84,6 +91,9 @@ Ingest writes the accepted command to `command_log` with its
 `recommendation_id`. There is no route from here to a real control system.
 
 ## Gate 5
+
+*These are development results from before the overdue rule below, which is now on by default, and on one-year runs
+whose calendars wash on day 360. The final comparison is the [research test run](../validation/research/RESULTS.md).*
 
 Each run is one simulated year with telemetry every 4 h. Four seeds are run in each of three environments
 (all assumptions):
@@ -159,6 +169,35 @@ all) and `ENV.txt` (machine, commit `05fa8e7`, command, timing). To reproduce:
 
 This took 3.25 h on a 10-core laptop CPU (i5-1235U) with 11 workers. Finished runs are appended to
 `runs.jsonl`, so an interrupted run can be started again where it stopped.
+
+### Overdue rule: development check (22 Dec 2026)
+
+Fast surrogate only (a table of the turbine model, the true health plus 0.1 point of noise in place of the estimator),
+UCI 551 site profile, two years, rolling-year score, 25 development seeds (7, 51, 101 to 108, 301 to 315). Not a
+result: it shows direction and rough size. Gain from switching the rule on, USD a year with a 95 % interval:
+
+| Load pattern | No constraints | Day crew |
+|---|---|---|
+| `constant` | −50 ± 170 | +90 ± 60 |
+| `dust_season` | **+5,500 ± 4,600** (better on 17, worse on 6) | **+5,400 ± 4,100** (18, 5) |
+| `daily_cycle` | 0 | +120 ± 270 |
+
+The gain comes from a few plants that went four to six months without a wash (seeds 304 and 306: +39k and +33k). It
+can also cost: seed 101 lost 11k. Factors of 1.25 and 1.5 gained less in `dust_season`, so the plain value of 1 was
+kept. Against the best of the 30, 45 and 60 day calendars in `dust_season` the twin moves from −2.4k ± 7.6k to
++3.1k ± 5.8k without constraints, and from −5.6k ± 6.8k to −0.2k ± 5.9k with the day crew: still a tie, not a win.
+
+**With the full twin** (real turbine model and estimator, `dust_season`, no constraints, 260 days, net margin), only on
+the two plants with the largest surrogate gains, so not a fair sample:
+
+| Seed | Wash days, rule off | Wash days, rule on | Gain, USD |
+|---|---|---|---|
+| 304 | 43, 256 | 43, 84, 247 | +4,800 |
+| 306 | 38, 112, 181, 240 | 38, 74, 111, 147, 205 | +6,300 |
+
+The gain is real on both but much smaller than on the surrogate, and seed 304 still went 163 days without a wash. So the
+rule reduces the problem and does not remove it, and the surrogate overstates what it is worth. The settings were
+frozen here rather than tuned further.
 
 ## Also changed
 

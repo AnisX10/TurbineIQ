@@ -32,7 +32,7 @@ from turbineiq.twin.estimator import HealthEstimate, HealthEstimator
 from .engine import RunResult, ScenarioRun, result_of
 from .scenario import Event, Scenario
 
-REFERENCE_VERSION = 1
+REFERENCE_VERSION = 2
 CACHE_DIR = Path("data/generated/training/references")
 REFERENCE_LABELS = {
     "do_nothing": "Do nothing",
