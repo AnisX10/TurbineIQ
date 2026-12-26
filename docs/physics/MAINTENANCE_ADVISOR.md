@@ -245,6 +245,10 @@ The full twin also washed earlier than the surrogate did on the same plant. The 
 plants over two years with a rule fixed beforehand, is in the
 [adaptivity protocol](../project/ADAPTIVITY_PROTOCOL.md#choosing-the-wash-rule).
 
+*Outcome of that check:* **the rule did not pass and stays off.** With the full twin it gained under steady load and in
+dust season, but lost 2.9k USD a year (−4.7k to −1.0k) under daily cycling at nominal conditions, where it washed about
+six times a year instead of five. The surrogate had shown no loss there.
+
 ## Also changed
 
 * **Filter loading** follows a depth-then-cake curve with no cap: about 20 mbar after 2,500 fired hours,

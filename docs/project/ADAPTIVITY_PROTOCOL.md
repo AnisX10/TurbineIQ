@@ -1,6 +1,6 @@
 # Protocol draft: a twin on plants its calendar was not tuned for
 
-**Status (26 Dec 2026): draft, revised after two reviews. No test seed (3001 to 3060) and none of 1101 to 1130 has been
+**Status (26 Dec 2026): draft, revised after two reviews. The new wash rule did not pass its check. No test seed (3001 to 3060) and none of 1101 to 1130 has been
 run in the simulator. Seeds 1001 to 1010 were used to tune the first run's calendars and are rerun here with new
 intervals and wash hours. The run needs the author's go-ahead.** The first test run stays in the thesis whatever
 happens here ([results](../validation/research/RESULTS.md)): RQ2 and RQ3 were inconclusive against a well-tuned
@@ -76,6 +76,17 @@ patterns, nominal and drawn conditions (five poor-wash plants), both rules, 120 
 *Seen before this rule was written:* surrogate runs on seeds 301 to 330, and the full twin on one plant for one year
 (seed 301: +10.6k USD in `constant`, −2.3k in `daily_cycle`;
 [details](../physics/MAINTENANCE_ADVISOR.md#whole-cycle-rule-development-check-26-dec-2026)). None of the runs above.
+
+**Outcome (26 Dec 2026): no go.** All 120 runs finished ([results](../validation/research/adaptivity-dev/)). New
+minus old, thousand USD a year, ten plants, 95 % t interval:
+
+| | `constant` | `dust_season` | `daily_cycle` | Mean |
+|---|---|---|---|---|
+| Nominal conditions | +2.2 (−1.0 to +5.4) | +4.8 (+0.1 to +9.5) | **−2.9 (−4.7 to −1.0)** | +1.4 |
+| Drawn conditions | +10.9 (−2.5 to +24.4) | +15.1 (−2.9 to +33.2) | −1.1 (−8.0 to +5.8) | +8.3 |
+
+Both means are positive, but daily cycling under nominal conditions is clearly below zero, and the rule allows no such
+case. As the protocol stands, the old settings run in the test.
 
 ## Seeds
 
@@ -165,8 +176,18 @@ deterministic weather, no estimator, its own copy of the new wash rule. Directio
 | Hindsight calendar | −2 ± 2 | −9 ± 4 | −3 ± 5 |
 | Tuned calendar, nominal conditions | +4 ± 2 | +1 ± 3 | +1 ± 1 |
 
-**This forecast assumes the new wash rule.** If the development check says no-go, it does not apply. The robust calendar
-comes out the same as A here. The gain comes from finding roughly the right interval without being
+**This forecast assumed the new wash rule, which did not pass, so it does not apply.** The robust calendar comes out the
+same as A here. For the old rule, rough estimates of twin minus **calendar B**, drawn conditions, thousand USD a year:
+
+| | `constant` | `dust_season` | `daily_cycle` |
+|---|---|---|---|
+| Full twin, seeds 401 to 410, against modelled calendars | −0 ± 16 | −9 ± 17 | +0 ± 9 |
+| Table model without the estimator, seeds 301 to 330 | +9 ± 10 | +4 ± 11 | +11 ± 5 |
+
+The calendars come from a table of the turbine model, not the full simulator; in the first row they are shifted by the
+average error found on the first run's tuning calendars. With the old rule, support against B is uncertain.
+
+The gain comes from finding roughly the right interval without being
 told; against a calendar that already has it, the twin gains little or loses. The spread against B was 15k to 24k USD, so 60 plants
 give a half-width of about 4k to 6k. The full twin will do worse than this model if its estimates are noisier.
 
@@ -192,8 +213,8 @@ holds 20, so about 190 minutes against a limit of 350.
 
 ## Before the run
 
-1. The development check above, and its go or no-go.
-2. A review of the workflows and the report.
+1. The development check above, and its go or no-go. Done: no go.
+2. A review of the workflows and the report. Done.
 3. The author's go-ahead. Then the settings and ranges are frozen in a commit, the tuning runs, its calendars are
    committed, and the test runs once.
 
