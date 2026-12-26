@@ -131,6 +131,10 @@ rule is tried before the test, whatever the result.
 
 **The forecast.** The same runs give the twin against calendars A and B on 20 plants under drawn conditions, with the
 full simulator on both sides. A and B are picked with the reduced model, because the real choice needs the tuning runs.
+Every pick was committed before the round started
+([list](../validation/research/adaptivity-estimate/forecast_calendars.json),
+[script](../validation/research/adaptivity-estimate/forecast.py)). In `daily_cycle` the forecast uses the
+old-settings runs, because the split rule is the same there; after a no-go it uses them everywhere.
 It has no pass mark, but the launch question to the author must show it. If the mean gain over B is not positive in at
 least two of the three load patterns, the recommendation will be not to run the test. Even after a go, support is
 uncertain.
