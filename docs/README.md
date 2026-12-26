@@ -49,6 +49,7 @@ Start with the [architecture overview](architecture/OVERVIEW.md), then the [real
 | Document | What it covers |
 |---|---|
 | [Research roadmap](project/RESEARCH_ROADMAP.md) | Thesis research questions, evaluation protocol, and how phases 8 to 10 serve them |
+| [Adaptivity protocol](project/ADAPTIVITY_PROTOCOL.md) | Draft protocol for the next final run: does the twin adapt when conditions differ from the calendar's |
 | [Roadmap](project/ROADMAP.md) | Worksite twin phases and status |
 | [Real-twin roadmap](project/REAL_TWIN_ROADMAP.md) | From synthetic shadow to a twin of a real unit |
 | [Scope](project/PROJECT_SCOPE.md) | What is in and out of scope |
