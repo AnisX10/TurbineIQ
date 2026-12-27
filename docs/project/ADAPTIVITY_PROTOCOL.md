@@ -296,6 +296,16 @@ holds 20, so about 190 minutes against a limit of 350.
 3. The author's go-ahead. Given on 27 Dec 2026, for both the tuning and the test. Then the settings and ranges are frozen in a commit, the tuning runs, its calendars are
    committed, and the test runs once.
 
+**Tuning result (27 Dec 2026).** All 960 runs finished ([results](../validation/research/adaptivity-tuning/)), committed
+before the test was started:
+
+| Calendar | `constant` | `dust_season` | `daily_cycle` |
+|---|---|---|---|
+| A, tuned under nominal conditions | 40 days | 40 days | 75 days (60 days is 47 USD a year behind) |
+| Robust, tuned under drawn conditions | 40 days | 40 days | 60 days |
+
+Calendar B is worked out per plant from the nominal runs. The test was started from the commit that adds this table.
+
 ## Limits
 
 Simulator only, with assumed fouling and prices. The twin shares its turbine equations with the simulated plant, so
