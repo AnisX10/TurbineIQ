@@ -1,7 +1,7 @@
 # Protocol draft: a twin on plants its calendar was not tuned for
 
-**Status (26 Dec 2026): draft, revised after two reviews. The new wash rule did not pass its first check; a last round with a
-narrower rule is [described below](#the-last-round). No test seed (3001 to 3060) and none of 1101 to 1130 has been
+**Status (27 Dec 2026): draft, reviewed. The new wash rule did not pass its first check; a narrower rule passed the
+[last round](#the-last-round) and goes to the test. No test seed (3001 to 3060) and none of 1101 to 1130 has been
 run in the simulator. Seeds 1001 to 1010 were used to tune the first run's calendars and are rerun here with new
 intervals and wash hours. The run needs the author's go-ahead.** The first test run stays in the thesis whatever
 happens here ([results](../validation/research/RESULTS.md)): RQ2 and RQ3 were inconclusive against a well-tuned
@@ -141,6 +141,18 @@ It has no pass mark, but the launch question to the author must show it. If the 
 least two of the three load patterns, the recommendation will be not to run the test. Even after a go, support is
 uncertain.
 
+**Outcome (27 Dec 2026): go. The split rule runs in the test.** All 672 runs finished, none failed
+([results](../validation/research/adaptivity-rule/)). Split rule minus old settings, 20 plants, thousand USD a year,
+95 % t interval:
+
+| | `constant` | `dust_season` | Mean of both |
+|---|---|---|---|
+| Nominal conditions | +3.0 (+0.8 to +5.2) | +5.0 (+2.5 to +7.5) | **+4.0 (+2.0 to +6.0)** |
+| Drawn conditions | +8.2 (+2.7 to +13.8) | +9.1 (−0.4 to +18.6), unclear | **+8.7 (+1.5 to +15.8)** |
+
+The four cycling plants were unchanged, in both conditions. The forecast from these runs is under
+[What to expect](#what-to-expect).
+
 ## Seeds
 
 | Set | Seeds | Use |
@@ -229,20 +241,31 @@ deterministic weather, no estimator, its own copy of the new wash rule. Directio
 | Hindsight calendar | −2 ± 2 | −9 ± 4 | −3 ± 5 |
 | Tuned calendar, nominal conditions | +4 ± 2 | +1 ± 3 | +1 ± 1 |
 
-**This forecast assumed the new wash rule, which did not pass, so it does not apply.** The robust calendar comes out the
-same as A here. For the old rule, rough estimates of twin minus **calendar B**, drawn conditions, thousand USD a year:
+This assumed the whole-cycle rule in all three patterns; the split rule keeps the old one on `daily_cycle`.
 
-| | `constant` | `dust_season` | `daily_cycle` |
+**Forecast from the last round (27 Dec 2026).** Full simulator on both sides, split rule, seeds 411 to 430, drawn
+conditions, calendars A and B fixed beforehand:
+
+| Against | `constant` | `dust_season` | `daily_cycle` |
 |---|---|---|---|
-| Full twin, seeds 401 to 410, against modelled calendars | −0 ± 16 | −9 ± 17 | +0 ± 9 |
-| Table model without the estimator, seeds 301 to 330 | +9 ± 10 | +4 ± 11 | +11 ± 5 |
+| A, nominal calendar | +21 ± 17 | +22 ± 21 | +17 ± 15 |
+| **B, updated calendar** | **+14 ± 12** | **+12 ± 15** | **+12 ± 12** |
+| B, without the plant with the largest gain (427) | +9 ± 8 | +7 ± 10 | +8 ± 8 |
+| B, plants won | 14 of 20 | 9 of 20 | 13 of 20 |
+| Best of the eight calendars for each plant, in hindsight | −3 ± 3 | −7 ± 5 | −2 ± 6 |
 
-The calendars come from a table of the turbine model, not the full simulator; in the first row they are shifted by the
-average error found on the first run's tuning calendars. With the old rule, support against B is uncertain.
+The mean over B is positive in all three patterns, so the recommendation is to run the test. Three cautions:
+
+* **A few plants carry the mean.** The median gain over B is +4, −1 and +5. Plant 427 alone gains 92k to 114k.
+  "More on average" is what the claim says, and all that it could say.
+* A and B were picked with the reduced model. The test picks them from the tuning runs, and a better pick would lower
+  the gain. On these 20 plants, A was also the best of the eight fixed intervals in every pattern.
+* Resampling these 20 plants, with their mean uncertain, gives about a 9 in 10 chance of a positive result against B
+  with 60 plants. That assumes the test plants and calendars behave like these. It is a guide, not a promise.
 
 The gain comes from finding roughly the right interval without being
-told; against a calendar that already has it, the twin gains little or loses. The spread against B was 15k to 24k USD, so 60 plants
-give a half-width of about 4k to 6k. The full twin will do worse than this model if its estimates are noisier.
+told; against a calendar that already has it, the twin gains little or loses. The spread against B was 15k to 24k USD in
+the reduced model and 25k to 32k with the full twin, so 60 plants give a half-width of about 6k to 8k.
 
 ## How it runs
 
@@ -268,7 +291,7 @@ holds 20, so about 190 minutes against a limit of 350.
 
 ## Before the run
 
-1. The development check above, and its go or no-go. Done: no go. Then the last round.
+1. The development check above, and its go or no-go. Done: no go. Then the last round: go.
 2. A review of the workflows and the report. Done.
 3. The author's go-ahead. Then the settings and ranges are frozen in a commit, the tuning runs, its calendars are
    committed, and the test runs once.
