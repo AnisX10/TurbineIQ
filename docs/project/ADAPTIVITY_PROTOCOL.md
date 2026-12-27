@@ -1,9 +1,9 @@
-# Protocol draft: a twin on plants its calendar was not tuned for
+# Protocol: a twin on plants its calendar was not tuned for
 
-**Status (27 Dec 2026): draft, reviewed. The new wash rule did not pass its first check; a narrower rule passed the
+**Status (27 Dec 2026): frozen, on the author's go-ahead for the tuning and one test run. The new wash rule did not pass its first check; a narrower rule passed the
 [last round](#the-last-round) and goes to the test. No test seed (3001 to 3060) and none of 1101 to 1130 has been
 run in the simulator. Seeds 1001 to 1010 were used to tune the first run's calendars and are rerun here with new
-intervals and wash hours. The run needs the author's go-ahead.** The first test run stays in the thesis whatever
+intervals and wash hours.** The first test run stays in the thesis whatever
 happens here ([results](../validation/research/RESULTS.md)): RQ2 and RQ3 were inconclusive against a well-tuned
 calendar, with a clear loss in one case (unconstrained daily cycling, −4.1k USD a year, −7.3k to −1.0k).
 
@@ -293,7 +293,7 @@ holds 20, so about 190 minutes against a limit of 350.
 
 1. The development check above, and its go or no-go. Done: no go. Then the last round: go.
 2. A review of the workflows and the report. Done.
-3. The author's go-ahead. Then the settings and ranges are frozen in a commit, the tuning runs, its calendars are
+3. The author's go-ahead. Given on 27 Dec 2026, for both the tuning and the test. Then the settings and ranges are frozen in a commit, the tuning runs, its calendars are
    committed, and the test runs once.
 
 ## Limits
