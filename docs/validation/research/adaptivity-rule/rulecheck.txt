@@ -1,0 +1,8 @@
+nominal constant: new minus old +2,972 USD a year, 95 % [750.0, 5194.0], bootstrap [1187.0, 5275.0], above, won 17/20
+nominal dust_season: new minus old +5,013 USD a year, 95 % [2537.0, 7489.0], bootstrap [2729.0, 7222.0], above, won 16/20
+nominal mean of both: new minus old +3,993 USD a year, 95 % [1953.0, 6032.0], bootstrap [2243.0, 5957.0], above, won 16/20
+drawn constant: new minus old +8,215 USD a year, 95 % [2659.0, 13771.0], bootstrap [3150.0, 13354.0], above, won 15/20
+drawn dust_season: new minus old +9,087 USD a year, 95 % [-376.0, 18550.0], bootstrap [724.0, 18068.0], unclear, won 11/20
+drawn mean of both: new minus old +8,651 USD a year, 95 % [1498.0, 15804.0], bootstrap [2222.0, 15404.0], above, won 14/20
+cycling plants unchanged: True
+GO: use the split rule
