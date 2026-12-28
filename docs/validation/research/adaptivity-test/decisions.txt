@@ -1,0 +1,25 @@
+Supported. Averaged over the assumed ranges; the size of the gain depends on them and is not an estimate for a real plant.
+Against A: positive. Against B: positive. Wash rule: new.
+Load patterns below zero: none.
+
+Twin minus calendar, USD a year: mean, 95 % t interval, 95 % bootstrap interval, against zero, plants won
+B updated calendar
+  constant       +10,886  [5315.0, 16457.0]  [5823.0, 16601.0]  above  35/60
+  dust_season     +9,985  [3676.0, 16293.0]  [4064.0, 16386.0]  above  38/60
+  daily_cycle     +7,534  [2355.0, 12714.0]  [2568.0, 12827.0]  above  36/60
+A nominal calendar
+  constant       +21,278  [12778.0, 29779.0]  [13214.0, 29890.0]  above  40/60
+  dust_season    +20,348  [10117.0, 30579.0]  [10683.0, 30826.0]  above  31/60
+  daily_cycle    +18,126  [10803.0, 25449.0]  [11169.0, 25575.0]  above  41/60
+robust calendar
+  constant       +21,278  [12778.0, 29779.0]  [13214.0, 29890.0]  above  40/60
+  dust_season    +20,348  [10117.0, 30579.0]  [10683.0, 30826.0]  above  31/60
+  daily_cycle    +14,271  [7211.0, 21330.0]  [7744.0, 21422.0]  above  42/60
+hindsight calendar
+  constant        -5,598  [-7639.0, -3556.0]  [-7740.0, -3767.0]  below  8/60
+  dust_season     -9,693  [-12553.0, -6833.0]  [-12545.0, -7017.0]  below  11/60
+  daily_cycle     -4,351  [-7985.0, -717.0]  [-7820.0, -707.0]  below  12/60
+nominal conditions, tuned calendar (secondary)
+  constant        +1,270  [-780.0, 3320.0]  [-425.0, 3515.0]  unclear  23/60
+  dust_season       -448  [-2968.0, 2071.0]  [-2673.0, 2127.0]  unclear  25/60
+  daily_cycle     +1,134  [-1462.0, 3731.0]  [-1293.0, 3745.0]  unclear  35/60
