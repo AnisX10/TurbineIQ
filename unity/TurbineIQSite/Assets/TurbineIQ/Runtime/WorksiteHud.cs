@@ -119,6 +119,24 @@ namespace TurbineIQ
             if (Typing) (root.panel.focusController.focusedElement as VisualElement)?.Blur();
         }
 
+        /// <summary>
+        /// Unity also reads W, A, S, D and the arrow keys as "go to the next control", so the first step after a click on
+        /// the site put the keyboard back in a name field. Here they only move the camera or the operator. Tab still goes
+        /// from control to control, and the settings window keeps its arrow keys.
+        /// </summary>
+        void KeepMoveKeys(NavigationMoveEvent e)
+        {
+            bool moveKey = e.direction == NavigationMoveEvent.Direction.Left || e.direction == NavigationMoveEvent.Direction.Right
+                || e.direction == NavigationMoveEvent.Direction.Up || e.direction == NavigationMoveEvent.Direction.Down;
+            if (!moveKey || SettingsOpen) return;
+            e.StopPropagation();
+#if UNITY_2023_2_OR_NEWER
+            root?.panel?.focusController.IgnoreEvent(e);
+#else
+            e.PreventDefault();
+#endif
+        }
+
         void Start() => EnsureBuilt();
 
         /// <summary>Builds the HUD once the UIDocument's root exists. Safe to call more than once.</summary>
@@ -158,6 +176,8 @@ namespace TurbineIQ
 
             root = Box(shell, "hud-root");
             root.pickingMode = PickingMode.Ignore;
+            // On the panel's own root: with nothing focused, Unity sends these events there and not to the document.
+            (shell.panel?.visualTree ?? shell).RegisterCallback<NavigationMoveEvent>(KeepMoveKeys, TrickleDown.TrickleDown);
 
             labels = Box(root, "labels");
             labels.pickingMode = PickingMode.Ignore;
