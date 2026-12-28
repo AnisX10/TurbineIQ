@@ -1,11 +1,11 @@
 # Protocol: a twin on plants its calendar was not tuned for
 
-**Status (27 Dec 2026): frozen, on the author's go-ahead for the tuning and one test run. The new wash rule did not pass its first check; a narrower rule passed the
-[last round](#the-last-round) and goes to the test. No test seed (3001 to 3060) and none of 1101 to 1130 has been
-run in the simulator. Seeds 1001 to 1010 were used to tune the first run's calendars and are rerun here with new
-intervals and wash hours.** The first test run stays in the thesis whatever
-happens here ([results](../validation/research/RESULTS.md)): RQ2 and RQ3 were inconclusive against a well-tuned
-calendar, with a clear loss in one case (unconstrained daily cycling, −4.1k USD a year, −7.3k to −1.0k).
+**Status (28 Dec 2026): done. The test ran once, and the claim is [supported](../validation/research/ADAPTIVITY_RESULTS.md).**
+The protocol was frozen on 27 Dec 2026, before the tuning and the test, on the author's go-ahead. Only this status and
+the tuning result were added since. The new wash rule did not pass its first check; a narrower rule passed the
+[last round](#the-last-round) and went to the test. Seeds 1001 to 1010 had also tuned the first run's calendars. The first
+test run stays in the thesis ([results](../validation/research/RESULTS.md)): RQ2 and RQ3 were inconclusive against a
+well-tuned calendar, with a clear loss in one case (unconstrained daily cycling, −4.1k USD a year, −7.3k to −1.0k).
 
 ## The claim under test
 
