@@ -14,7 +14,8 @@ Averaged over the assumed ranges; the size of the gain depends on them and is no
 
 **The first result stands beside it.** Where the calendar is tuned for the very conditions the plant has, the twin shows
 no clear advantage here. In the [first run](RESULTS.md) it showed none either, and in one case it was clearly worse: daily
-cycling without crew or grid limits, −4.1k USD a year (−7.3k to −1.0k), with the wash rule used then. Do not shorten the verdict to "the twin beats calendars" or
+cycling without crew or grid limits, −4.1k USD a year (−7.3k to −1.0k), on other
+plants and against a 60-day calendar instead of 75. The twin still uses the same wash rule when the unit cycles. Do not shorten the verdict to "the twin beats calendars" or
 "adapts when conditions change": conditions differ between plants, and nothing changes during a run.
 
 ## The decisive comparison: calendar B, updated for the plant's prices
@@ -106,4 +107,4 @@ The plants where the twin loses are listed in [decisions.json](adaptivity-test/d
 The report was rerun from the committed runs with an identical result. A separate script, without the report's code,
 rebuilt every score from energy, fuel and jobs (within 1 USD), picked calendars A and B again (the same for all 60 plants in
 all patterns), and got the same means, t intervals and win counts. Its bootstrap, with other random numbers, agrees
-to within 0.4k. A second reviewer repeated this with a script of their own, with the same result.
+to within 0.4k.
