@@ -1,6 +1,8 @@
 # Protocol: a twin on plants its calendar was not tuned for
 
 **Status (28 Dec 2026): done. The test ran once, and the claim is [supported](../validation/research/ADAPTIVITY_RESULTS.md).**
+Averaged over the assumed ranges; the size of the gain depends on them
+and is not an estimate for a real plant.
 The protocol was frozen on 27 Dec 2026, before the tuning and the test, on the author's go-ahead. Only this status and
 the tuning result were added since. The new wash rule did not pass its first check; a narrower rule passed the
 [last round](#the-last-round) and went to the test. Seeds 1001 to 1010 had also tuned the first run's calendars. The first

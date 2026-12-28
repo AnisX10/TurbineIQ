@@ -13,7 +13,8 @@ environment](adaptivity-test/).
 Averaged over the assumed ranges; the size of the gain depends on them and is not an estimate for a real plant.
 
 **The first result stands beside it.** Where the calendar is tuned for the very conditions the plant has, the twin shows
-no clear advantage, here as in the [first run](RESULTS.md). Do not shorten the verdict to "the twin beats calendars" or
+no clear advantage here. In the [first run](RESULTS.md) it showed none either, and in one case it was clearly worse: daily
+cycling without crew or grid limits, −4.1k USD a year (−7.3k to −1.0k), with the wash rule used then. Do not shorten the verdict to "the twin beats calendars" or
 "adapts when conditions change": conditions differ between plants, and nothing changes during a run.
 
 ## The decisive comparison: calendar B, updated for the plant's prices
@@ -30,8 +31,10 @@ No load pattern is below zero. The gain is **small: about 0.13 % of the margin.*
 22 to 25 of the 60 plants, depending on the pattern: it wins in all three on 21 plants and loses in all three on 9. The
 largest single gain is +106k and the largest loss −36k.
 
-A few plants do not decide the sign (checked after the run, not part of the decision). Without the six best plants of each
-pattern the means are +5.6, +3.9 and +2.6.
+**A few plants carry much of it** (checked after the run, not part of the decision). The six best plants of each pattern
+give 54, 64 and 70 % of the total gain. Without them the means stay positive, but only steady load is still clearly above
+zero: +5.6 (+1.9 to +9.3), +3.9 (−0.6 to +8.5) and +2.6 (−1.1 to +6.2). Leaving out the best alone is a harsh check; cutting
+10 % of the plants at both ends leaves +7.9, +7.3 and +5.5.
 
 ## Calendar A, never updated (not to be quoted alone)
 
@@ -45,14 +48,14 @@ Part of this gain is only knowing the prices, which calendar B knows too.
 
 ## Nominal conditions, tuned calendar (secondary)
 
-The comparison the first run could not decide, on the same 60 plants without the drawn conditions. The protocol promises
-it in the abstract and the conclusion:
+The first run's comparison again: inconclusive there overall, with the clear loss named above. Here it is on the same 60
+plants without the drawn conditions. The protocol promises it in the abstract and the conclusion:
 
-| Load pattern | Mean | 95 % t interval | 95 % bootstrap | Against zero | Plants won |
-|---|---|---|---|---|---|
-| `constant` | +1.3 | −0.8 to +3.3 | −0.4 to +3.5 | unclear | 23 of 60 |
-| `dust_season` | −0.4 | −3.0 to +2.1 | −2.7 to +2.1 | unclear | 25 of 60 |
-| `daily_cycle` | +1.1 | −1.5 to +3.7 | −1.3 to +3.7 | unclear | 35 of 60 |
+| Load pattern | Mean | 95 % t interval | 95 % bootstrap | Against zero | Median | Plants won |
+|---|---|---|---|---|---|---|
+| `constant` | +1.3 | −0.8 to +3.3 | −0.4 to +3.5 | unclear | −0.5 | 23 of 60 |
+| `dust_season` | −0.4 | −3.0 to +2.1 | −2.7 to +2.1 | unclear | −0.5 | 25 of 60 |
+| `daily_cycle` | +1.1 | −1.5 to +3.7 | −1.3 to +3.7 | unclear | +0.5 | 35 of 60 |
 
 ## Other calendars (no pass mark)
 
@@ -64,18 +67,26 @@ it in the abstract and the conclusion:
 The robust calendar is the same as A in the first two patterns (40 days). The hindsight calendar is not available to
 anyone in advance. It shows what the twin still leaves on the table.
 
-## Where the gain over B comes from (no pass mark)
+## Gain over B by plant group (no pass mark)
 
-Small groups, not corrected for looking at several. Differences between the groups were not tested.
+Mean with the 95 % t interval, thousand USD a year. "Unclear" means that the t and bootstrap intervals are not both above
+zero.
 
 | Plants | `constant` | `dust_season` | `daily_cycle` |
 |---|---|---|---|
-| Good washes (30) | +10.9 above | +8.8 above | +9.9 above |
-| Poor washes (30) | +10.8 above | +11.2 above | +5.1 unclear |
-| Gas cheaper (31) | +8.3 above | +8.9 unclear | +10.6 above |
-| Gas dearer (29) | +13.7 above | +11.2 above | +4.2 unclear |
-| Slow fouling (24) | +14.4 above | +13.1 above | +1.6 unclear |
-| Fast fouling (36) | +8.5 above | +7.9 unclear | +11.5 above |
+| Good washes, 8 to 25 % of the fouling left (30) | +10.9 (+2.2 to +19.6) | +8.8 (+1.5 to +16.1) | +9.9 (+4.4 to +15.4) |
+| Poor washes, 30 to 50 % left (30) | +10.8 (+3.3 to +18.3) | +11.2 (+0.4 to +21.9) | +5.1 (−3.9 to +14.2), unclear |
+| Gas below 4.8 USD/GJ (31) | +8.3 (+0.9 to +15.7) | +8.9 (−0.1 to +17.8), unclear | +10.6 (+4.0 to +17.3) |
+| Gas above 4.8 USD/GJ (29) | +13.7 (+5.0 to +22.4) | +11.2 (+1.7 to +20.6) | +4.2 (−4.0 to +12.5), unclear |
+| Fouling slower than nominal (24) | +14.4 (+4.1 to +24.8) | +13.1 (+3.2 to +23.0) | +1.6 (−5.3 to +8.4), unclear |
+| Fouling faster than nominal (36) | +8.5 (+2.0 to +15.1) | +7.9 (−0.6 to +16.4), unclear | +11.5 (+4.2 to +18.8) |
+
+All 60 plants pay more for gas than the nominal 2.85 USD/GJ (3.0 to 7.8).
+
+**This does not show where the gain comes from.** Comparing the two halves of each pair, eight of the nine differences are
+unclear. The ninth, slow against fast fouling in `daily_cycle` (−9.9, −19.7 to −0.2), is borderline, which means little
+after nine looks. The weakest result is poor washes in `daily_cycle`: the twin wins on 13 of 30 plants, with a median of
+−2.5.
 
 The plants where the twin loses are listed in [decisions.json](adaptivity-test/decisions.json).
 
@@ -95,4 +106,4 @@ The plants where the twin loses are listed in [decisions.json](adaptivity-test/d
 The report was rerun from the committed runs with an identical result. A separate script, without the report's code,
 rebuilt every score from energy, fuel and jobs (within 1 USD), picked calendars A and B again (the same for all 60 plants in
 all patterns), and got the same means, t intervals and win counts. Its bootstrap, with other random numbers, agrees
-to within 0.4k.
+to within 0.4k. A second reviewer repeated this with a script of their own, with the same result.

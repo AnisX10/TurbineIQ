@@ -15,9 +15,11 @@ grid and the maintenance crew limit when a wash can happen.
 
 **After the test run (26 Dec 2026), the second half does not hold as written.** The twin beat a 30-day calendar
 under steady load and daily cycling, but not a well-tuned one ([results](../validation/research/RESULTS.md)). A second
-run tested a different claim, chosen on 26 Dec 2026: the twin adapts when conditions differ from those the calendar was
-tuned for ([protocol](ADAPTIVITY_PROTOCOL.md)). **It is supported** ([results](../validation/research/ADAPTIVITY_RESULTS.md)):
-+7.5k to +10.9k USD a year on average over a calendar updated for prices, in simulation. The result above stays reported beside it.
+run tested a different claim, chosen on 26 Dec 2026: when a plant's fouling, wash recovery and prices differ from those
+its wash calendar was tuned for, the twin earns more on average than that calendar, and more than the same calendar
+updated for the actual prices, without being retuned ([protocol](ADAPTIVITY_PROTOCOL.md)). **Supported**, for simulated
+plants ([results](../validation/research/ADAPTIVITY_RESULTS.md)): +7.5k to +10.9k USD a year over the updated calendar.
+Averaged over the assumed ranges; the size of the gain depends on them and is not an estimate for a real plant. The result above stays reported beside it.
 
 ## Research questions
 
