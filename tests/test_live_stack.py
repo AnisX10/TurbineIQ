@@ -46,6 +46,7 @@ class Stack:
         env = {
             **os.environ,
             "PYTHONPATH": str(Path(__file__).parents[1] / "src"),
+            "PYTHONUNBUFFERED": "1",  # the logs are read while the processes run
             "TURBINEIQ_LIVE": "1",
             "TURBINEIQ_ASSET_ID": self.asset,
             "TURBINEIQ_WORK_ORDER_DIR": str(self.folder / "orders"),
