@@ -43,7 +43,7 @@ from turbineiq.engineering.offdesign import Ge6b03OffDesign, HealthState
 from turbineiq.plant.bus import validate_telemetry
 from turbineiq.plant.sensors import TAGS
 
-from .baseline import BaselineModel, fit_baseline
+from .baseline import BaselineModel, fit_baseline, regressor_row
 
 HEALTH_PARAMETERS = (
     "compressor_flow_delta",
@@ -79,6 +79,10 @@ class EstimatorConfig:
     # Parity test: window length (updates) and alarm threshold (in sigma).
     parity_window: int = 48
     parity_threshold: float = 5.0
+    # Count the error of the fitted baseline in the parity test. Without it a healthy plant can
+    # raise a sensor alarm, above all in a season the baseline has not seen. The live service
+    # turns it on; it is off by default because the gates were run without it.
+    parity_counts_baseline_error: bool = False
     # A suspect is named only if its fit is this much better than the next.
     isolation_ratio: float = 0.5
     # Finite-difference steps for input sensitivity, in each tag's unit.
@@ -174,7 +178,10 @@ class HealthEstimator:
         self._last_prediction: dict[str, float] = {}
         self._input_gain: np.ndarray | None = None
         self._excluded: set[str] = set()
-        self._window: deque[tuple[float, np.ndarray]] = deque(maxlen=self.config.parity_window)
+        # Parity residual, its signature per sensor and the baseline's regressors, per update.
+        self._window: deque[tuple[float, np.ndarray, np.ndarray]] = deque(
+            maxlen=self.config.parity_window
+        )
         self.restart()
         self.baseline = baseline
         self._baseline_target = 0
@@ -278,7 +285,7 @@ class HealthEstimator:
         )
 
         innovation = dict(zip(MEASURED_TAGS, map(float, self.ukf.y), strict=True))
-        statistic = self._parity_test(R, p_prior)
+        statistic = self._parity_test(R, p_prior, inputs)
         return self._estimate(time, UPDATED, innovation, statistic)
 
     # -- filter internals -------------------------------------------------------
@@ -369,7 +376,9 @@ class HealthEstimator:
         scale = self._last_prediction.get(tag, _NOMINAL[tag])
         return (spec.noise_std * scale) ** 2
 
-    def _parity_test(self, R: np.ndarray, p_prior: np.ndarray) -> float | None:
+    def _parity_test(
+        self, R: np.ndarray, p_prior: np.ndarray, inputs: dict[str, float]
+    ) -> float | None:
         if self._excluded:
             return None
         # Statistical linearisation of the measurement model from the sigma points.
@@ -388,17 +397,27 @@ class HealthEstimator:
         self._parity_vector = parity
         residual = float(parity @ W @ self.ukf.y)  # ~ N(0, 1) without a sensor fault
         signature = parity @ W  # residual per unit bias of each sensor
-        self._window.append((residual, signature))
+        self._window.append((residual, signature, regressor_row(inputs)))
         if len(self._window) < self._window.maxlen:
             return None
 
-        residuals = np.array([r for r, _ in self._window])
-        statistic = float(residuals.sum() / math.sqrt(len(residuals)))
+        statistic = self._window_statistic()
         if abs(statistic) > self.config.parity_threshold:
-            self.alarm = self._isolate(residuals, np.array([s for _, s in self._window]), statistic)
+            residuals = np.array([r for r, _, _ in self._window])
+            signatures = np.array([s for _, s, _ in self._window])
+            self.alarm = self._isolate(residuals, signatures, statistic)
             if self.alarm.suspect is not None:
                 self.exclude_sensor(self.alarm.suspect)
         return statistic
+
+    def _window_statistic(self) -> float:
+        """Sum of the parity residuals in the window, in standard deviations of that sum."""
+
+        total = sum(residual for residual, _, _ in self._window)
+        variance = float(len(self._window))  # each residual is about N(0, 1)
+        if self.config.parity_counts_baseline_error and self.baseline is not None:
+            variance += self.baseline.fit_variance(np.array([row for _, _, row in self._window]))
+        return float(total / math.sqrt(variance))
 
     def _isolate(
         self, residuals: np.ndarray, signatures: np.ndarray, statistic: float

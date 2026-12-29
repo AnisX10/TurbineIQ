@@ -1,5 +1,5 @@
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pytest
@@ -8,6 +8,7 @@ from turbineiq.plant.bus import ContractError
 from turbineiq.plant.degradation import DegradationState
 from turbineiq.plant.sensors import SensorModel
 from turbineiq.plant.simulator import PlantSimulator
+from turbineiq.twin.baseline import fit_baseline, regressor_row
 from turbineiq.twin.estimator import (
     HEALTH_PARAMETERS,
     MEASURED_TAGS,
@@ -74,6 +75,28 @@ def test_estimator_recovers_hidden_degradation_from_telemetry(plant_model, twin_
     # Uncertainty shrinks from the 2 % prior.
     assert all(std < 0.005 for std in estimate.std.values())
     assert estimate.alarm is None
+
+
+def test_the_error_of_a_short_baseline_is_not_taken_for_a_sensor_fault(twin_model) -> None:
+    """Steady residuals of 0.9 standard deviations: a sensor fault after a perfect baseline, but
+    no surprise in a warm spell after one fitted on eight cold samples."""
+
+    def row(ctim: float) -> dict[str, float]:
+        return {"CTIM": ctim, "DWATT": 40.0, "IGV": 0.0}
+
+    times = [datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(hours=i) for i in range(8)]
+    cold = [row(5.0 + i) for i in range(8)]
+    baseline = fit_baseline(MEASURED_TAGS, cold, [np.zeros(4)] * 8, times)
+
+    def statistic(**config) -> float:
+        estimator = HealthEstimator(offdesign=twin_model, config=EstimatorConfig(**config))
+        estimator.baseline = baseline
+        for _ in range(estimator.config.parity_window):
+            estimator._window.append((0.9, np.zeros(4), regressor_row(row(30.0))))
+        return estimator._window_statistic()
+
+    assert statistic() == pytest.approx(0.9 * 48**0.5)  # 6.2, over the limit of 5
+    assert 0 < statistic(parity_counts_baseline_error=True) < 1
 
 
 def test_parity_test_flags_sensor_drift_but_not_clean_data(plant_model, twin_model) -> None:

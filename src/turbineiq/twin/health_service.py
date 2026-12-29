@@ -35,7 +35,7 @@ from turbineiq.plant.simulator import ASSET_ID, FILTER_TRIP
 
 from .advisor import FILTER, WASH, Economics, LossModel, MaintenanceAdvisor, Recommendation
 from .baseline import BaselineModel
-from .estimator import UPDATED, HealthEstimate, HealthEstimator
+from .estimator import UPDATED, EstimatorConfig, HealthEstimate, HealthEstimator
 from .ingest import CONNECT_TIMEOUT_S, database_dsn
 from .recommendations import (
     decisions_topic,
@@ -339,7 +339,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("TESPyLogger").setLevel(logging.WARNING)
 
-    estimator = HealthEstimator()
+    estimator = HealthEstimator(config=EstimatorConfig(parity_counts_baseline_error=True))
     service = HealthService(
         estimator,
         args.asset,

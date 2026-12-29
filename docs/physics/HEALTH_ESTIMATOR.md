@@ -50,7 +50,9 @@ produce. The estimator projects each whitened innovation onto that direction:
 * without a sensor fault, the result is about N(0, 1);
 * a drifting sensor pushes it steadily one way.
 
-A windowed sum over 48 updates raises a sensor alarm when it passes 5σ.
+A windowed sum over 48 updates raises a sensor alarm when it passes 5σ. After a
+fitted baseline, σ also has to count the error of that fit (see
+[below](#baseline)).
 
 The estimator also tries to name the drifting sensor. It fits a constant bias
 on each sensor in turn, and names one only if its fit is at least twice as
@@ -100,12 +102,25 @@ Behaviour of `twin.health_service`:
   to cover the usual daily load and ambient range. Gate 4 uses hourly samples,
   so 48 is two days; the live simulator sends one every 15 minutes, so 48 is
   only 12 hours and `--baseline-samples 192` is needed for two days.
-* The parity test treats the baseline as exact, so the error of a short one
-  counts as a sensor fault. On a healthy plant, five simulated days at 15-minute
-  steps, the statistic peaked at 2.1, 3.2 and 4.2σ (seeds 12, 7 and 11) with 48
-  samples and at 2.3σ (seed 7) with 192. With 8 samples, seed 7 passed 5σ and
-  raised a false alarm. The alarm then stays until the service or the simulator
-  is restarted.
+* It counts the baseline's own fit error in the parity test
+  (`parity_counts_baseline_error`). That error is the same for every sample at
+  the same operating point, so it adds up over the window instead of averaging
+  out, and it grows in a season the baseline has not seen. Taken as exact, a
+  48-sample baseline from January raised a false alarm on a healthy simulated
+  plant on 23 March (seed 411; seed 412 had none by late May). In a Monte Carlo over
+  that plant's operating points, 64 % of such baselines raised one within seven
+  months, and 21 % of 192-sample ones. With the error counted, none of 3,000 did.
+* The price is a less sensitive check until the baseline covers the season. With
+  48 samples σ is 1.6 times larger in the first month and 6 times in July; with
+  192 it is 1.1 and 2.5 times. Right after a 48-sample baseline, an exhaust
+  temperature drift of 0.05 °C/h raised the alarm at 3.6 °C (seed 9). Prefer
+  `--baseline-samples 192`, and learn a new baseline after an overhaul.
+* A baseline file saved before 29 December 2026 has no fit error in it, so the
+  check behaves as before until `--rebaseline`.
+* The option is off by default, so gates 4 and 5 and both test runs keep the
+  settings they were run with. There the alarm changes no estimate and no
+  decision unless it names a sensor. It never came close to naming one in the
+  four healthy runs above (fit ratio 0.99 or more, against a limit of 0.5).
 * It saves the baseline to `data/generated/baseline/<asset>.json` and
   reuses it on later starts.
 * `--rebaseline` discards the saved baseline, for example after an overhaul.
