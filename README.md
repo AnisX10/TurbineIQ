@@ -48,7 +48,7 @@ advantage is that it explains *why* and extrapolates when the site's inlet syste
 |---|---|
 | **Gas-path physics** | Real-gas TESPy model of a 6B.03-class unit, calibrated to the public catalog rating, with off-design and load control. |
 | **Health estimation** | Unscented Kalman filter on compressor flow, compressor efficiency and turbine efficiency, with ±2σ uncertainty and sensor-drift detection. |
-| **Maintenance advice** | Prices each health loss in money per hour and recommends a wash or filter change when it pays. A named person approves or rejects it. |
+| **Maintenance advice** | Prices each health loss in money per hour and proposes a wash or filter change for a named person to approve or reject. |
 | **Live 3D worksite** | Unity URP model of the whole onshore site (filter house, package, generator, fuel gas skid, transformer, control room) bound to live tags. Walk in, open the enclosure, inspect each asset. |
 | **Web console** | React and Three.js: live tags, health trends, recommendations, worksite and turbine views. |
 | **Operator training** | Instructor station with scripted scenarios (sandstorm, drifting filter, price peaks). The debrief prices every trainee decision against the twin's own advice. |
@@ -138,8 +138,9 @@ Every push runs these in GitHub Actions. Validation gates and their results are 
   the twin earned slightly more on average than a calendar updated for prices (about 0.13 % of the margin). Averaged over
   the assumed ranges; the size of the gain depends on them and is not an estimate for a real plant. Against a calendar tuned
   for the plant's own conditions it showed no clear advantage
-  ([results](docs/validation/research/ADAPTIVITY_RESULTS.md), [first run](docs/validation/research/RESULTS.md)). These
-  tests used an improved wash rule that is off by default in the live twin.
+  ([results](docs/validation/research/ADAPTIVITY_RESULTS.md), [first run](docs/validation/research/RESULTS.md)). In the first
+  run it also clearly lost in one case, daily cycling without crew or grid limits. The second run used an improved wash
+  rule that is off by default in the live twin.
 * **Advisory only.** No DCS, SCADA or PLC write path exists. Commands reach the simulator only.
 * **Generic geometry.** The 3D site is a simplified onshore layout with class-level proportions from public photos,
   not a site or OEM drawing. "6B.03-class" refers to the public rating used for calibration. TurbineIQ is

@@ -105,7 +105,8 @@ Ingest writes the accepted command to `command_log` with its
 
 *These are development results from before the overdue rule below, which is now on by default, and on one-year runs
 whose calendars wash on day 360. The final comparisons are the [first](../validation/research/RESULTS.md) and
-[second](../validation/research/ADAPTIVITY_RESULTS.md) research test runs.*
+[second](../validation/research/ADAPTIVITY_RESULTS.md) research test runs.
+They also assume desert filter loading, about 3 mbar per 1,000 h, against 0.21 measured on the real unit.*
 
 Each run is one simulated year with telemetry every 4 h. Four seeds are run in each of three environments
 (all assumptions):
