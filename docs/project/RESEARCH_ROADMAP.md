@@ -314,6 +314,11 @@ worked example. There is no public operating data from that plant, so any such m
 - **The site climate is fitted, not replayed.** The Hassi R'Mel case uses smooth seasonal and daily cycles fitted to
   station reports, real monthly dust-day frequencies, and an assumed factor linking a dust day to faster fouling. Heat
   waves, single storms and humidity are not replayed hour by hour.
+- **The filter does not protect the compressor in the model.** Dust speeds up filter loading and fouling together, but a
+  fresh and a loaded filter let the same share through, so changing a filter never costs or saves compressor fouling. An
+  optional version was drafted (PRs 36 and 37) and left out: it nearly doubled the average fouling rate, made it three times
+  faster for good with the real unit's filter profile, and priced a filter change just before a wash at almost nothing although the new
+  filter keeps letting more dust through after the wash. Its filter efficiencies were assumed, with no data to check them.
 - **Grid and crew signals are synthetic.** Event timing and crew calendars are generated, not taken from an operator.
 - **The real unit is not a 6B.03.** UCI 551 is a larger machine without timestamps or a maintenance log; only scale
   factors and the site profile carry over.
