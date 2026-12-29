@@ -131,16 +131,16 @@ Two simulated weeks (336 hourly samples, daily cycle between base load and
   offline wash happens at hour 200.
 * Errors are in percentage points of each health delta. They are measured
   against the true health relative to its average over the baseline period.
-* Errors are scored after a 12 h settling period, and outside the 12 h
+* Errors are scored after a 24 h settling period, and outside the 12 h
   after the wash.
 * The band was set before the first run.
 
 | Scenario | Flow, max / RMS | Comp. eff., max / RMS | Turb. eff., max / RMS | Sensor alarm | Result |
 |---|---|---|---|---|---|
-| `degradation_wash` (band 0.3 / 0.3 / 0.2) | 0.22 / 0.15 | 0.26 / 0.17 | 0.03 / 0.01 | none (correct) | **pass** |
-| `ttxm_drift` (+0.05 K/h after baseline; pass if flagged before 5 K) | 0.61 / 0.32 | 0.20 / 0.08 | 0.50 / 0.28 | at 3.6 K, suspect unknown | **pass** |
-| `model_mismatch` (plant η_c 0.88, twin 0.86; same band) | 0.22 / 0.15 | 0.27 / 0.18 | 0.03 / 0.01 | none (correct) | **pass** |
-| `model_mismatch_no_baseline` (Phase 4 behaviour; not gated) | 0.52 / 0.41 | 2.60 / 2.45 | 0.79 / 0.77 | false alarm at hour 212 | reported |
+| `degradation_wash` (band 0.3 / 0.3 / 0.2) | 0.29 / 0.16 | 0.29 / 0.18 | 0.04 / 0.02 | none (correct) | **pass** |
+| `ttxm_drift` (+0.05 K/h after baseline; pass if flagged before 5 K) | 0.51 / 0.30 | 0.20 / 0.08 | 0.53 / 0.29 | at 3.6 K, suspect unknown | **pass** |
+| `model_mismatch` (plant η_c 0.88, twin 0.86; same band) | 0.29 / 0.16 | 0.30 / 0.19 | 0.04 / 0.02 | none (correct) | **pass**, just inside |
+| `model_mismatch_no_baseline` (Phase 4 behaviour; not gated) | 0.53 / 0.42 | 2.60 / 2.46 | 0.80 / 0.77 | false alarm at hour 213 | reported |
 
 What this shows:
 
@@ -152,10 +152,19 @@ What this shows:
   about 0.6 points until someone checks the instrument. The alarm tells the
   user that the estimate is not trustworthy.
 * Compressor efficiency is still the parameter closest to its band edge
-  (0.27 against 0.3).
+  (0.298 against 0.3), and compressor flow is close behind (0.286).
+* The numbers are from a rerun on 29 Dec 2026 with TESPy 0.12.4. The first
+  run gave slightly smaller errors (0.22 and 0.27).
 
 Reproduce with `python -m turbineiq.validation.gate4`. It takes about 10
 minutes, with the four scenarios running in parallel.
+
+### Ten plants
+
+Gate 4 uses one plant. Repeated on ten others, each with its own fouling and its own model errors, **6 of 10 stay inside
+the band**; the largest error is 0.43 points. The four failures fail with a matching model too, so model error is not the
+cause, and the twin tends to report too little fouling. Table and raw results:
+[`docs/validation/gate4-plants/`](../validation/gate4-plants/README.md).
 
 ## Solver robustness fix
 
@@ -176,9 +185,9 @@ seeds.
 
 ## Limits
 
-* **Model mismatch**: the gate tests one kind of mismatch (compressor
-  efficiency assumption). Real model error is broader, so the band
-  is still optimistic for a real unit.
+* **Model mismatch**: the gate tests one kind of mismatch and the ten-plant
+  check four, all inside the same equations. Real model error is broader, so
+  the band is still optimistic for a real unit.
 * Degradation rates and sensor noise are assumptions (see `PLANT_SIMULATOR.md`).
 * Steady-state model only. Samples taken during load ramps would need
   filtering or a transient model.

@@ -1,11 +1,10 @@
 name: Gate 4 on ten plants
 
 # The check described in src/turbineiq/validation/gate4_plants.py, one job per plant, plus the
-# original gate 4 (seed 41) to show that its numbers did not move. Runs when this file changes.
+# original gate 4 (seed 41) to show that its numbers did not move. Started by hand; the results
+# are the run's artifacts. The committed ones are in docs/validation/gate4-plants/.
 on:
-  push:
-    branches: [claude/project-thread-r1nmb1]
-    paths: [.github/workflows/gate4-plants.yml]
+  workflow_dispatch:
 
 permissions:
   contents: read
