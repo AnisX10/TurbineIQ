@@ -76,6 +76,7 @@ function RecommendationCard({ rec, name }: { rec: LiveRecommendation; name: stri
         <span className={`live-pill pill-${rec.status}`}>{rec.status}</span>
       </div>
       <p>{rec.justification}</p>
+      {rec.reason && <p className="live-hint">{rec.reason}</p>}
       {rec.status === 'open' && (
         <div className="live-rec-actions">
           <button type="button" className="live-button live-button-primary" disabled={busy || nameMissing} onClick={() => void decide(true)}>

@@ -22,6 +22,7 @@ from turbineiq.plant.bus import (
     telemetry_topic,
 )
 from turbineiq.plant.run import run
+from turbineiq.plant.simulator import FILTER_TRIP
 from turbineiq.twin.advisor import FILTER, WASH, Recommendation
 from turbineiq.twin.estimator import (
     HEALTH_PARAMETERS,
@@ -29,7 +30,14 @@ from turbineiq.twin.estimator import (
     UPDATED,
     HealthEstimate,
 )
-from turbineiq.twin.health_service import EXPIRED, HealthRunner, HealthService, health_topic
+from turbineiq.twin.health_service import (
+    ALREADY_DONE,
+    EARLIER_RUN,
+    EXPIRED,
+    HealthRunner,
+    HealthService,
+    health_topic,
+)
 from turbineiq.twin.ingest import Ingestor
 from turbineiq.twin.recommendations import decisions_topic, recommendations_topic
 from turbineiq.twin.store import Store, StoreError
@@ -101,8 +109,13 @@ class _Connection:
             raise ConnectionError("the database is starting up")
         self.statements.append((sql, params))
         if sql.startswith("UPDATE recommendation SET status = 'expired'"):
-            after = params[1]
-            gone = [r for r in self.open_rows if after is None or r[1] > after]
+            _asset, after, _after, kind, _kind, until = params
+            gone = [
+                r
+                for r in self.open_rows
+                if (after is None or r[1] > after)
+                and (kind is None or (r[2] == kind and r[1] <= until))
+            ]
             self.open_rows = [r for r in self.open_rows if r not in gone]
             self._result = [(r[0], r[2]) for r in gone]
         elif sql.startswith("INSERT INTO recommendation"):
@@ -252,7 +265,7 @@ def test_health_service_survives_a_simulator_restart_and_expires_its_advice(make
     _feed(runner, _message(0.25, 1))
     assert runner.service.estimator.restarts == 1
     assert _on(sent, decisions_topic(ASSET)) == [
-        {"id": 50, "kind": WASH, "approved": False, "status": EXPIRED}
+        {"id": 50, "kind": WASH, "approved": False, "status": EXPIRED, "reason": EARLIER_RUN}
     ]
     # The new run gets its own recommendation, and only one.
     _feed(runner, _message(0.5, 2))
@@ -284,6 +297,59 @@ def test_new_runs_own_advice_is_not_expired_when_the_database_answers_late(
     assert len(_on(sent, recommendations_topic(ASSET))) == 2
     ((_id, created, kind, _text),) = connection.open_rows
     assert (kind, created) == (WASH, datetime.fromisoformat(_message(0.5, 2)["time"]))
+
+
+def _ack(runner, command: str, hours: float, request_id="op-1", accepted=True) -> None:
+    ack = {
+        "accepted": accepted,
+        "command": {"command": command, "request_id": request_id},
+        "time": _message(hours, 1)["time"],
+    }
+    runner.handle(ack_topic(ASSET), _json(ack))
+
+
+def test_a_wash_on_a_persons_own_call_closes_the_advice_for_it(make_runner) -> None:
+    connection = _Connection()
+    runner, sent = make_runner(connection)
+    _feed(runner, _message(100, 400))
+    filter_advice = (9, START + timedelta(hours=99), FILTER, "the filter is dirty")
+    connection.open_rows.append(filter_advice)
+
+    _ack(runner, WASH, 100, accepted=False)  # refused by the plant: nothing was done
+    assert len(connection.open_rows) == 2 and _on(sent, decisions_topic(ASSET)) == []
+
+    _ack(runner, WASH, 100)
+    assert connection.open_rows == [filter_advice]
+    assert _on(sent, decisions_topic(ASSET)) == [
+        {"id": 50, "kind": WASH, "approved": False, "status": EXPIRED, "reason": ALREADY_DONE}
+    ]
+    _feed(runner, _message(110, 440))  # the advisor is free to ask for the next one
+    assert len(_on(sent, recommendations_topic(ASSET))) == 2
+
+
+def test_advice_is_closed_later_when_the_database_is_away_during_the_wash(make_runner) -> None:
+    connection = _Connection()
+    runner, sent = make_runner(connection)
+    _feed(runner, _message(100, 400))
+    connection.refuse_next = "UPDATE recommendation"
+    _ack(runner, WASH, 100)
+    assert len(connection.open_rows) == 1 and _on(sent, decisions_topic(ASSET)) == []
+
+    _feed(runner, _message(110, 440))  # raises the next one, which stays open
+    assert [d["id"] for d in _on(sent, decisions_topic(ASSET))] == [50]
+    ((_id, created, kind, _text),) = connection.open_rows
+    assert (kind, created) == (WASH, datetime.fromisoformat(_message(110, 440)["time"]))
+
+
+def test_a_filter_trip_closes_the_advice_to_change_the_filter(make_runner) -> None:
+    waiting = (7, START + timedelta(hours=5), FILTER, "the filter is dirty")
+    connection = _Connection([waiting])
+    runner, sent = make_runner(connection)
+    _feed(runner, _message(10, 40))
+    assert waiting in connection.open_rows
+    _feed(runner, {**_message(11, 44), "status": FILTER_TRIP})
+    assert waiting not in connection.open_rows
+    assert [d["id"] for d in _on(sent, decisions_topic(ASSET))] == [7]
 
 
 def test_restarted_health_service_holds_what_is_already_waiting(make_runner) -> None:
@@ -416,8 +482,11 @@ def test_live_state_starts_clean_when_the_simulator_is_restarted() -> None:
     state.on_health(_json({"time": _message(1, 1)["time"], "mean": {}}))
     assert len(state.snapshot()["health"]) == 1
 
-    state.on_decision(_json({"id": 4, "kind": WASH, "approved": False, "status": EXPIRED}))
-    assert state.snapshot()["recommendations"][0]["status"] == "expired"
+    gone = {"id": 4, "kind": WASH, "approved": False, "status": EXPIRED, "reason": EARLIER_RUN}
+    state.on_decision(_json(gone))
+    (rec,) = state.snapshot()["recommendations"]
+    assert (rec["status"], rec["reason"]) == ("expired", EARLIER_RUN)
+    assert seen[-1] == ("decision", {"id": 4, "status": "expired", "reason": EARLIER_RUN})
 
 
 def test_pages_are_told_when_the_bus_goes_down() -> None:

@@ -63,7 +63,7 @@ export function reduceLive(state: LiveState, action: LiveAction): LiveState {
         ...state,
         snapshot: {
           ...snap,
-          recommendations: snap.recommendations.map((rec) => (rec.id === event.data.id ? { ...rec, status: event.data.status } : rec)),
+          recommendations: snap.recommendations.map((rec) => (rec.id === event.data.id ? { ...rec, ...event.data } : rec)),
         },
       }
     case 'ack':

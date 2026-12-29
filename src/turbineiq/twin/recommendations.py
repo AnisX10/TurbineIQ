@@ -64,19 +64,29 @@ def list_open(connection, asset_id: str) -> list[tuple]:
         return list(cursor.fetchall())
 
 
-def expire_open(connection, asset_id: str, after: datetime | None = None) -> list[tuple[int, str]]:
+def expire_open(
+    connection,
+    asset_id: str,
+    after: datetime | None = None,
+    done: tuple[str, datetime] | None = None,
+) -> list[tuple[int, str]]:
     """Close open recommendations that no longer apply. Returns their (id, kind).
 
     They are dated in simulated time: with ``after``, only those dated later than it, which
-    a run that has only reached ``after`` cannot have raised.
+    a run that has only reached ``after`` cannot have raised. With ``done`` (a kind of work and
+    when it was done), only those of that kind made up to then.
     """
+
+    kind, until = done or (None, None)
 
     with connection.cursor() as cursor:
         cursor.execute(
             "UPDATE recommendation SET status = 'expired' "
             "WHERE asset_id = %s AND status = 'open' "
-            "AND (%s::timestamptz IS NULL OR created_at > %s::timestamptz) RETURNING id, kind",
-            (asset_id, after, after),
+            "AND (%s::timestamptz IS NULL OR created_at > %s::timestamptz) "
+            "AND (%s::text IS NULL OR (kind = %s::text AND created_at <= %s::timestamptz)) "
+            "RETURNING id, kind",
+            (asset_id, after, after, kind, kind, until),
         )
         rows = [(int(rec_id), kind) for rec_id, kind in cursor.fetchall()]
     connection.commit()

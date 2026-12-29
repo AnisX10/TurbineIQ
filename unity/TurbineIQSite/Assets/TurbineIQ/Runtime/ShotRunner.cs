@@ -23,10 +23,11 @@ namespace TurbineIQ
                 yield return TrainingShots(GetComponent<WorksiteApp>(), args[training + 1]);
                 yield break;
             }
-            int orders = Array.IndexOf(args, "-tiq-order-check");
-            if (orders >= 0 && orders + 1 < args.Length)
+            foreach (var check in new[] { "-tiq-order-check", "-tiq-own-call-check" })
             {
-                yield return OrderCheck(GetComponent<WorksiteApp>(), args[orders + 1]);
+                int buttons = Array.IndexOf(args, check);
+                if (buttons < 0 || buttons + 1 >= args.Length) continue;
+                yield return OrderCheck(GetComponent<WorksiteApp>(), args[buttons + 1], check == "-tiq-own-call-check");
                 yield break;
             }
             int grid = Array.IndexOf(args, "-tiq-grid-shots");

@@ -14,9 +14,10 @@ namespace TurbineIQ
         /// Presses the work order buttons against a live API and checks what comes back: "-tiq-order-check C:\path" with
         /// -tiq-api pointing at unity/serve_demo_plant.py --faults. A press is a pointer down and up at the middle of the
         /// button, so a button that is covered, disabled or rebuilt in between fails. Writes orders.txt, then quits
-        /// (exit code 1 if a check failed).
+        /// (exit code 1 if a check failed). "-tiq-own-call-check C:\path" does the same, without --faults, for the wash and
+        /// the filter change on the operator's own call in the equipment inspectors, and writes own-calls.txt.
         /// </summary>
-        IEnumerator OrderCheck(WorksiteApp app, string folder)
+        IEnumerator OrderCheck(WorksiteApp app, string folder, bool ownCalls)
         {
             Directory.CreateDirectory(folder);
             var log = new System.Text.StringBuilder();
@@ -87,6 +88,62 @@ namespace TurbineIQ
             var name = root.Q<TextField>(className: "name-field");
             string savedName = name.value;
             name.value = Name;
+            void Done(string file)
+            {
+                name.value = savedName;
+                log.AppendLine(failed == 0 ? "all checks passed" : $"{failed} check(s) FAILED");
+                File.WriteAllText(Path.Combine(folder, file), log.ToString());
+                Finish(failed == 0 ? 0 : 1);
+            }
+
+            IEnumerator OwnCall(string asset, string button, string command, string shot)
+            {
+                app.Select(asset, true);
+                yield return new WaitForSecondsRealtime(3f);
+                // Asked, then thought better of it: nothing may be sent.
+                int sent = State().Acks.Count;
+                yield return Press(button);
+                yield return Press("Cancel");
+                yield return Settled();
+                Check($"“{button}” can be cancelled", State().Acks.Count == sent && Find(button) != null, $"{State().Acks.Count - sent} sent");
+                // The name in the question is the one recorded, whatever the field says by then.
+                yield return Press(button);
+                string question = Board();
+                Check("the question names the person", question.Contains($"as {Name}?"), question);
+                yield return Shot(folder, shot + "-question", log);
+                name.value = Other;
+                yield return Press("Confirm and send");
+                yield return Hear(8f);
+                name.value = Name;
+                yield return Until(() => State().Acks.Count > sent, 15f);
+                var operation = State().Operations.LastOrDefault();
+                Check($"“{button}” is sent", State().Acks.Count == sent + 1 && operation?.Command == command, heard);
+                Check("recorded under the name that was shown", operation?.DecidedBy == Name, operation?.DecidedBy ?? "nobody");
+                yield return Until(() => State().Latest?.Status == command, 30f);
+                Check($"the simulator started it ({command})", State().Latest?.Status == command && State().LastAck?.Accepted == true, $"unit {State().Latest?.Status}, ack {State().LastAck?.Command} accepted {State().LastAck?.Accepted}");
+                yield return Settled();
+                Check("it can't be sent twice", Find(button) == null, Find(button) == null ? "no button to press" : "button can be pressed");
+                yield return Shot(folder, shot + "-running", log);
+            }
+
+            if (ownCalls)
+            {
+                yield return Press("Plan a compressor wash");
+                yield return Press("Confirm");
+                yield return Hear(8f);
+                yield return Until(() => Wash() != null, 5f);
+                Check("an open wash order", Wash()?.State == "draft", heard);
+                yield return OwnCall("gt_compressor", "Offline wash", "offline_wash", "c1-wash");
+                Check("the open order is closed, with the reason", Wash()?.State == "cancelled" && (Wash()?.Reason ?? "").Contains("direct command"), $"{Wash()?.State}: {Wash()?.Reason}");
+                app.Select("filter_house", true);
+                yield return Settled();
+                Check("no filter change during the wash", Find("Change filters") == null, Find("Change filters") == null ? "no button to press" : "button can be pressed");
+                yield return Until(() => State().Latest?.Status == "running", 240f);
+                app.orbit.SetTour(false); // the idle tour started during the wait
+                yield return OwnCall("filter_house", "Change filters", "filter_change", "c2-filter");
+                Done("own-calls.txt");
+                yield break;
+            }
 
             yield return Press("Plan a compressor wash");
             yield return Press("Confirm");
@@ -145,10 +202,7 @@ namespace TurbineIQ
             yield return Settled();
             yield return Shot(folder, "o4-wash-done", log);
 
-            name.value = savedName;
-            log.AppendLine(failed == 0 ? "all checks passed" : $"{failed} check(s) FAILED");
-            File.WriteAllText(Path.Combine(folder, "orders.txt"), log.ToString());
-            Finish(failed == 0 ? 0 : 1);
+            Done("orders.txt");
         }
     }
 }

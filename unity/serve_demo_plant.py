@@ -7,6 +7,9 @@ The same live state, work order board and routes as the API, with the simulator 
     Unity.exe ... -executeMethod TurbineIQ.EditorTools.ReviewShots.Run
         -tiq-api http://127.0.0.1:8011 -tiq-order-check <folder>
 
+``-tiq-own-call-check <folder>``, with a server started without ``--faults``, presses the wash and filter buttons in the
+equipment inspectors instead.
+
 Simulated time stands at 07:30, inside the day crew's shift, until the first client connects. ``--faults`` makes the
 first approved job fail to send and leaves the first cancel without an answer, to see what the client makes of it.
 Everything is synthetic and nothing is saved.

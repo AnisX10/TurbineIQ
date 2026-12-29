@@ -57,6 +57,8 @@ describe('reduceLive', () => {
   it('updates a recommendation in place on a decision', () => {
     const state = reduceLive(start, { type: 'event', event: { type: 'decision', data: { id: 1, status: 'approved' } } })
     expect(state.snapshot?.recommendations[0].status).toBe('approved')
+    const gone = reduceLive(start, { type: 'event', event: { type: 'decision', data: { id: 1, status: 'expired', reason: 'Already done.' } } })
+    expect(gone.snapshot?.recommendations[0]).toMatchObject({ status: 'expired', reason: 'Already done.', kind: 'offline_wash' })
   })
 
   it('replaces a repeated recommendation and keeps newest first', () => {
