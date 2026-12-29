@@ -14,8 +14,8 @@
 
 </div>
 
-TurbineIQ estimates the gas-path health of a heavy-duty, single-shaft gas turbine from ordinary plant tags, tells
-the operator when a compressor wash or an inlet filter change pays for itself, and shows the whole onshore site
+TurbineIQ estimates the gas-path health of a heavy-duty, single-shaft gas turbine from ordinary plant tags, flags
+when a compressor wash or an inlet filter change may be worth scheduling, and shows the whole onshore site
 live in 3D. A person approves every action; the twin never writes to a control system.
 
 ## Tested on real turbine data
@@ -134,6 +134,12 @@ Every push runs these in GitHub Actions. Validation gates and their results are 
 
 * **Simulated plant, real physics.** Closed-loop results run on the plant simulator. Maintenance savings are
   simulated and use placeholder economics (electricity, fuel, wash and filter costs) until a site supplies its own.
+* **No proven savings on a real plant.** In simulation, on plants that differ from those the wash calendar was tuned for,
+  the twin earned slightly more on average than a calendar updated for prices (about 0.13 % of the margin). Averaged over
+  the assumed ranges; the size of the gain depends on them and is not an estimate for a real plant. Against a calendar tuned
+  for the plant's own conditions it showed no clear advantage
+  ([results](docs/validation/research/ADAPTIVITY_RESULTS.md), [first run](docs/validation/research/RESULTS.md)). These
+  tests used an improved wash rule that is off by default in the live twin.
 * **Advisory only.** No DCS, SCADA or PLC write path exists. Commands reach the simulator only.
 * **Generic geometry.** The 3D site is a simplified onshore layout with class-level proportions from public photos,
   not a site or OEM drawing. "6B.03-class" refers to the public rating used for calibration. TurbineIQ is

@@ -104,7 +104,8 @@ Ingest writes the accepted command to `command_log` with its
 ## Gate 5
 
 *These are development results from before the overdue rule below, which is now on by default, and on one-year runs
-whose calendars wash on day 360. The final comparison is the [research test run](../validation/research/RESULTS.md).*
+whose calendars wash on day 360. The final comparisons are the [first](../validation/research/RESULTS.md) and
+[second](../validation/research/ADAPTIVITY_RESULTS.md) research test runs.*
 
 Each run is one simulated year with telemetry every 4 h. Four seeds are run in each of three environments
 (all assumptions):
