@@ -270,11 +270,12 @@ class HealthRunner:
         """
 
         while self.service.done:
-            done = self.service.done[0]
             try:
-                closed = self.store.run(lambda c: expire_open(c, self.asset_id, done=done))
+                closed = self.store.run(
+                    lambda c: expire_open(c, self.asset_id, done=self.service.done[0])
+                )
             except StoreError as exc:
-                _log.warning("could not close the advice that %s settled: %s", done[0], exc)
+                _log.warning("could not close the advice for work already done: %s", exc)
                 return
             self.service.done.pop(0)
             for rec_id, kind in closed:
