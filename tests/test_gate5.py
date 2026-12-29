@@ -1,7 +1,9 @@
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
+from turbineiq.engineering.offdesign import HealthState
 from turbineiq.plant.degradation import DegradationRates
 from turbineiq.twin.site import SiteProfile
 from turbineiq.validation.gate5 import PolicyResult, plant_rates, summarise
@@ -202,7 +204,7 @@ def test_resume_never_mixes_settings() -> None:
     from turbineiq.validation.gate5 import _same_settings, site_key
 
     args = Namespace(crews=None, grid=None, climate=None, stress=None, rolling_year=False,
-                     planner="auto", planner_horizon_h=None)
+                     planner="auto", planner_horizon_h=None, calendar_hour=0, whole_cycle=False)
     site = SiteProfile(name="a site")
     stored = _result("twin", 1, 0.0)
     assert _same_settings(stored, args, None)
@@ -215,3 +217,94 @@ def test_resume_never_mixes_settings() -> None:
     crewed = Namespace(**{**vars(args), "crews": "day_crew"})
     assert not _same_settings(replace(stored, crews="day_crew", planner=False), crewed, None)
     assert _same_settings(replace(stored, crews="day_crew", planner=True, planner_horizon_h=96.0), crewed, None)
+    # The wash hour matters to calendars only, the wash rule to the twin only.
+    at_eight = Namespace(**{**vars(args), "calendar_hour": 8, "whole_cycle": True})
+    calendar = _result("calendar_30d", 1, 0.0)
+    assert not _same_settings(calendar, at_eight, None)
+    assert _same_settings(replace(calendar, calendar_hour=8), at_eight, None)
+    assert not _same_settings(stored, at_eight, None)
+    assert _same_settings(replace(stored, whole_cycle=True), at_eight, None)
+
+
+def test_drawn_conditions_stay_in_range_and_keep_the_seed_plant() -> None:
+    from turbineiq.validation.gate5 import drawn_conditions
+
+    drawn = [drawn_conditions(seed) for seed in range(301, 401)]
+    assert drawn[0] == drawn_conditions(301) and drawn[0] != drawn[1]
+    for seed, d in enumerate(drawn, start=301):
+        assert 0.5 <= d.fouling_speed <= 2.0 and 0.5 <= d.fouling_depth <= 1.5
+        gas, power = d.economics["fuel_price_per_gj"], d.economics["power_price_per_mwh"]
+        assert 2.85 <= gas <= 8.0 and 12.0 <= power - 11 * gas <= 40.0
+        assert 10_000 <= d.economics["wash_direct_cost"] <= 30_000
+        base, changed = plant_rates("dust_season", seed), plant_rates("dust_season", seed, stress=d)
+        assert changed.dust_season == base.dust_season
+        assert changed.filter_loading_mbar_per_h == base.filter_loading_mbar_per_h
+        assert changed.fouling_time_constant_h == base.fouling_time_constant_h / d.fouling_speed
+    assert sum(d.wash_residual == (0.30, 0.50) for d in drawn) == 50
+
+
+class _LinearTurbine:
+    """Straight-line stand-in for the TESPy model, so that a simulated year takes seconds."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        self.apply_health(HealthState())
+
+    def apply_health(self, health) -> None:
+        self.loss = -health.compressor_flow_delta - health.compressor_efficiency_delta
+
+    def base_load(self, ambient_c, ambient_bar=1.0):
+        return self._at(45.0 * (1 - self.loss) - 0.2 * (ambient_c - 15))
+
+    def dispatch(self, load_mw, ambient_c, ambient_bar=1.0):
+        return self._at(load_mw)
+
+    def _at(self, mw):
+        point = SimpleNamespace(
+            net_output_mw=mw,
+            fuel_mass_flow_kg_s=0.6 + 0.05 * mw * (1 + self.loss),
+            compressor_discharge_pressure_bar=12.0,
+            compressor_discharge_temperature_c=350.0,
+            exhaust_temperature_c=550.0,
+            compressor_inlet_temperature_c=20.0,
+            firing_temperature_c=1100.0,
+            net_efficiency_lhv=0.3,
+        )
+        return SimpleNamespace(point=point, igv_closure_deg=0.0, mode="base")
+
+
+def test_calendar_runs_can_be_repriced(monkeypatch) -> None:
+    from turbineiq.twin.advisor import Economics
+    from turbineiq.validation.gate5 import Stress, reprice, run_policy
+
+    monkeypatch.setattr("turbineiq.plant.simulator.Ge6b03OffDesign", _LinearTurbine)
+    dear = {"fuel_price_per_gj": 8.0, "power_price_per_mwh": 110.0, "wash_direct_cost": 30_000.0}
+    runs = [
+        run_policy("calendar_90d", "daily_cycle", days=366, seed=7, rolling_year=True, stress=stress)
+        for stress in (None, Stress("dear", economics=dear))
+    ]
+    assert runs[0].wash_days == runs[1].wash_days and runs[0].washes == 4
+    assert reprice(runs[0], Economics()) == pytest.approx(runs[0].rolling_year_usd, abs=1.0)
+    assert reprice(runs[0], Economics(**dear)) == pytest.approx(runs[1].rolling_year_usd, abs=1.0)
+    with pytest.raises(ValueError, match="twin"):
+        reprice(replace(runs[0], policy="twin"), Economics())
+
+
+def test_calendar_hour_sets_when_washes_start() -> None:
+    from turbineiq.validation.gate5 import run_policy
+
+    noon = run_policy("calendar_2d", "constant", days=5, seed=7, calendar_hour=12)
+    assert noon.calendar_hour == 12
+    assert noon.washes == 2 and noon.wash_days == [2, 4]
+    assert run_policy("calendar_2d", "constant", days=5, seed=7).wash_days == [2, 4]
+
+
+def test_policy_names_are_checked() -> None:
+    import argparse
+
+    from turbineiq.validation.gate5 import _policy
+
+    for name in ("twin", "calendar_40d", "calendar_45d"):
+        assert _policy(name) == name
+    for name in ("calendar_0d", "calendar_45", "twins"):
+        with pytest.raises(argparse.ArgumentTypeError):
+            _policy(name)

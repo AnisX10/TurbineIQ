@@ -31,6 +31,7 @@ then is a command sent, to the plant simulator only.
 
 from __future__ import annotations
 
+import math
 from collections import deque
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
@@ -43,6 +44,8 @@ from .estimator import UPDATED, HealthEstimate
 
 WASH = "offline_wash"
 FILTER = "filter_change"
+
+WEEK_H = 168.0
 
 
 @dataclass(frozen=True)
@@ -107,6 +110,15 @@ class AdvisorConfig:
     # period: fouling has levelled off, so the cost rule's score has stopped growing, just
     # short of the cost, although a wash would last again. 0 turns it off.
     wash_overdue_factor: float = 1.0
+    # Judge a wash on the whole loss of the cycle, not only the share a wash recovers, and
+    # count what it leaves behind: the later the wash, the dirtier the next cycle starts.
+    # The plain rule (False) washes too rarely when washes recover less than everything.
+    # Applies at steady load only: on a cycling unit it did worse than the plain rule, which
+    # stays in charge there. Off until validated; see docs/physics/MAINTENANCE_ADVISOR.md.
+    wash_whole_cycle: bool = False
+    # With it, the unit counts as cycling if it ran at part load for at least this many hours
+    # of the last week: one night shift a week is enough, one odd reading is not.
+    cycling_part_load_h: float = 8.0
 
 
 @dataclass(frozen=True)
@@ -214,6 +226,39 @@ class _Track:
         self.recent.clear()
 
 
+class _FoulingCurve:
+    """The fouling since the last wash, in 4 h means, to see how far it has levelled off."""
+
+    BIN_H = 4.0
+    MIN_CYCLE_H = 96.0
+
+    def __init__(self) -> None:
+        self._bins: dict[int, tuple[np.ndarray, int]] = {}
+
+    def add(self, hours: float, fouling: np.ndarray) -> None:
+        total, n = self._bins.get(int(hours // self.BIN_H), (np.zeros(2), 0))
+        self._bins[int(hours // self.BIN_H)] = (total + fouling, n + 1)
+
+    def _loss(self, start_h: float, end_h: float, gradient: np.ndarray) -> float | None:
+        inside = [v / n for b, (v, n) in self._bins.items() if start_h <= b * self.BIN_H < end_h]
+        return float(-np.mean(inside, axis=0) @ gradient) if inside else None
+
+    def room_left(self, hours: float, gradient: np.ndarray) -> float:
+        """exp(-T / tau): 1 while fouling still grows linearly, towards 0 once it has levelled off.
+
+        For fouling that approaches a limit exponentially, the loss now over the loss at half
+        the time is 1 + exp(-T / 2 tau), whatever the limit is.
+        """
+
+        if hours < self.MIN_CYCLE_H:
+            return 1.0
+        now = self._loss(hours - 48.0, math.inf, gradient)
+        half = self._loss(hours / 2 - 24.0, hours / 2 + 24.0, gradient)
+        if now is None or half is None or half <= 0:
+            return 1.0
+        return min(max(now / half - 1.0, 0.2), 1.0) ** 2
+
+
 @dataclass(frozen=True)
 class Recommendation:
     time: datetime
@@ -247,10 +292,18 @@ class MaintenanceAdvisor:
         self.reference = np.zeros(2)  # compressor (flow, eta) after the last wash
         self.clean_filter_dp = self.config.clean_filter_dp_mbar
         self._wash = _Track()
+        # The same wash cycle priced on the whole loss (``wash_whole_cycle``). Both are kept up
+        # all the time, so a unit that starts or stops cycling changes rule without a jump.
+        self._whole = _Track()
+        self._loads: deque = deque()  # (time, at part load) over the last week
+        self._curve = _FoulingCurve()
+        # Share of the fouling (from clean, not from the last wash) that a wash leaves.
+        self.residual = 1.0 - self.config.wash_effectiveness
         self._filter = _Track()
         self._pending: set[str] = set()
         self._wash_done_at: datetime | None = None
         self._pre_wash_rate: float | None = None
+        self._recoverable_rate: float | None = None  # USD/h a wash would win back, smoothed
         self._pre_wash_health: np.ndarray | None = None
         self._last_health = np.zeros(2)
         self._filter_done_at: datetime | None = None
@@ -259,7 +312,8 @@ class MaintenanceAdvisor:
         self._wash_waiting_since: datetime | None = None
         # (hours since the last wash, loss rate) at each wash the cost rule asked for.
         self._wash_cycles: list[tuple[float, float]] = []
-        self._cost_rule_cycle: tuple[float, float] | None = None
+        self._whole_cycles: list[tuple[float, float]] = []  # the same, on the whole loss
+        self._cost_rule_cycle: tuple[float, float, float] | None = None  # hours, both rates
         self.outcomes: list[WashOutcome] = []
         self.last_figures: dict = {}
 
@@ -271,13 +325,17 @@ class MaintenanceAdvisor:
         self._pending.discard(kind)
         if kind == WASH:
             self._wash_waiting_since = None
-            self._pre_wash_rate = self.last_figures.get("wash_loss_rate_usd_h")
+            self._pre_wash_rate = self._recoverable_rate
             self._pre_wash_health = self._last_health.copy()
             self._wash_done_at = time
             if self._cost_rule_cycle is not None:
-                self._wash_cycles.append(self._cost_rule_cycle)
+                hours, plain, whole = self._cost_rule_cycle
+                self._wash_cycles.append((hours, plain))
+                self._whole_cycles.append((hours, whole))
                 self._cost_rule_cycle = None
             self._wash.reset(time)
+            self._whole.reset(time)
+            self._curve = _FoulingCurve()
         elif kind == FILTER:
             self._filter_done_at = time
             self._filter.reset(time)
@@ -292,8 +350,8 @@ class MaintenanceAdvisor:
 
         if kind not in (WASH, FILTER):
             raise ValueError(f"unknown maintenance kind {kind!r}")
-        track = self._wash if kind == WASH else self._filter
-        track.assumed_since = since
+        for track in (self._wash, self._whole) if kind == WASH else (self._filter,):
+            track.assumed_since = since
 
     def load_history(self, entries) -> None:
         """Start from a maintenance log (``plant.field_service.LogEntry`` items, oldest first).
@@ -319,8 +377,25 @@ class MaintenanceAdvisor:
         return (
             float(self.last_figures.get("wash_loss_rate_usd_h", 0.0)),
             self._wash.hours(time),
-            self._wash.integral,
+            (self._whole if self._steady_rule else self._wash).integral,
         )
+
+    @property
+    def cycling(self) -> bool:
+        """Has the unit run at part load for ``cycling_part_load_h`` of the last week?
+
+        Judged from its measured load only. The share of the readings stands for the share of
+        the week, also before a full week has been seen. Mixed operation counts as cycling.
+        """
+
+        if not self._loads:
+            return False
+        share = sum(part for _, part in self._loads) / len(self._loads)
+        return share >= self.config.cycling_part_load_h / WEEK_H
+
+    @property
+    def _steady_rule(self) -> bool:
+        return self.config.wash_whole_cycle and not self.cycling
 
     def hold(self, kind: str) -> None:
         """A recommendation of this kind is already open: do not raise another."""
@@ -333,14 +408,26 @@ class MaintenanceAdvisor:
             if kind == WASH:
                 self._cost_rule_cycle = None
 
-    def _wash_overdue(self, time: datetime, loss_rate: float) -> bool:
+    def _left_behind(self, hours: float, loss_rate: float, gradient: np.ndarray) -> float:
+        """USD/h by which waiting raises the losses of the next cycles.
+
+        A wash leaves the share r (``residual``) of the fouling. In a steady cycle of
+        length T with E = exp(-T / tau), one more hour before the wash raises the starting
+        fouling of every later cycle, which costs L r E / (1 - r E) over the cycle's length.
+        """
+
+        residual = self.residual
+        room = self._curve.room_left(hours, gradient)
+        return loss_rate * residual * room / (1.0 - residual * room)
+
+    def _wash_overdue(self, time: datetime, loss_rate: float, cycles: list[tuple[float, float]]) -> bool:
         """Has this cycle outlasted the earlier ones at a loss that justified washing then?"""
 
         factor = self.config.wash_overdue_factor
-        if factor <= 0 or not self._wash_cycles:
+        if factor <= 0 or not cycles:
             return False
-        hours = float(np.median([h for h, _ in self._wash_cycles]))
-        rate = float(np.median([r for _, r in self._wash_cycles]))
+        hours = float(np.median([h for h, _ in cycles]))
+        rate = float(np.median([r for _, r in cycles]))
         return self._wash.hours(time) >= factor * hours and loss_rate >= rate
 
     # -- main entry ----------------------------------------------------------
@@ -366,7 +453,26 @@ class MaintenanceAdvisor:
         fouling = np.minimum(health[:2] - self.reference, 0.0)
         wash_rate = max(float(-fouling @ sens.d_margin_d_health[:2]), 0.0) * self.effectiveness
         filter_rate = max((tags["FILTER_DP"] - self.clean_filter_dp) * sens.d_margin_d_filter, 0.0)
-        wash_smooth = self._wash.add(time, wash_rate, self.config.loss_smoothing_h)
+        plain_smooth = self._wash.add(time, wash_rate, self.config.loss_smoothing_h)
+        self._recoverable_rate = plain_smooth
+        self._loads.append((time, load is not None))
+        while (time - self._loads[0][0]).total_seconds() / 3600 >= WEEK_H:
+            self._loads.popleft()
+        # Exactly one day: with both ends in, one hour of the day would count twice.
+        whole_smooth = self._whole.add(
+            time,
+            max(float(-fouling @ sens.d_margin_d_health[:2]), 0.0),
+            self.config.loss_smoothing_h - 0.01,
+        )
+        hours = self._wash.hours(time)
+        self._curve.add(hours, fouling)
+        steady_rule = self._steady_rule
+        if steady_rule:
+            wash_track, wash_smooth, cycles = self._whole, whole_smooth, self._whole_cycles
+            left_behind = self._left_behind(hours, wash_smooth, sens.d_margin_d_health[:2])
+        else:
+            wash_track, wash_smooth, cycles = self._wash, plain_smooth, self._wash_cycles
+            left_behind = 0.0
         filter_smooth = self._filter.add(time, filter_rate, self.config.loss_smoothing_h)
 
         e = self.economics
@@ -376,11 +482,11 @@ class MaintenanceAdvisor:
         filter_cost = e.filter_direct_cost + self.loss_model.downtime_cost(
             e.filter_downtime_h, inlet_c, tags["AMB_P"], load
         )
-        wash_score = wash_smooth * self._wash.hours(time) - self._wash.integral
+        wash_score = (wash_smooth + left_behind) * hours - wash_track.integral
         filter_score = filter_smooth * self._filter.hours(time) - self._filter.integral
         self.last_figures = {
             "wash_loss_rate_usd_h": round(wash_smooth, 2),
-            "wash_loss_since_last_usd": round(self._wash.integral, 0),
+            "wash_loss_since_last_usd": round(wash_track.integral, 0),
             "wash_score_usd": round(wash_score, 0),
             "wash_cost_usd": round(wash_cost, 0),
             "filter_loss_rate_usd_h": round(filter_smooth, 2),
@@ -400,7 +506,7 @@ class MaintenanceAdvisor:
         # the lower part-load loss rate has dipped the score below the cost.
         released = self._wash_waiting_since is not None and load is not None
         by_cost = wash_score >= wash_cost and wash_smooth > 0
-        overdue = not by_cost and not released and self._wash_overdue(time, wash_smooth)
+        overdue = not by_cost and not released and self._wash_overdue(time, wash_smooth, cycles)
         due = by_cost or released or overdue
         if WASH not in self._pending and due:
             if self._wait_for_low_load(time, load, inlet_c, tags["AMB_P"], wash_smooth):
@@ -410,7 +516,7 @@ class MaintenanceAdvisor:
                 self._wash_waiting_since = None
                 rec = self._recommend(time, WASH, wash_smooth, wash_score, wash_cost, overdue=overdue)
                 if by_cost:
-                    self._cost_rule_cycle = (self._wash.hours(time), wash_smooth)
+                    self._cost_rule_cycle = (hours, plain_smooth, whole_smooth)
                 if timed:
                     rec = replace(
                         rec,
@@ -493,7 +599,7 @@ class MaintenanceAdvisor:
             what = "an offline compressor wash"
             cause = "recoverable compressor fouling"
             downtime = e.wash_downtime_h
-            track = self._wash
+            track = self._whole if self._steady_rule else self._wash
         else:
             what = "an inlet filter change"
             cause = "inlet filter pressure loss"
@@ -558,6 +664,13 @@ class MaintenanceAdvisor:
                         effectiveness=observed,
                     )
                 )
+        if before is not None and before[0] < 0:
+            # Flow loss is fouling only (wear lowers the efficiencies), so it shows how clean
+            # the wash left the compressor. ``effectiveness`` cannot: it is measured from the
+            # last post-wash level, and tends to 1 in steady cycles.
+            rate = self.config.effectiveness_learning_rate
+            left = float(np.clip(health[0] / before[0], 0.0, 0.5))
+            self.residual = (1 - rate) * self.residual + rate * left
         # Whatever the wash did not recover is now treated as permanent.
         self.reference = health[:2].copy()
         self._wash_done_at = None

@@ -128,6 +128,85 @@ def test_a_long_cycle_with_little_loss_is_not_overdue() -> None:
         assert advisor.update(_estimate(hour, 0.0, -0.005), _tags()) == []
 
 
+def _steady_unit(residual: float, tau_h: float, wash_every_h: int | None = None, **config) -> float:
+    """Average cost (USD/h) of fouling and washes on a unit that fouls towards 70 USD/h.
+
+    Counted over whole cycles, from the eighth wash on, once the cycles repeat.
+    """
+
+    advisor = MaintenanceAdvisor(StubLossModel(), AdvisorConfig(loss_smoothing_h=4, **config))
+    level, last, total, washes = 0.0, 0, 0.0, []
+    for hour in range(0, 30_000, 4):
+        level = 1.0 - (1.0 - level) * math.exp(-4 / tau_h)
+        total += 70.0 * level * 4
+        if wash_every_h is None:
+            recs = advisor.update(_estimate(hour, -0.035 * level, -0.0175 * level), _tags())
+            wash = any(rec.kind == WASH for rec in recs)
+        else:
+            wash = hour - last >= wash_every_h
+        if wash:
+            advisor.on_maintenance(WASH, START + timedelta(hours=hour))
+            level, last, total = level * residual, hour, total + 15_000 + 800 * 8
+            washes.append((hour, total))
+    (h0, t0), (h1, t1) = washes[7], washes[-1]
+    return (t1 - t0) / (h1 - h0)
+
+
+@pytest.mark.parametrize(("residual", "tau_h"), [(0.1, 1200.0), (0.25, 1200.0), (0.25, 700.0)])
+def test_the_whole_cycle_rule_finds_the_best_steady_interval(residual, tau_h) -> None:
+    best = min(_steady_unit(residual, tau_h, wash_every_h=d * 24) for d in range(15, 130, 3))
+    whole = _steady_unit(residual, tau_h, wash_whole_cycle=True)
+    plain = _steady_unit(residual, tau_h)
+    assert whole <= best * 1.002
+    assert whole < plain
+
+
+def _run_loads(part_load, hours: int = 3000, **config):
+    """Washes and decision figures of a fouling unit; ``part_load(hour)`` says when it runs at 30 MW."""
+
+    advisor = MaintenanceAdvisor(StubLossModel(), AdvisorConfig(**config))
+    level, washes, figures, cycling = 0.0, [], [], []
+    for hour in range(0, hours, 4):
+        level = 1.0 - (1.0 - level) * math.exp(-4 / 1200)
+        tags = _tags(igv=12.0, mw=30.0) if part_load(hour) else _tags()
+        recs = advisor.update(_estimate(hour, -0.035 * level, -0.0175 * level), tags)
+        figures.append(advisor.last_figures)
+        cycling.append(advisor.cycling)
+        if any(rec.kind == WASH for rec in recs):
+            washes.append(hour)
+            advisor.on_maintenance(WASH, START + timedelta(hours=hour))
+            level *= 0.2
+    return washes, figures, cycling
+
+
+def test_a_cycling_unit_keeps_the_plain_wash_rule() -> None:
+    def night(hour: int) -> bool:
+        return hour % 24 in (0, 4, 20)
+
+    plain = _run_loads(night, hours=8000)
+    split = _run_loads(night, hours=8000, wash_whole_cycle=True)
+    assert len(plain[0]) >= 2 and all(split[2])
+    assert split[:2] == plain[:2]  # same washes, same figures at every step
+    # At steady load the two rules differ.
+    assert _run_loads(lambda hour: False, wash_whole_cycle=True)[0] != _run_loads(lambda hour: False)[0]
+
+
+def test_cycling_is_judged_from_the_load_of_the_last_week() -> None:
+    odd = _run_loads(lambda hour: hour == 400, hours=1000)[2]
+    assert not any(odd)  # one reading is not cycling
+    weekly = _run_loads(lambda hour: hour % 168 in (0, 4), hours=1000)[2]
+    assert all(weekly[42:])  # one night shift a week is
+    stopped = _run_loads(lambda hour: hour < 500 and hour % 24 < 12, hours=1000)[2]
+    assert stopped[500 // 4] and not stopped[-1]  # and it ends a week after the last ones
+
+
+def test_a_unit_that_stops_cycling_changes_rule_without_a_jump() -> None:
+    _, figures, cycling = _run_loads(lambda hour: hour < 500 and hour % 24 < 12, hours=800, wash_whole_cycle=True)
+    change = next(i for i in range(130, len(cycling)) if not cycling[i])
+    before, after = figures[change - 1], figures[change]
+    assert after["wash_loss_since_last_usd"] == pytest.approx(before["wash_loss_since_last_usd"] / 0.9, rel=0.05)
+
+
 def test_baselining_estimates_are_ignored() -> None:
     advisor = MaintenanceAdvisor(StubLossModel())
     assert advisor.update(_estimate(0, -0.5, -0.5, status=BASELINING), _tags()) == []

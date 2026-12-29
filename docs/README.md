@@ -49,6 +49,8 @@ Start with the [architecture overview](architecture/OVERVIEW.md), then the [real
 | Document | What it covers |
 |---|---|
 | [Research roadmap](project/RESEARCH_ROADMAP.md) | Thesis research questions, evaluation protocol, and how phases 8 to 10 serve them |
+| [Adaptivity protocol](project/ADAPTIVITY_PROTOCOL.md) | Protocol of the second final run: does the twin earn more on plants that differ from those its calendar was tuned for |
+| [Adaptivity results](validation/research/ADAPTIVITY_RESULTS.md) | Its result: supported, a small gain on average over a price-updated calendar. Averaged over the assumed ranges; the size of the gain depends on them and is not an estimate for a real plant |
 | [Roadmap](project/ROADMAP.md) | Worksite twin phases and status |
 | [Real-twin roadmap](project/REAL_TWIN_ROADMAP.md) | From synthetic shadow to a twin of a real unit |
 | [Scope](project/PROJECT_SCOPE.md) | What is in and out of scope |

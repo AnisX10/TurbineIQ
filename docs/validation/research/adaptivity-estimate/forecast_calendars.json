@@ -1,0 +1,77 @@
+{
+ "constant": {
+  "A": "calendar_40d",
+  "B": {
+   "411": "calendar_40d",
+   "412": "calendar_30d",
+   "413": "calendar_30d",
+   "414": "calendar_30d",
+   "415": "calendar_30d",
+   "416": "calendar_30d",
+   "417": "calendar_40d",
+   "418": "calendar_40d",
+   "419": "calendar_40d",
+   "420": "calendar_40d",
+   "421": "calendar_40d",
+   "422": "calendar_30d",
+   "423": "calendar_40d",
+   "424": "calendar_40d",
+   "425": "calendar_30d",
+   "426": "calendar_40d",
+   "427": "calendar_50d",
+   "428": "calendar_30d",
+   "429": "calendar_40d",
+   "430": "calendar_30d"
+  }
+ },
+ "dust_season": {
+  "A": "calendar_40d",
+  "B": {
+   "411": "calendar_40d",
+   "412": "calendar_30d",
+   "413": "calendar_30d",
+   "414": "calendar_30d",
+   "415": "calendar_30d",
+   "416": "calendar_30d",
+   "417": "calendar_40d",
+   "418": "calendar_40d",
+   "419": "calendar_40d",
+   "420": "calendar_40d",
+   "421": "calendar_40d",
+   "422": "calendar_30d",
+   "423": "calendar_40d",
+   "424": "calendar_40d",
+   "425": "calendar_20d",
+   "426": "calendar_40d",
+   "427": "calendar_50d",
+   "428": "calendar_40d",
+   "429": "calendar_40d",
+   "430": "calendar_30d"
+  }
+ },
+ "daily_cycle": {
+  "A": "calendar_60d",
+  "B": {
+   "411": "calendar_60d",
+   "412": "calendar_50d",
+   "413": "calendar_50d",
+   "414": "calendar_30d",
+   "415": "calendar_40d",
+   "416": "calendar_40d",
+   "417": "calendar_60d",
+   "418": "calendar_50d",
+   "419": "calendar_50d",
+   "420": "calendar_60d",
+   "421": "calendar_60d",
+   "422": "calendar_40d",
+   "423": "calendar_75d",
+   "424": "calendar_60d",
+   "425": "calendar_30d",
+   "426": "calendar_75d",
+   "427": "calendar_75d",
+   "428": "calendar_50d",
+   "429": "calendar_60d",
+   "430": "calendar_50d"
+  }
+ }
+}
