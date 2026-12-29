@@ -77,12 +77,27 @@ def _truth(sim: PlantSimulator) -> dict[str, float]:
     return {name: getattr(health, name) for name in HEALTH_PARAMETERS}
 
 
-def run_scenario(scenario: str, hours: int = 336, seed: int = 41) -> ScenarioResult:
+def run_scenario(
+    scenario: str,
+    hours: int = 336,
+    seed: int = 41,
+    plant_assumptions: ModelAssumptions | None = None,
+    fouled_rates: DegradationRates = ACCELERATED,
+) -> ScenarioResult:
+    """Run one scenario.
+
+    ``plant_assumptions`` replaces the simulated plant's model assumptions (the twin
+    keeps its own) and ``fouled_rates`` the fouling after the baseline; the defaults
+    are the gate as frozen in Phase 4.
+    """
+
     logging.disable(logging.WARNING)
     use_baseline = scenario != "model_mismatch_no_baseline"
     drift = {"TTXM": TTXM_DRIFT_K_PER_H} if scenario == "ttxm_drift" else {}
     plant_model = None
-    if scenario.startswith("model_mismatch"):
+    if plant_assumptions is not None:
+        plant_model = Ge6b03OffDesign(assumptions=plant_assumptions)
+    elif scenario.startswith("model_mismatch"):
         plant_model = Ge6b03OffDesign(
             assumptions=ModelAssumptions(compressor_isentropic_efficiency=0.88)
         )
@@ -101,7 +116,7 @@ def run_scenario(scenario: str, hours: int = 336, seed: int = 41) -> ScenarioRes
     if use_baseline:
         estimator.begin_baseline(BASELINE_H)
     else:
-        sim.rates = ACCELERATED
+        sim.rates = fouled_rates
 
     errors: dict[str, list[float]] = {name: [] for name in HEALTH_PARAMETERS}
     reference_samples: list[dict[str, float]] = []
@@ -127,14 +142,14 @@ def run_scenario(scenario: str, hours: int = 336, seed: int = 41) -> ScenarioRes
         if estimate.status == BASELINING:
             reference_samples.append(_truth(sim))
             continue
-        if reference_samples and sim.rates is not ACCELERATED:
+        if reference_samples and sim.rates is not fouled_rates:
             # Baseline just completed: score against truth relative to it.
             reference_samples.append(_truth(sim))
             reference = {
                 n: sum(r[n] for r in reference_samples) / len(reference_samples)
                 for n in HEALTH_PARAMETERS
             }
-            sim.rates = ACCELERATED
+            sim.rates = fouled_rates
         if estimate.status != UPDATED:
             continue
         updates += 1
