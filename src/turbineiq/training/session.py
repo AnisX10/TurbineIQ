@@ -555,6 +555,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     _check_asset(args.asset)
     logging.basicConfig(level=logging.INFO)
+    logging.getLogger("TESPyLogger").setLevel(logging.WARNING)  # it logs every solve otherwise
 
     import paho.mqtt.client as mqtt
 

@@ -90,6 +90,7 @@ simulator through Mosquitto into TimescaleDB:
 ```bash
 docker compose up -d
 TURBINEIQ_INTEGRATION=1 pytest tests/test_plant_simulator.py -k end_to_end
+TURBINEIQ_INTEGRATION=1 pytest tests/test_live_stack.py   # simulator, ingest, health service and API together
 ```
 
 ## Limits

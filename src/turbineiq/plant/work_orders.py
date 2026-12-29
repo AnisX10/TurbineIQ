@@ -328,7 +328,7 @@ class WorkOrderBoard:
 
         reason = {
             "rejected": "The recommendation was rejected.",
-            "expired": "The recommendation was from an earlier run of the simulator.",
+            "expired": decision.get("reason") or "The recommendation no longer applies.",
         }.get(decision.get("status"))
         if reason is None:
             return

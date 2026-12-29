@@ -224,6 +224,10 @@ scene (create, approve, cancel, a send that fails, an API that doesn't answer) a
     python unity/serve_demo_plant.py --faults
     Unity.exe -batchmode -projectPath . -executeMethod TurbineIQ.EditorTools.ReviewShots.Run -tiq-api http://127.0.0.1:8011 -tiq-order-check <folder> -logFile orders.log
 
+`-tiq-own-call-check <folder>`, with the server started without `--faults`, presses the wash and filter buttons in the
+compressor and filter house inspectors: ask, cancel, ask again, send. It checks the name that is recorded, the
+simulator's answer and that an open order for the same job closes, and writes `own-calls.txt`.
+
 ## Control room
 
 The control room is an enterable building (`models/export_control_room_unity.py`, baked in Blender like the rest of
@@ -273,6 +277,7 @@ Command-line options for the player:
 | `-tiq-replay-file <name>` | replay this recording from `StreamingAssets`: `grid-record.jsonl` or `live-record.jsonl` |
 | `-tiq-grid-shots <folder>` | the same as `-tiq-shots`, for the switchyard, work orders and crews |
 | `-tiq-order-check <folder>` | press the work order buttons against a live API and write what came back, then quit |
+| `-tiq-own-call-check <folder>` | the same for the wash and filter buttons on the operator's own call |
 | `-tiq-shots <folder>` | fly through a set of views, save a PNG of each, then quit (for reviews). Add `-tiq-replay-file live-record.jsonl`, or the views depend on the recording chosen in Settings |
 
 The review screenshots also work without a player build. This plays the scene in the editor in batch mode and draws the

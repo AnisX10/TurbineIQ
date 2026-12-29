@@ -145,6 +145,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--truth-dir", type=Path, default=DEFAULT_TRUTH_DIR)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    logging.getLogger("TESPyLogger").setLevel(logging.WARNING)  # it logs every solve otherwise
 
     simulator = PlantSimulator(
         asset_id=args.asset,

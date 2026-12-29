@@ -35,7 +35,7 @@ from turbineiq.plant.simulator import ASSET_ID, FILTER_TRIP
 
 from .advisor import FILTER, WASH, Economics, LossModel, MaintenanceAdvisor, Recommendation
 from .baseline import BaselineModel
-from .estimator import UPDATED, HealthEstimate, HealthEstimator
+from .estimator import UPDATED, EstimatorConfig, HealthEstimate, HealthEstimator
 from .ingest import CONNECT_TIMEOUT_S, database_dsn
 from .recommendations import (
     decisions_topic,
@@ -49,6 +49,8 @@ from .store import Store, StoreError
 
 _log = logging.getLogger(__name__)
 EXPIRED = "expired"
+EARLIER_RUN = "The recommendation was from an earlier run of the simulator."
+ALREADY_DONE = "The work was done without this recommendation."
 
 
 def health_topic(asset_id: str) -> str:
@@ -72,6 +74,9 @@ class HealthService:
         self.baseline_path = baseline_path
         self.latest: HealthEstimate | None = None
         self.runs = 0  # simulator runs seen: 1 from the first sample, more after a restart
+        # Washes and filter changes the plant has done, (kind, simulated time), until the runner
+        # has closed the advice they make out of date.
+        self.done: list[tuple[str, datetime]] = []
         self._last: dict | None = None  # the last telemetry message
         self._lock = threading.Lock()
 
@@ -89,6 +94,7 @@ class HealthService:
         """The simulator was started again: a different unit history, on the same baseline."""
 
         self.runs += 1
+        self.done.clear()  # the advice of an earlier run is closed as a whole
         if self.runs == 1:
             return
         _log.info("the plant simulator was restarted; starting the estimate again")
@@ -114,9 +120,12 @@ class HealthService:
             tripped = message["status"] == FILTER_TRIP and (
                 last is None or last["status"] != FILTER_TRIP
             )
-            if tripped and self.advisor is not None:
+            if tripped:
                 # A protection trip changes the filter without any command.
-                self.advisor.on_maintenance(FILTER, datetime.fromisoformat(message["time"]))
+                when = datetime.fromisoformat(message["time"])
+                self.done.append((FILTER, when))
+                if self.advisor is not None:
+                    self.advisor.on_maintenance(FILTER, when)
             had_baseline = self.estimator.baseline
             self.latest = self.estimator.update(message)
             fitted = self.estimator.baseline
@@ -145,11 +154,13 @@ class HealthService:
         else:
             with self._lock:
                 self.estimator.on_maintenance(kind)
+                try:
+                    when = datetime.fromisoformat(ack["time"])
+                except (KeyError, TypeError, ValueError):
+                    when = self.latest.time if self.latest else datetime.now(timezone.utc)
+                if kind in (WASH, FILTER):
+                    self.done.append((kind, when))
                 if self.advisor is not None:
-                    try:
-                        when = datetime.fromisoformat(ack["time"])
-                    except (KeyError, TypeError, ValueError):
-                        when = self.latest.time if self.latest else datetime.now(timezone.utc)
                     self.advisor.on_maintenance(kind, when)
 
     def on_decision(self, payload: bytes) -> None:
@@ -159,7 +170,7 @@ class HealthService:
             decision = json.loads(payload)
         except (UnicodeDecodeError, json.JSONDecodeError):
             return
-        # An expired one is this service's own message, about an earlier run.
+        # An expired one is this service's own message.
         if isinstance(decision, dict) and decision.get("status") != EXPIRED:
             if not decision.get("approved"):
                 self.release(str(decision.get("kind")))
@@ -193,7 +204,7 @@ class HealthRunner:
         self.asset_id = service.asset_id
         self.topics = {
             telemetry_topic(self.asset_id): self._on_telemetry,
-            ack_topic(self.asset_id): service.on_ack,
+            ack_topic(self.asset_id): self._on_ack,
             decisions_topic(self.asset_id): service.on_decision,
         }
         self._settled_run = 0  # the run whose open recommendations have been sorted out
@@ -205,10 +216,15 @@ class HealthRunner:
         except Exception:  # noqa: BLE001 - see the class docstring
             _log.exception("could not process a message on %s", topic)
 
+    def _on_ack(self, payload: bytes) -> None:
+        self.service.on_ack(payload)
+        self._close_done()
+
     def _on_telemetry(self, payload: bytes) -> None:
         estimate = self.service.on_telemetry(payload)
         if estimate is None:
             return
+        self._close_done()
         advice = self.service.recommendations
         if self._settled_run != self.service.runs:
             waiting = self._settle_open(estimate.time)
@@ -245,6 +261,31 @@ class HealthRunner:
         self.publish(recommendations_topic(self.asset_id), body)
         _log.info("recommendation #%s: %s", rec_id, rec.justification)
 
+    def _close_done(self) -> None:
+        """Close the advice that work done some other way has made out of date.
+
+        A person can wash or change the filter on their own call, and a trip changes the filter.
+        Left open, the recommendation would still offer the same job. Tried again with the next
+        sample when the database can't be reached.
+        """
+
+        while self.service.done:
+            try:
+                closed = self.store.run(
+                    lambda c: expire_open(c, self.asset_id, done=self.service.done[0])
+                )
+            except StoreError as exc:
+                _log.warning("could not close the advice for work already done: %s", exc)
+                return
+            self.service.done.pop(0)
+            for rec_id, kind in closed:
+                self._expired(rec_id, kind, ALREADY_DONE)
+
+    def _expired(self, rec_id: int, kind: str, reason: str) -> None:
+        _log.info("recommendation #%s expired: %s", rec_id, reason)
+        body = {"id": rec_id, "kind": kind, "approved": False, "status": EXPIRED, "reason": reason}
+        self.publish(decisions_topic(self.asset_id), body)
+
     def _settle_open(self, time: datetime) -> set[str] | None:
         """Sort out the recommendations still open in the database, once per run. Returns the
         kinds that still wait for a person, or None if the database could not be asked.
@@ -257,9 +298,7 @@ class HealthRunner:
         after = time if self.service.runs == 1 else None
         try:
             for rec_id, kind in self.store.run(lambda c: expire_open(c, self.asset_id, after)):
-                _log.info("recommendation #%s expired: the simulator was restarted", rec_id)
-                body = {"id": rec_id, "kind": kind, "approved": False, "status": EXPIRED}
-                self.publish(decisions_topic(self.asset_id), body)
+                self._expired(rec_id, kind, EARLIER_RUN)
             waiting = self.store.run(lambda c: list_open(c, self.asset_id))
         except StoreError as exc:
             _log.warning("could not sort out the open recommendations: %s", exc)
@@ -300,7 +339,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     logging.getLogger("TESPyLogger").setLevel(logging.WARNING)
 
-    estimator = HealthEstimator()
+    estimator = HealthEstimator(config=EstimatorConfig(parity_counts_baseline_error=True))
     service = HealthService(
         estimator,
         args.asset,

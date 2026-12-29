@@ -147,8 +147,9 @@ export interface LiveRecommendation {
   id: number
   kind: string
   justification: string
-  /** expired: raised in an earlier run of the simulator. */
+  /** expired: it no longer applies (an earlier run, or the work was done another way); see reason. */
   status: 'open' | 'approved' | 'rejected' | 'expired'
+  reason?: string | null
   time?: string
 }
 
@@ -202,7 +203,7 @@ export type LiveEvent =
   | { type: 'telemetry'; data: LiveTelemetry }
   | { type: 'health'; data: LiveHealth }
   | { type: 'recommendation'; data: LiveRecommendation }
-  | { type: 'decision'; data: { id: number; status: 'approved' | 'rejected' | 'expired' } }
+  | { type: 'decision'; data: { id: number; status: 'approved' | 'rejected' | 'expired'; reason?: string | null } }
   | { type: 'ack'; data: LiveAck }
   | { type: 'grid'; data: GridStatus }
   | { type: 'connection'; data: { connected: boolean } }

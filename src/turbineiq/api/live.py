@@ -154,13 +154,14 @@ class LiveState:
         if decision is None or not isinstance(decision.get("id"), int):
             return
         status = "approved" if decision.get("approved") else "rejected"
-        if decision.get("status") == EXPIRED:  # from an earlier run of the simulator
-            status = EXPIRED
+        change = {"status": status}
+        if decision.get("status") == EXPIRED:  # it no longer applies; the reason says why
+            change = {"status": EXPIRED, "reason": decision.get("reason")}
         with self._lock:
             rec = self.recommendations.get(decision["id"])
             if rec is not None:
-                rec["status"] = status
-        self._publish("decision", {"id": decision["id"], "status": status})
+                rec.update(change)
+        self._publish("decision", {"id": decision["id"], **change})
 
     def on_ack(self, payload: bytes) -> None:
         ack = _json_object(payload)

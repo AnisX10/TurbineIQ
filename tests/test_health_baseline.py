@@ -65,6 +65,31 @@ def test_baseline_round_trips_and_refuses_other_regressors(tmp_path) -> None:
         fit_baseline(MEASURED_TAGS, inputs[:3], residuals[:3], [start] * 3)
 
 
+def test_fit_variance_is_the_error_the_fit_really_makes(tmp_path) -> None:
+    """Many baselines of the same healthy unit: how far apart are their offsets, summed over a window?"""
+
+    rng = np.random.default_rng(3)
+    inputs = [{**_inputs(rng), "CTIM": float(rng.uniform(4, 16))} for _ in range(48)]  # winter
+    start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    times = [start + timedelta(hours=i) for i in range(48)]
+    models = [fit_baseline(MEASURED_TAGS, inputs, list(rng.normal(size=(48, 4))), times) for _ in range(400)]
+
+    def window(ctim: float) -> np.ndarray:
+        return np.array([regressor_row({**u, "CTIM": ctim}) for u in inputs])
+
+    for ctim in (10.0, 40.0):
+        rows = window(ctim)
+        sums = [float(np.sum(rows @ np.asarray(m.coefficients).T, axis=0)[0]) for m in models]
+        assert np.std(sums) == pytest.approx(np.sqrt(models[0].fit_variance(rows)), rel=0.1)
+    # Summer is far outside what the fit has seen.
+    assert models[0].fit_variance(window(40.0)) > 10 * models[0].fit_variance(window(10.0))
+
+    # A baseline saved before the covariance was kept still loads, and adds nothing.
+    old = models[0].to_dict()
+    del old["fit_covariance"]
+    assert BaselineModel.from_dict(old).fit_variance(window(40.0)) == 0.0
+
+
 @pytest.fixture(scope="module")
 def mismatched_plant_model():
     from turbineiq.engineering.ge6b03 import ModelAssumptions

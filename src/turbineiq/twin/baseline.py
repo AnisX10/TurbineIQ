@@ -52,6 +52,9 @@ class BaselineModel:
     samples: int
     start: datetime
     end: datetime
+    # Covariance of the fitted coefficients for a tag with unit measurement noise. None in
+    # baselines saved before it was kept.
+    fit_covariance: tuple[tuple[float, ...], ...] | None = None
 
     @property
     def label(self) -> str:
@@ -60,8 +63,21 @@ class BaselineModel:
     def offset(self, inputs: dict[str, float]) -> np.ndarray:
         return np.asarray(self.coefficients) @ regressor_row(inputs)
 
+    def fit_variance(self, rows: np.ndarray) -> float:
+        """Variance the fit's own error adds to the sum of one tag's residuals at ``rows``
+        (one regressor row per sample), in units of its measurement noise variance.
+
+        The error is the same function of the operating point for every sample, so it adds up
+        instead of averaging out, and grows away from the conditions the fit has seen.
+        """
+
+        if self.fit_covariance is None:
+            return 0.0
+        total = np.sum(rows, axis=0)
+        return float(total @ np.asarray(self.fit_covariance) @ total)
+
     def to_dict(self) -> dict:
-        return {
+        payload = {
             "tags": list(self.tags),
             "regressors": list(REGRESSORS),
             "coefficients": [list(row) for row in self.coefficients],
@@ -70,11 +86,15 @@ class BaselineModel:
             "start": self.start.isoformat(),
             "end": self.end.isoformat(),
         }
+        if self.fit_covariance is not None:
+            payload["fit_covariance"] = [list(row) for row in self.fit_covariance]
+        return payload
 
     @classmethod
     def from_dict(cls, payload: dict) -> BaselineModel:
         if tuple(payload.get("regressors", ())) != REGRESSORS:
             raise ValueError("baseline was fitted with different regressors")
+        covariance = payload.get("fit_covariance")
         return cls(
             tags=tuple(payload["tags"]),
             coefficients=tuple(tuple(float(v) for v in row) for row in payload["coefficients"]),
@@ -82,6 +102,9 @@ class BaselineModel:
             samples=int(payload["samples"]),
             start=datetime.fromisoformat(payload["start"]),
             end=datetime.fromisoformat(payload["end"]),
+            fit_covariance=None
+            if covariance is None
+            else tuple(tuple(float(v) for v in row) for row in covariance),
         )
 
     def save(self, path: Path) -> None:
@@ -110,6 +133,8 @@ def fit_baseline(
     fitted = X @ coefficients.T
     dof = max(len(X) - len(REGRESSORS), 1)
     residual_std = np.sqrt(np.sum((Y - fitted) ** 2, axis=0) / dof)
+    solve = np.linalg.inv(X.T @ X + penalty)
+    covariance = solve @ X.T @ X @ solve
     return BaselineModel(
         tags=tags,
         coefficients=tuple(tuple(map(float, row)) for row in coefficients),
@@ -117,4 +142,5 @@ def fit_baseline(
         samples=len(X),
         start=min(times),
         end=max(times),
+        fit_covariance=tuple(tuple(map(float, row)) for row in covariance),
     )

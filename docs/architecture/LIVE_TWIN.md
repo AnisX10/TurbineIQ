@@ -111,6 +111,10 @@ decision is refused with a 503 and not recorded, so it can be made again. When t
 starts it loads recommendations that are still open from the database, so a
 restart does not hide them.
 
+A recommendation also closes by itself, with the status `expired` and a reason, when it no longer
+applies: the same work was done on a person's own command or a filter trip, or the simulator was
+started again.
+
 ### When something stops or restarts
 
 | What | What happens |
@@ -118,7 +122,7 @@ restart does not hide them.
 | Database | The ingest and health services reconnect and carry on. Samples that arrive while it is down are lost and counted in the log |
 | MQTT broker | The simulator holds its clock until the broker is back. All services subscribe again. The live page says "No connection to the simulator" and the Unity app "No plant data" meanwhile |
 | Plant simulator | A sample with sequence number 1 (or a clock more than an hour back) starts a new run: the pages clear, the health estimate starts again on the saved baseline, and open recommendations of the old run get the status `expired`, which also closes their work orders |
-| Health service | It picks up the recommendations still waiting for a decision instead of raising them twice. The advisor's running total of fouling loss starts again |
+| Health service | It picks up the recommendations still waiting for a decision instead of raising them twice. Work done on a person's own command while it was down does not close them: reject them by hand. The advisor's running total of fouling loss starts again |
 | A page | It reconnects by itself, with a growing pause between tries |
 
 ### End-to-end check
