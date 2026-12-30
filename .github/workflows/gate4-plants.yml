@@ -1,0 +1,51 @@
+name: Gate 4 on ten plants
+
+# The check described in src/turbineiq/validation/gate4_plants.py, one job per plant, plus the
+# original gate 4 (seed 41) to show that its numbers did not move. Started by hand; the results
+# are the run's artifacts. The committed ones are in docs/validation/gate4-plants/.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plant:
+    name: plant ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [501, 502, 503, 504, 505, 506, 507, 508, 509, 510]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - run: >
+          python -W ignore -m turbineiq.validation.gate4_plants
+          --seeds ${{ matrix.seed }} --workers 2 --out out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plant-${{ matrix.seed }}
+          path: out
+
+  original:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - run: mkdir out && python -W ignore -m turbineiq.validation.gate4 | tee out/gate4.jsonl
+      - run: pip freeze > out/ENV.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gate4-original
+          path: out
