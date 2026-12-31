@@ -1,8 +1,9 @@
 # Plan: what fouling costs the grid, and what wash timing can recover
 
-**Status (31 Dec 2026): frozen with the commit that starts the tuning (this one).** The supervisor accepted the wider thesis scope
-and the author gave the go-ahead on 31 Dec 2026. After that commit only the tuned intervals and this status may change.
-The two earlier final tests stay as they are and are never repeated.
+**Status (31 Dec 2026): frozen, calendars tuned, test started once with the commit that adds this line.** The
+supervisor accepted the wider thesis scope and the author gave the go-ahead on 31 Dec 2026. The plan was frozen at commit
+0da9452, before the tuning; only the tuned intervals and this status were added since. The two earlier final tests stay
+as they are and are never repeated.
 
 ## Questions
 
@@ -79,7 +80,9 @@ are assumptions here, and these cases cover other values. Ten plants each, twin 
 1. The tuning runs once and writes `calendar_tuned` for each load pattern (`docs/validation/research/grid-tuning/`).
 2. The test runs once with those intervals (`docs/validation/research/grid-test/`). The result is published whatever it
    is. Failed jobs are run again with the same seeds; a finished run is never replaced.
-3. Code: `turbineiq.validation.grid_study` and `.github/workflows/grid-study.yml`.
+3. **Tuned intervals** ([runs](../validation/research/grid-tuning/)): 45 days in `constant`, 7k USD a year ahead of 30 days
+   on average, and 60 days in `daily_cycle`, 5k ahead of 90 days.
+4. Code: `turbineiq.validation.grid_study` and `.github/workflows/grid-study.yml`.
 
 ## Known limits, to be stated with the result
 
