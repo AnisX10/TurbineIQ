@@ -1,8 +1,8 @@
 # Plan: what fouling costs the grid, and what wash timing can recover
 
-**Status (31 Dec 2026): frozen, calendars tuned, test started once with the commit that adds this line.** The
+**Status (31 Dec 2026): done. Tuned and tested once, verdict inconclusive ([result](../validation/research/grid-test/README.md)).** The
 supervisor accepted the wider thesis scope and the author gave the go-ahead on 31 Dec 2026. The plan was frozen at commit
-0da9452, before the tuning; only the tuned intervals and this status were added since. The two earlier final tests stay
+0da9452, before the tuning; only the tuned intervals and the status changed since. The two earlier final tests stay
 as they are and are never repeated.
 
 ## Questions
