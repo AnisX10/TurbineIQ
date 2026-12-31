@@ -15,7 +15,7 @@ Commands come from a fixed allowlist and act on this simulator only.
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 from turbineiq.engineering.offdesign import Ge6b03OffDesign, OffDesignPoint
@@ -173,6 +173,8 @@ class PlantSimulator:
     # Dust days from a site's dust climate (Phase 11, plant.dust). They set when filters
     # load and the compressor fouls; None = the same rate every day, as before.
     dust: DustCalendar | None = None
+    # Hours off line for a wash. None = the usual length in ``COMMANDS``.
+    wash_stop_h: float | None = None
 
     def __post_init__(self) -> None:
         if self.step_minutes <= 0:
@@ -218,6 +220,8 @@ class PlantSimulator:
             return CommandResult(command, False, f"unknown command {name!r}")
         if set(command) - {"command", "mw", "request_id"}:
             return CommandResult(command, False, "unexpected fields in command")
+        if name == OFFLINE_WASH and self.wash_stop_h is not None:
+            spec = replace(spec, duration_h=self.wash_stop_h)
 
         if name in (OFFLINE_WASH, FILTER_CHANGE):
             if self.status in BUSY_STATES:

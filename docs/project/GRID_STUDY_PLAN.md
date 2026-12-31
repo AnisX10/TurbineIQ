@@ -1,8 +1,8 @@
 # Plan: what fouling costs the grid, and what wash timing can recover
 
-**Status (31 Dec 2026): draft. Nothing is frozen, no code is written and no run has started.** It waits for the
-supervisor's agreement on the wider thesis scope and the author's go-ahead. The two final tests stay as they are and are
-never repeated.
+**Status (31 Dec 2026): frozen with the commit that starts the tuning.** The supervisor accepted the wider thesis scope
+and the author gave the go-ahead on 31 Dec 2026. After that commit only the tuned intervals and this status may change.
+The two earlier final tests stay as they are and are never repeated.
 
 ## Questions
 
@@ -20,11 +20,11 @@ patterns ([results](../validation/research/RESULTS.md)).
 | Item | Choice |
 |---|---|
 | Site | Hassi R'Mel climate (`--climate hassi_rmel`), which brings its own dust days |
-| Limits | `day_crew` and `tight_grid`, as in case C2 of the first test |
+| Limits | A day crew (07:00 to 19:00, weekdays) and refused outages: `day_crew` and `tight_grid`, as in case C2 of the first test |
 | Load | `constant` (base load) and `daily_cycle` (part load at night) |
 | Length and prices | Two years, the first test's prices |
-| Twin | Settings of the second test, unchanged. No new wash rule |
-| Peak hours | June to August, 12:00 to 20:00 plant time (two 4 h steps). **Assumed**: the 2026 national record came at 14:30 on 19 August. To be confirmed |
+| Twin | Settings of the second test (`--whole-cycle --planner on`), unchanged. No new wash rule |
+| Peak hours | June to August, 12:00 to 20:00 on the simulator's UTC clock, which is 13:00 to 21:00 in Algeria. **Assumed**: the 2026 national record came at [14:30 on 19 August](https://fr.allafrica.com/stories/202608200392.html). Every run stores its energy by month and 4 h block, so another window can be read later without a new run |
 
 The grid calendar is synthetic: outages refused on 25 % of summer days and 5 % of others, two planned and two unplanned
 line outages a year. It stands for one unit on one line, not for the Algerian network.
@@ -34,7 +34,7 @@ line outages a year. It stands for one unit on one line, not for the Algerian ne
 | Policy | Role |
 |---|---|
 | Twin with planner | Under test |
-| Tuned calendar | Main comparison. Best margin of 20, 30, 45, 60, 90 and 120 days on the tuning plants, per load pattern, asking for the wash at 08:00, inside the day crew's shift |
+| Tuned calendar | Main comparison. Best margin of 20, 30, 45, 60, 90 and 120 days on the tuning plants, per load pattern, asking for the wash at 08:00, inside the crew's shift |
 | 30-day calendar | Common practice reference, as in the first test |
 | No fouling | The same plant with fouling set to zero. Reference for question 1, not a policy |
 
@@ -49,25 +49,37 @@ line outages a year. It stands for one unit on one line, not for the Algerian ne
 
 **Decision rule.** A load pattern counts as above or below zero only when the t and the bootstrap 95 % intervals agree.
 *Supported:* above zero in both patterns. *Refuted:* below zero in both. Anything else is *inconclusive*. If peak energy
-rises while the margin falls clearly, the result is reported as a trade, not as a win.
+rises while the margin is clearly below zero in a pattern, the result is reported as a trade, not as a win.
 
 ## Plants and size
 
 | Set | Seeds | Runs | Core-hours, rough |
 |---|---|---|---|
-| Tuning | 5001 to 5010 | 6 calendars x 10 x 2 patterns = 120 | 45 |
-| Test, run once | 6001 to 6030 | 3 policies and the no-fouling reference x 30 x 2 = 240 | 145 |
+| Tuning | 5001 to 5010 | 6 calendars x 10 plants x 2 patterns = 120 | 45 |
+| Main case, run once | 6001 to 6030 | 3 policies and the no-fouling reference x 30 x 2 = 240 | 145 |
+| Sensitivity, same start | 6001 to 6010 | up to 220 | 130 |
 
-No document or code in the repository mentions these seeds. The core-hours are scaled from the estimates made for the
-first test. That is a few hours on GitHub if about ten four-core jobs run at once.
+No earlier run used these seeds. The core-hours are scaled from the estimates made for the
+first test.
 
-## Order
+## Sensitivity, reported apart and never part of the verdict
 
-1. Add the measurement: energy and online hours inside the peak window, stored with each run, with tests showing that
-   existing results do not change.
-2. Review and freeze this page, with the peak hours and the tuned intervals still blank.
-3. Run the tuning, write the chosen intervals here.
-4. Run the test once, on the author's go-ahead. Publish the result whatever it is.
+The supervisor has not yet confirmed the peak hours, the wash cost, the stop length or the use of a synthetic grid. They
+are assumptions here, and these cases cover other values. Ten plants each, twin against the tuned calendar.
+
+| Case | Change |
+|---|---|
+| Other peak windows | 12 to 16, 16 to 20 and 16 to 24 UTC, and all day, from the main runs |
+| `night_crew` | A night crew as well, so a wash can avoid the peak hours altogether |
+| `dear_wash` | A wash costs 30k USD in place of 15k. The calendar keeps its interval |
+| `long_stop` | A wash stops the unit for 24 h in place of 8. That does not fit in one shift, so this case has grid limits only. All six calendars are run, and the twin is also compared with the one that turns out best on these plants |
+
+## Conduct
+
+1. The tuning runs once and writes `calendar_tuned` for each load pattern (`docs/validation/research/grid-tuning/`).
+2. The test runs once with those intervals (`docs/validation/research/grid-test/`). The result is published whatever it
+   is. Failed jobs are run again with the same seeds; a finished run is never replaced.
+3. Code: `turbineiq.validation.grid_study` and `.github/workflows/grid-study.yml`.
 
 ## Known limits, to be stated with the result
 
@@ -75,12 +87,5 @@ first test. That is a few hours on GitHub if about ten four-core jobs run at onc
 * The planner works with one flat power price. It is not told that peak hours are worth more.
 * The 8 h wash stop is optimistic against published figures. A longer stop would cost more peak energy.
 * The question was written after both final tests were known.
-
-## Open points
-
-1. Should a night crew be part of the main case? The day crew works 07:00 to 19:00, so an 8 h wash in 4 h steps always
-   takes one step of peak hours. The planner can then only move a wash to another day. With a night crew it could avoid
-   the peak altogether.
-2. Are June to August, 12:00 to 20:00, the right peak hours?
-3. Is a synthetic grid calendar acceptable to the department?
-4. What are a realistic stop length and wash cost?
+* With a day crew, an 8 h wash always takes one 4 h step of the peak hours. The twin can only move it to another day, or
+  wash less often in summer. The night-crew case shows what that costs.

@@ -34,7 +34,8 @@ Start with the [architecture overview](architecture/OVERVIEW.md), then the [real
 | [Real-data check](validation/REAL_DATA_CHECK.md) | Twin against five years of a real gas turbine (UCI 551): accuracy, filter changes, limits |
 | [Research test run](validation/research/RESULTS.md) | RQ2 and RQ3: the twin against tuned and 30-day calendars, 1,710 two-year runs |
 | [Fuel and CO2 of wash timing](validation/research/energy/README.md) | Exploratory reading of the saved runs of both tests: fuel, CO2 and profit per wash policy |
-| [Grid study plan](project/GRID_STUDY_PLAN.md) | Draft, not run: what fouling costs at peak hours and what wash timing recovers |
+| [Hydrogen blend](validation/research/hydrogen/README.md) | Calculation: 0 to 30 % hydrogen by volume in the turbine model, against a clean compressor |
+| [Grid study plan](project/GRID_STUDY_PLAN.md) | What fouling costs at peak hours and what wash timing recovers: questions, rule and sensitivity cases |
 | [Synthetic scenarios](validation/SYNTHETIC_SCENARIOS.md) | Seeded scenario bank used by the earlier workbench |
 | Raw results | [real-data/](validation/real-data/), [gate5/](validation/gate5/), [gate5-site/](validation/gate5-site/) |
 
