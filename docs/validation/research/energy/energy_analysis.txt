@@ -1,0 +1,70 @@
+CO2 factor 54.83 kg/GJ
+
+FIRST TEST (mean of the two years)
+twin minus calendar | fuel and CO2 per MWh, % | CO2 at equal output, t/yr | energy, MWh/yr | washes/yr | margin, kUSD/yr
+C0 constant vs calendar_45d | +0.044 (-0.006 to +0.095) | +96.428 (-10.545 to +203.401) | -70.645 (-315.165 to +173.875) | -0.833 (-1.344 to -0.323) | +2.594 (-0.653 to +5.841)
+C0 dust_season vs calendar_45d | +0.055 (-0.002 to +0.112) | +119.078 (-1.706 to +239.862) | -190.147 (-462.284 to +81.991) | -0.717 (-1.314 to -0.119) | -0.997 (-5.338 to +3.344)
+C0 daily_cycle vs calendar_60d | +0.133 (+0.082 to +0.184) | +255.394 (+158.065 to +352.723) | -362.958 (-522.760 to -203.157) | -1.317 (-1.767 to -0.866) | -4.117 (-7.281 to -0.952)
+C1 constant vs calendar_45d | +0.061 (+0.014 to +0.107) | +131.034 (+32.016 to +230.052) | -215.442 (-453.020 to +22.137) | -0.883 (-1.337 to -0.430) | -1.047 (-4.428 to +2.333)
+C1 dust_season vs calendar_45d | +0.056 (+0.002 to +0.110) | +120.995 (+5.946 to +236.044) | -254.745 (-540.781 to +31.291) | -0.633 (-1.131 to -0.136) | -3.435 (-7.786 to +0.916)
+C1 daily_cycle vs calendar_90d | -0.110 (-0.174 to -0.045) | -209.616 (-332.532 to -86.700) | +371.632 (+166.879 to +576.384) | +0.717 (+0.260 to +1.173) | +0.820 (-3.079 to +4.718)
+C2 constant vs calendar_45d | +0.062 (+0.013 to +0.111) | +133.210 (+28.544 to +237.876) | -235.352 (-492.589 to +21.885) | -0.800 (-1.269 to -0.331) | -0.771 (-4.082 to +2.540)
+C2 dust_season vs calendar_45d | +0.053 (-0.002 to +0.107) | +113.098 (-2.062 to +228.258) | -248.893 (-540.935 to +43.148) | -0.483 (-0.994 to +0.027) | -2.908 (-7.566 to +1.750)
+C2 daily_cycle vs calendar_90d | -0.131 (-0.190 to -0.072) | -249.165 (-360.675 to -137.656) | +445.380 (+258.865 to +631.895) | +0.917 (+0.489 to +1.344) | +1.883 (-1.528 to +5.294)
+
+SECOND TEST (rolling year)
+twin minus calendar | fuel and CO2 per MWh, % | CO2 at equal output, t/yr | energy, MWh/yr | washes/yr | margin, kUSD/yr
+usual constant vs calendar_40d | -0.078 (-0.119 to -0.036) | -164.558 (-252.341 to -76.776) | +335.537 (+148.730 to +522.343) | +0.864 (+0.394 to +1.334) | +1.270 (-0.780 to +3.320)
+varied constant vs A_nominal_calendar | -0.138 (-0.215 to -0.062) | -291.932 (-454.199 to -129.664) | +470.655 (+177.999 to +763.311) | +1.981 (+0.900 to +3.061) | +21.278 (+12.778 to +29.779)
+varied constant vs B_updated_calendar | -0.055 (-0.111 to +0.001) | -115.146 (-233.787 to +3.496) | +303.299 (+103.576 to +503.023) | +0.401 (-0.534 to +1.336) | +10.886 (+5.315 to +16.457)
+varied constant vs robust_calendar | -0.138 (-0.215 to -0.062) | -291.932 (-454.199 to -129.664) | +470.655 (+177.999 to +763.311) | +1.981 (+0.900 to +3.061) | +21.278 (+12.778 to +29.779)
+varied constant vs hindsight_calendar | -0.055 (-0.084 to -0.026) | -117.051 (-179.402 to -54.699) | +132.369 (+34.837 to +229.902) | +0.949 (+0.474 to +1.423) | -5.598 (-7.639 to -3.556)
+usual dust_season vs calendar_40d | -0.094 (-0.138 to -0.050) | -197.662 (-290.639 to -104.686) | +353.191 (+149.423 to +556.959) | +1.209 (+0.727 to +1.692) | -0.448 (-2.968 to +2.071)
+varied dust_season vs A_nominal_calendar | -0.148 (-0.230 to -0.065) | -311.015 (-485.327 to -136.703) | +429.508 (+117.539 to +741.477) | +2.333 (+1.147 to +3.520) | +20.348 (+10.117 to +30.579)
+varied dust_season vs B_updated_calendar | -0.057 (-0.118 to +0.005) | -118.053 (-247.983 to +11.876) | +282.087 (+68.001 to +496.173) | +0.501 (-0.503 to +1.504) | +9.985 (+3.676 to +16.293)
+varied dust_season vs robust_calendar | -0.148 (-0.230 to -0.065) | -311.015 (-485.327 to -136.703) | +429.508 (+117.539 to +741.477) | +2.333 (+1.147 to +3.520) | +20.348 (+10.117 to +30.579)
+varied dust_season vs hindsight_calendar | -0.070 (-0.101 to -0.039) | -149.057 (-214.892 to -83.222) | +88.910 (-9.818 to +187.638) | +1.466 (+0.934 to +1.999) | -9.693 (-12.553 to -6.833)
+usual daily_cycle vs calendar_75d | -0.072 (-0.123 to -0.021) | -136.470 (-233.406 to -39.535) | +215.582 (+42.376 to +388.787) | +0.603 (+0.228 to +0.978) | +1.134 (-1.462 to +3.731)
+varied daily_cycle vs A_nominal_calendar | -0.052 (-0.116 to +0.012) | -98.481 (-220.278 to +23.316) | +194.589 (+14.435 to +374.743) | +0.267 (-0.393 to +0.927) | +18.126 (+10.803 to +25.449)
+varied daily_cycle vs B_updated_calendar | +0.134 (+0.088 to +0.179) | +255.916 (+168.421 to +343.411) | -101.752 (-208.124 to +4.621) | -2.370 (-3.063 to -1.678) | +7.534 (+2.355 to +12.714)
+varied daily_cycle vs robust_calendar | +0.058 (+0.002 to +0.113) | +111.032 (+5.412 to +216.652) | -67.047 (-208.449 to +74.355) | -0.955 (-1.615 to -0.295) | +14.271 (+7.211 to +21.330)
+varied daily_cycle vs hindsight_calendar | +0.113 (+0.083 to +0.143) | +216.309 (+158.935 to +273.683) | -241.144 (-315.671 to -166.616) | -1.415 (-1.784 to -1.046) | -4.351 (-7.985 to -0.717)
+
+WASH INTERVAL TRADE-OFF, varied conditions, means of 60 plants
+interval | washes/yr | CO2 kg/MWh | energy MWh/yr | margin kUSD/yr below the best interval on average
+constant
+  calendar_20d | 18.2 | 614.12 | 347036 | +60.6
+  calendar_30d | 12.2 | 615.60 | 347050 | +4.1
+  calendar_40d | 9.1 | 616.73 | 346543 | +0.0
+  calendar_50d | 7.3 | 617.63 | 345953 | +10.8
+  calendar_60d | 6.1 | 618.37 | 345371 | +27.0
+  calendar_75d | 4.9 | 619.27 | 344594 | +52.1
+  calendar_90d | 4.1 | 619.97 | 343940 | +75.3
+  calendar_120d | 3.0 | 621.02 | 342912 | +113.8
+  twin | 11.1 | 615.87 | 347013 | -21.3
+  calendar_40d to calendar_30d: 4118 USD/yr, 389 t CO2/yr, 11 USD/t
+  calendar_40d to calendar_20d: 60623 USD/yr, 898 t CO2/yr, 67 USD/t
+dust_season
+  calendar_20d | 18.2 | 615.15 | 345583 | +56.3
+  calendar_30d | 12.2 | 616.69 | 345513 | +3.9
+  calendar_40d | 9.1 | 617.83 | 345002 | +0.0
+  calendar_50d | 7.3 | 618.71 | 344443 | +9.2
+  calendar_60d | 6.1 | 619.47 | 343846 | +25.9
+  calendar_75d | 4.9 | 620.26 | 343209 | +44.8
+  calendar_90d | 4.1 | 620.94 | 342600 | +65.5
+  calendar_120d | 3.0 | 621.95 | 341628 | +101.5
+  twin | 11.5 | 616.91 | 345431 | -20.3
+  calendar_40d to calendar_30d: 3856 USD/yr, 391 t CO2/yr, 10 USD/t
+  calendar_40d to calendar_20d: 56296 USD/yr, 921 t CO2/yr, 61 USD/t
+daily_cycle
+  calendar_20d | 18.2 | 639.75 | 297314 | +117.1
+  calendar_30d | 12.2 | 640.99 | 297863 | +36.7
+  calendar_40d | 9.1 | 641.91 | 297893 | +9.6
+  calendar_50d | 7.3 | 642.63 | 297774 | +0.6
+  calendar_60d | 6.1 | 643.22 | 297597 | +0.0
+  calendar_75d | 4.9 | 643.93 | 297335 | +3.9
+  calendar_90d | 4.1 | 644.49 | 297087 | +10.3
+  calendar_120d | 3.0 | 645.31 | 296681 | +23.5
+  twin | 5.1 | 643.59 | 297530 | -14.3
+  calendar_60d to calendar_30d: 36678 USD/yr, 663 t CO2/yr, 55 USD/t
+  calendar_60d to calendar_20d: 117141 USD/yr, 1031 t CO2/yr, 114 USD/t
