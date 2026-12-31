@@ -1,0 +1,149 @@
+name: Grid study
+
+# docs/project/GRID_STUDY_PLAN.md. A push whose head commit message starts with "[grid-tuning-run]"
+# tunes the calendars (seeds 5001-5010); "[grid-study-run]" makes the one test run (6001-6030).
+# The plan job claims each half on the branch (STARTED.txt), so each happens once. If jobs fail,
+# use "Re-run failed jobs". The summary commits all runs under docs/validation/research/.
+on:
+  push:
+    branches: [claude/project-thread-r1nmb1]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: grid-study-${{ startsWith(github.event.head_commit.message, '[grid-') && 'run' || github.run_id }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  HALF: ${{ startsWith(github.event.head_commit.message, '[grid-tuning-run]') && 'tuning' || 'test' }}
+  OUT: docs/validation/research/grid-${{ startsWith(github.event.head_commit.message, '[grid-tuning-run]') && 'tuning' || 'test' }}
+  RESULT: ${{ startsWith(github.event.head_commit.message, '[grid-tuning-run]') && 'tuning.json' || 'report.json' }}
+  TUNING: docs/validation/research/grid-tuning/tuning.json
+
+jobs:
+  plan:
+    if: >-
+      startsWith(github.event.head_commit.message, '[grid-tuning-run]') ||
+      startsWith(github.event.head_commit.message, '[grid-study-run]')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # STARTED.txt
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      expected: ${{ steps.plan.outputs.expected }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Refuse a second run
+        run: .github/adaptivity-claim.sh check "$OUT" "$RESULT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - id: plan
+        run: |
+          options=(plan "$HALF")
+          if [ "$HALF" = test ]; then options+=(--tuning "$TUNING"); fi
+          # Assign first: a failure inside echo "$(...)" would be hidden.
+          matrix=$(python -W ignore -m turbineiq.validation.grid_study "${options[@]}")
+          expected=$(python -W ignore -m turbineiq.validation.grid_study "${options[@]}" --count)
+          { echo "matrix=$matrix"; echo "expected=$expected"; } >> "$GITHUB_OUTPUT"
+      - name: Claim the run
+        run: .github/adaptivity-claim.sh claim "$OUT" "$RESULT"
+
+  run:
+    needs: plan
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - name: gate 5
+        run: >
+          python -W ignore -m turbineiq.validation.gate5 --quiet --workers 4 --days 730 --rolling-year
+          --first-seed ${{ matrix.first_seed }} --seeds ${{ matrix.seeds }}
+          --environments ${{ matrix.environment }}
+          --policies ${{ matrix.policies }}
+          --site docs/validation/gate5-site/site.json
+          --climate hassi_rmel --grid tight_grid --calendar-hour 8 --whole-cycle --planner on
+          ${{ matrix.crews && format('--crews {0}', matrix.crews) || '' }}
+          ${{ matrix.stress && format('--stress {0}', matrix.stress) || '' }}
+          --out out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: part-${{ matrix.name }}
+          path: out/runs.jsonl
+          overwrite: true  # a rerun of a failed job replaces its partial file
+
+  summary:
+    needs: [plan, run]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # the results
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}  # the commit that ran, not the branch tip
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+          pattern: part-*
+      - name: Join the runs, only if all are there
+        run: |
+          mkdir -p "$OUT"
+          cat parts/*/runs.jsonl > "$OUT/runs.jsonl"
+          got=$(wc -l < "$OUT/runs.jsonl")
+          echo "runs: $got of ${{ needs.plan.outputs.expected }}"
+          test "$got" -eq "${{ needs.plan.outputs.expected }}" || { echo "missing runs: rerun the failed jobs"; exit 1; }
+      # Kept before anything reads them: if the step below fails, fix it and use these runs again.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-runs
+          path: ${{ env.OUT }}/runs.jsonl
+          overwrite: true
+      - name: Read the runs and commit the results
+        run: |
+          if [ "$HALF" = tuning ]; then
+            python -W ignore -m turbineiq.validation.grid_study choose "$OUT/runs.jsonl" --out "$OUT/$RESULT"
+          else
+            python -W ignore -m turbineiq.validation.grid_study report "$OUT/runs.jsonl" --tuning "$TUNING" --out "$OUT/$RESULT"
+          fi
+          {
+            echo "Grid study, $HALF run"
+            echo "commit: $GITHUB_SHA"
+            echo "runs: ${{ needs.plan.outputs.expected }}, all there"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            python --version
+            python -m pip freeze --exclude-editable
+          } > "$OUT/ENV.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$OUT"
+          git commit -m "Grid study, $HALF run: results"
+          git fetch origin "$GITHUB_REF_NAME"
+          git rebase FETCH_HEAD
+          git push origin "HEAD:${GITHUB_REF_NAME}"

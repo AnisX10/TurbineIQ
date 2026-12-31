@@ -82,7 +82,7 @@ import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -144,6 +144,9 @@ STRESS: dict[str, Stress] = {
         "gas at 8 USD/GJ and power at 110 USD/MWh (base 2.85 and 50)",
         economics={"fuel_price_per_gj": 8.0, "power_price_per_mwh": 110.0},
     ),
+    # The grid study (docs/project/GRID_STUDY_PLAN.md).
+    "long_stop": Stress("a wash stops the unit for 24 h (base 8)", economics={"wash_downtime_h": 24.0}),
+    "no_fouling": Stress("the compressor never fouls (a reference)", fouling_depth=0.0),
     "dear_wash": Stress("a wash costs 30k USD (base 15k)", economics={"wash_direct_cost": 30_000.0}),
 }
 
@@ -266,6 +269,10 @@ class PolicyResult:
     # With ``rolling_year_usd``: the same mean over 365-day windows of energy, fuel and jobs.
     # The score is linear in the prices, so these four give it at any prices (``reprice``).
     rolling_year_amounts: dict[str, float] | None = None
+    # Energy (MWh) and hours on line over the whole run, by month (12 rows) and by 4 h block of
+    # the simulator's UTC day (6 columns). Any peak window can be read from them afterwards.
+    energy_by_month_block: list[list[float]] | None = None
+    online_h_by_month_block: list[list[float]] | None = None
 
     @property
     def score_usd(self) -> float:
@@ -365,6 +372,7 @@ def run_policy(
         seed=seed,
         rates=plant_rates(environment, seed, site, stress),
         sensors=SensorModel(seed=seed),
+        wash_stop_h=economics.wash_downtime_h,
         crews=None if crews is None else (CrewRoster.unlimited() if crews == "unlimited" else roster(crews, seed)),
         grid_calendar=calendar,
         **(
@@ -411,6 +419,8 @@ def run_policy(
     wash_days: list[int] = []
     net_by_day: list[float] = []
     amounts_by_day: list[tuple[float, float, int, int]] = []  # cumulative, like net_by_day
+    energy_blocks = [[0.0] * (24 // STEP_H) for _ in range(12)]
+    online_blocks = [[0.0] * (24 // STEP_H) for _ in range(12)]
     filter_due = False  # a filter change the crews or the grid refused; asked again each step
     last_wash_h = calendar_hour  # so that every calendar wash starts at this hour
     steps = days * 24 // STEP_H
@@ -458,6 +468,9 @@ def run_policy(
             offline += STEP_H - online_h
             margin += economics.margin_per_h(mw, kg_s) * online_h
             energy += mw * online_h
+            begun = start + timedelta(hours=hour)  # a sample stands for the interval that ends at it
+            energy_blocks[begun.month - 1][begun.hour // STEP_H] += mw * online_h
+            online_blocks[begun.month - 1][begun.hour // STEP_H] += online_h
             fuel += kg_s * 3600 * online_h * economics.fuel_lhv_mj_per_kg / 1000
         else:
             offline += STEP_H
@@ -566,6 +579,8 @@ def run_policy(
         }
         if rolling_year
         else None,
+        energy_by_month_block=[[round(v, 3) for v in row] for row in energy_blocks],
+        online_h_by_month_block=[[round(v, 3) for v in row] for row in online_blocks],
     )
 
 

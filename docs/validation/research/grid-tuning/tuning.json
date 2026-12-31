@@ -1,0 +1,24 @@
+{
+ "constant": {
+  "best": "calendar_45d",
+  "mean_score_usd": {
+   "calendar_20d": 5553284.7,
+   "calendar_30d": 5604499.5,
+   "calendar_45d": 5611837.0,
+   "calendar_60d": 5596890.8,
+   "calendar_90d": 5556204.1,
+   "calendar_120d": 5516762.4
+  }
+ },
+ "daily_cycle": {
+  "best": "calendar_60d",
+  "mean_score_usd": {
+   "calendar_20d": 4564346.1,
+   "calendar_30d": 4642132.1,
+   "calendar_45d": 4680954.6,
+   "calendar_60d": 4690758.9,
+   "calendar_90d": 4685907.6,
+   "calendar_120d": 4672609.9
+  }
+ }
+}
