@@ -1,6 +1,6 @@
 # Plan: what fouling costs the grid, and what wash timing can recover
 
-**Status (31 Dec 2026): frozen with the commit that starts the tuning.** The supervisor accepted the wider thesis scope
+**Status (31 Dec 2026): frozen with the commit that starts the tuning (this one).** The supervisor accepted the wider thesis scope
 and the author gave the go-ahead on 31 Dec 2026. After that commit only the tuned intervals and this status may change.
 The two earlier final tests stay as they are and are never repeated.
 
