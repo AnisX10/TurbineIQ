@@ -1,5 +1,6 @@
 import json
 import os
+import threading
 import time
 from datetime import datetime, timezone
 
@@ -327,16 +328,29 @@ def test_end_to_end_simulator_to_timescaledb(offdesign, tmp_path) -> None:
         sim = PlantSimulator(offdesign=offdesign, start=start)
         plant = connect("127.0.0.1", MQTT_PORT, "tiq-test-plant")
         truth = tmp_path / "truth.jsonl"
-        # One base-load step subscribes the plant to its command topic.
-        published = run(sim, plant, steps=1, speed=0, truth_path=truth)
-        first_step = sim.time
-        operator = connect("127.0.0.1", MQTT_PORT, "tiq-test-operator")
-        operator.publish(
-            command_topic(asset), encode_command("load_setpoint", mw=32), qos=1
-        ).wait_for_publish(5)
-        operator.disconnect()
-        time.sleep(0.3)
-        published += run(sim, plant, steps=6, speed=0, truth_path=truth)
+        # Two base-load steps, then the operator asks for 32 MW. By the second step the broker has
+        # answered the plant's first message, so the plant is subscribed; the step ends only once
+        # the command has reached it. So the third step always runs at the new load.
+        step, steps_done, received = sim.step, [], threading.Event()
+
+        def step_then_command():
+            result = step()
+            steps_done.append(sim.time)
+            if len(steps_done) == 2:
+                deliver = plant.on_message
+                plant.on_message = lambda *args: (deliver(*args), received.set())
+                operator = connect("127.0.0.1", MQTT_PORT, "tiq-test-operator")
+                operator.loop_start()
+                operator.publish(
+                    command_topic(asset), encode_command("load_setpoint", mw=32), qos=1
+                ).wait_for_publish(5)
+                operator.loop_stop()
+                operator.disconnect()
+                assert received.wait(10)
+            return result
+
+        sim.step = step_then_command
+        published = run(sim, plant, steps=7, speed=0, truth_path=truth)
         plant.disconnect()
 
         deadline = time.time() + 10
@@ -351,7 +365,7 @@ def test_end_to_end_simulator_to_timescaledb(offdesign, tmp_path) -> None:
             rows = cursor.fetchone()[0]
             cursor.execute(
                 "SELECT avg(value) FROM telemetry WHERE time > %s AND tag = 'DWATT'",
-                (first_step,),
+                (steps_done[1],),
             )
             mean_mw = cursor.fetchone()[0]
             cursor.execute("SELECT count(*) FROM command_log WHERE sent_at >= %s", (start,))
