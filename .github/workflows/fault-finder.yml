@@ -1,0 +1,88 @@
+name: Fault finder test on 30 plants
+
+# The one test in docs/validation/fault-finder/PROTOCOL.md. It starts on a push to the working
+# branch whose head commit message starts with "[fault-test-run]", and refuses to start once
+# results are on the branch. If a job fails for a reason outside the code, re-run the failed job.
+on:
+  push:
+    branches: [claude/project-thread-o3ysa4]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fault-test
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  OUT: docs/validation/fault-finder/results
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+
+jobs:
+  plant:
+    if: startsWith(github.event.head_commit.message, '[fault-test-run]')
+    name: plant ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [9001, 9002, 9003, 9004, 9005, 9006, 9007, 9008, 9009, 9010, 9011, 9012, 9013, 9014, 9015,
+               9016, 9017, 9018, 9019, 9020, 9021, 9022, 9023, 9024, 9025, 9026, 9027, 9028, 9029, 9030]
+    steps:
+      - uses: actions/checkout@v4
+      - run: test ! -e "$OUT" || { echo "already run"; exit 1; }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - run: >
+          python -W ignore -m turbineiq.validation.fault_finder_check run --out out
+          --plants ${{ matrix.seed }} --workers 4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.seed }}
+          path: out
+          overwrite: true
+
+  summary:
+    needs: plant
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # the results
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ env.OUT }}
+          pattern: part-*
+          merge-multiple: true
+      - name: Apply the rules and commit the results
+        run: |
+          test "$(ls "$OUT"/*.json | wc -l)" -eq 300
+          python -W ignore -m turbineiq.validation.fault_finder_check report --out "$OUT"
+          {
+            echo "commit: $GITHUB_SHA"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            python --version
+            python -m pip freeze --exclude-editable
+          } > "$OUT/ENV.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$OUT"
+          git commit -m "Fault finder test on 30 plants: results"
+          git fetch origin "$GITHUB_REF_NAME"
+          git rebase FETCH_HEAD
+          git push origin "HEAD:${GITHUB_REF_NAME}"
