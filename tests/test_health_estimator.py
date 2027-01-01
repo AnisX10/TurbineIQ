@@ -291,6 +291,11 @@ def test_tracked_rates_are_the_exact_linear_filter(twin_model, monkeypatch) -> N
         assert np.allclose(estimator.ukf.x, x[:3], atol=1e-9)
         assert np.allclose(list(estimator.fouling_rate_per_h.values()), x[3:], atol=1e-10)
         assert np.allclose(np.diag(estimator.ukf.P), np.diag(p)[:3], rtol=1e-4)
+        mean, cov = estimator.fouling_state
+        keep = [0, 1, 3, 4]
+        assert np.allclose(mean, x[keep], atol=1e-9)
+        scale = np.sqrt(np.diag(p))[keep]
+        assert np.allclose(cov / np.outer(scale, scale), p[np.ix_(keep, keep)] / np.outer(scale, scale), atol=1e-3)
 
 
 def test_rates_are_off_by_default_and_stand_still_off_line(twin_model) -> None:

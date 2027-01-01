@@ -33,6 +33,9 @@ Start with the [architecture overview](architecture/OVERVIEW.md), then the [real
 |---|---|
 | [Real-data check](validation/REAL_DATA_CHECK.md) | Twin against five years of a real gas turbine (UCI 551): accuracy, filter changes, limits |
 | [Research test run](validation/research/RESULTS.md) | RQ2 and RQ3: the twin against tuned and 30-day calendars, 1,710 two-year runs |
+| [Estimator test protocol](validation/estimator-v2/PROTOCOL.md) | Rules, fixed in advance, of the one test of the estimator that tracks the fouling rate |
+| [Hybrid prediction](validation/hybrid/README.md) | Physics with a small learned correction on UCI 551, 7 and 30 days ahead (exploratory) |
+| [Fouling forecast](validation/fouling-forecast/README.md) | Fouling and extra fuel 7 and 30 days ahead on simulated plants (exploratory) |
 | [Synthetic scenarios](validation/SYNTHETIC_SCENARIOS.md) | Seeded scenario bank used by the earlier workbench |
 | Raw results | [real-data/](validation/real-data/), [gate5/](validation/gate5/), [gate5-site/](validation/gate5-site/) |
 

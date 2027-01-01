@@ -257,6 +257,17 @@ class HealthEstimator:
             return None
         return dict(zip(HEALTH_PARAMETERS[:2], map(float, self._rate), strict=True))
 
+    @property
+    def fouling_state(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """Compressor flow and efficiency loss, their two rates per hour, and the covariance of
+        these four; the input of ``twin.fouling_forecast``. None when the rate is not tracked."""
+
+        if not self.config.track_fouling_rate:
+            return None
+        cross = self._health_rate_p[:2]
+        mean = np.concatenate([self.ukf.x[:2], self._rate])
+        return mean, np.block([[self.ukf.P[:2, :2], cross], [cross.T, self._rate_p]])
+
     # -- baseline ---------------------------------------------------------------
 
     @property
