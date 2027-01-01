@@ -16,6 +16,7 @@ from turbineiq.twin.estimator import (
     UPDATED,
     EstimatorConfig,
     HealthEstimator,
+    tracking_config,
 )
 from turbineiq.twin.health_service import HealthService
 
@@ -245,3 +246,66 @@ def test_health_service_treats_a_filter_trip_as_a_filter_change(twin_model) -> N
         }
         service.on_telemetry(json.dumps(message).encode())
     assert advisor.maintenance == ["filter_change"]  # once per trip, not per sample
+
+
+def test_tracked_rates_are_the_exact_linear_filter(twin_model, monkeypatch) -> None:
+    """With a linear model the split filter must equal one Kalman filter on all five states."""
+
+    h = np.array([[140.0, -400.0, -90.0], [9.0, -3.0, -6.0], [-510.0, -430.0, -1390.0], [-0.1, -1.4, -4.6]])
+    noise = np.diag([0.8, 0.02, 2.0, 0.01]) ** 2
+    config = tracking_config()
+    estimator = HealthEstimator(offdesign=twin_model, config=config)
+    monkeypatch.setattr(estimator.ukf, "hx", lambda x, inputs: h @ x)
+    monkeypatch.setattr(estimator, "_input_sensitivity", lambda inputs: np.zeros((4, 5)))
+    monkeypatch.setattr(estimator, "_measurement_covariance", lambda inputs: noise)
+
+    x, p = np.zeros(5), np.diag([0.02**2] * 3 + [config.fouling_rate_std**2] * 2)
+    move = np.eye(5)
+    q = np.diag([*np.square(config.process_std_per_sqrt_h), *[config.fouling_rate_process_std**2] * 2])
+    rng, start = np.random.default_rng(1), datetime(2026, 4, 1, tzinfo=timezone.utc)
+    inputs = {"CTIM": 20.0, "AMB_P": 1.0, "FILTER_DP": 5.0, "IGV": 0.0, "DWATT": 40.0}
+    for hour in range(60):
+        dt = float(hour > 0)
+        move[0, 3] = move[1, 4] = dt
+        if hour == 30:  # a wash re-opens the compressor states and their rates
+            estimator.on_maintenance("offline_wash")
+            p[:2], p[:, :2] = 0.0, 0.0
+            p[0, 0] = p[1, 1] = config.wash_reset_std**2
+            p[3, 3] += config.fouling_rate_std**2
+            p[4, 4] += config.fouling_rate_std**2
+        x, p = move @ x, move @ p @ move.T + q * max(dt, 1e-6)
+        truth = np.array([-3e-5, -2e-5, -1e-6]) * hour
+        z = h @ truth + rng.multivariate_normal(np.zeros(4), noise)
+        full = np.hstack([h, np.zeros((4, 2))])
+        gain = p @ full.T @ np.linalg.inv(full @ p @ full.T + noise)
+        x, p = x + gain @ (z - full @ x), (np.eye(5) - gain @ full) @ p
+        estimator.update(
+            {
+                "time": (start + timedelta(hours=hour)).isoformat(),
+                "asset_id": "T",
+                "seq": hour + 1,
+                "status": "running",
+                "tags": {**inputs, **dict(zip(MEASURED_TAGS, map(float, z), strict=True))},
+            }
+        )
+        assert np.allclose(estimator.ukf.x, x[:3], atol=1e-9)
+        assert np.allclose(list(estimator.fouling_rate_per_h.values()), x[3:], atol=1e-10)
+        assert np.allclose(np.diag(estimator.ukf.P), np.diag(p)[:3], rtol=1e-4)
+
+
+def test_rates_are_off_by_default_and_stand_still_off_line(twin_model) -> None:
+    assert HealthEstimator(offdesign=twin_model).fouling_rate_per_h is None
+    estimator = HealthEstimator(offdesign=twin_model, config=tracking_config())
+    estimator._rate[:] = -1e-4
+    start = datetime(2026, 4, 1, tzinfo=timezone.utc)
+    for hour in range(3):
+        estimator.update(
+            {
+                "time": (start + timedelta(hours=hour)).isoformat(),
+                "asset_id": "T",
+                "seq": hour + 1,
+                "status": "offline_wash",
+                "tags": {"AMB_T": 20.0, "AMB_P": 1.0, "FILTER_DP": 5.0},
+            }
+        )
+    assert np.allclose(estimator.ukf.x, 0.0)

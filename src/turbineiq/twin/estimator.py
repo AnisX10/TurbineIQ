@@ -76,6 +76,13 @@ class EstimatorConfig:
     # Health uncertainty right after a baseline is fitted (health is zero by
     # definition at the reference period).
     baseline_initial_std: float = 0.002
+    # Also track how fast the compressor fouls (see ``tracking_config``). Off by default, so the
+    # gates and the research test runs keep the filter they were run with.
+    track_fouling_rate: bool = False
+    # Fouling rates per hour: how well they are known at the start and after a wash, and their
+    # random walk per square-root hour.
+    fouling_rate_std: float = 4e-5
+    fouling_rate_process_std: float = 2e-6
     # Parity test: window length (updates) and alarm threshold (in sigma).
     parity_window: int = 48
     parity_threshold: float = 5.0
@@ -95,6 +102,17 @@ class EstimatorConfig:
             "DWATT": 0.2,
         }
     )
+
+
+def tracking_config(**changes) -> EstimatorConfig:
+    """Settings of the estimator that tracks the fouling rate.
+
+    A plain random walk lags behind steady fouling and so reports too little of it. With the
+    rate as a state the filter follows the trend, and the walk itself can be smaller.
+    """
+
+    settings = {"track_fouling_rate": True, "process_std_per_sqrt_h": (0.8e-4, 0.8e-4, 3e-5)}
+    return EstimatorConfig(**{**settings, **changes})
 
 
 @dataclass(frozen=True)
@@ -192,6 +210,7 @@ class HealthEstimator:
 
         self.ukf.x = np.array(self._initial_health, dtype=float)
         self.ukf.P = np.diag(np.square(self.config.initial_std))
+        self._reset_rates()
         self._last_prediction = {}
         self._input_gain = None
         self._excluded.clear()
@@ -200,6 +219,43 @@ class HealthEstimator:
         self._last_time: datetime | None = None
         self.alarm: SensorAlarm | None = None
         self._baseline_samples = []
+
+    # -- fouling rates ----------------------------------------------------------
+
+    # The rates of compressor flow and efficiency loss enter the health linearly and no
+    # measurement directly. So the unscented filter keeps its three health states, and the two
+    # rates are carried beside it by the exact linear equations for the joint covariance.
+
+    def _reset_rates(self) -> None:
+        self._rate = np.zeros(2)
+        self._rate_p = np.eye(2) * self.config.fouling_rate_std**2
+        self._health_rate_p = np.zeros((3, 2))  # covariance of health with the rates
+
+    def _advance_rates(self, hours: float) -> None:
+        """Move the health along the estimated fouling rates for ``hours`` of running."""
+
+        step = np.eye(3, 2) * hours
+        cross = self._health_rate_p
+        self.ukf.x = self.ukf.x + step @ self._rate
+        self.ukf.P = self.ukf.P + step @ cross.T + cross @ step.T + step @ self._rate_p @ step.T
+        self._health_rate_p = cross + step @ self._rate_p
+        self._rate_p = self._rate_p + np.eye(2) * self.config.fouling_rate_process_std**2 * hours
+
+    def _correct_rates(self, x_prior: np.ndarray, p_prior: np.ndarray) -> None:
+        """Pass the health correction of a measurement on to the rates."""
+
+        gain = np.linalg.solve(p_prior, self._health_rate_p).T
+        self._rate = self._rate + gain @ (self.ukf.x - x_prior)
+        self._rate_p = self._rate_p - gain @ (p_prior - self.ukf.P) @ gain.T
+        self._health_rate_p = self.ukf.P @ gain.T
+
+    @property
+    def fouling_rate_per_h(self) -> dict[str, float] | None:
+        """Estimated change of compressor health per running hour; None when not tracked."""
+
+        if not self.config.track_fouling_rate:
+            return None
+        return dict(zip(HEALTH_PARAMETERS[:2], map(float, self._rate), strict=True))
 
     # -- baseline ---------------------------------------------------------------
 
@@ -230,6 +286,8 @@ class HealthEstimator:
                 self.ukf.P[i, :] = 0.0
                 self.ukf.P[:, i] = 0.0
                 self.ukf.P[i, i] = self.config.wash_reset_std**2
+            self._health_rate_p[:2] = 0.0
+            self._rate_p = self._rate_p + np.eye(2) * self.config.fouling_rate_std**2
 
     def exclude_sensor(self, tag: str) -> None:
         if tag not in MEASURED_TAGS:
@@ -255,6 +313,8 @@ class HealthEstimator:
             raise ValueError("telemetry is out of order")
         self._last_time = time
 
+        if self.config.track_fouling_rate and not self.baselining and message["status"] == "running":
+            self._advance_rates(hours)
         q = np.square(self.config.process_std_per_sqrt_h) * max(hours, 1e-6)
         self.ukf.Q = np.diag(q)
         self.ukf.predict(dt=1.0)
@@ -279,6 +339,8 @@ class HealthEstimator:
             )
             self.ukf.x, self.ukf.P = x_prior, p_prior
             return self._estimate(time, SOLVER_FAULT)
+        if self.config.track_fouling_rate:
+            self._correct_rates(x_prior, p_prior)
         self.ukf.x = np.clip(self.ukf.x, *_HEALTH_BOUNDS)
         self._last_prediction = dict(
             zip(MEASURED_TAGS, map(float, self.ukf.sigmas_h.T @ self.ukf.Wm), strict=True)
@@ -307,6 +369,7 @@ class HealthEstimator:
         # Health is zero at the reference period by definition.
         self.ukf.x = np.zeros(3)
         self.ukf.P = np.diag(np.full(3, self.config.baseline_initial_std**2))
+        self._reset_rates()
         self._input_gain = None
         self._window.clear()
         self._parity_vector = None
