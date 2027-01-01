@@ -1,0 +1,30 @@
+{
+ "case": {
+  "seed": 901704,
+  "plant": 9017,
+  "cycling": false,
+  "fault": "vane",
+  "size": 1.3133552460307865,
+  "onset_day": 137,
+  "wash_every_days": 69,
+  "dusty": false,
+  "filter_every_days": 63
+ },
+ "nis": 5.444443451007043,
+ "finder": {
+  "alarm_day": null,
+  "named": null
+ },
+ "network": {
+  "alarm_day": null,
+  "named": null
+ },
+ "patterns": {
+  "alarm_day": null,
+  "named": null
+ },
+ "power": {
+  "alarm_day": null,
+  "named": null
+ }
+}

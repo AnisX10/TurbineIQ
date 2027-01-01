@@ -1,0 +1,30 @@
+{
+ "case": {
+  "seed": 901307,
+  "plant": 9013,
+  "cycling": true,
+  "fault": "discharge_p",
+  "size": -0.29570891847082614,
+  "onset_day": 186,
+  "wash_every_days": 53,
+  "dusty": false,
+  "filter_every_days": 76
+ },
+ "nis": 5.1770270363731665,
+ "finder": {
+  "alarm_day": 191,
+  "named": "discharge_p"
+ },
+ "network": {
+  "alarm_day": 194,
+  "named": "discharge_p"
+ },
+ "patterns": {
+  "alarm_day": 193,
+  "named": "discharge_p"
+ },
+ "power": {
+  "alarm_day": null,
+  "named": null
+ }
+}

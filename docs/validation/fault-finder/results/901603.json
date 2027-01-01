@@ -1,0 +1,30 @@
+{
+ "case": {
+  "seed": 901603,
+  "plant": 9016,
+  "cycling": false,
+  "fault": "vane",
+  "size": 2.689200494856945,
+  "onset_day": 82,
+  "wash_every_days": 55,
+  "dusty": false,
+  "filter_every_days": 85
+ },
+ "error": "EOFError: Ran out of input",
+ "finder": {
+  "alarm_day": null,
+  "named": null
+ },
+ "network": {
+  "alarm_day": null,
+  "named": null
+ },
+ "patterns": {
+  "alarm_day": null,
+  "named": null
+ },
+ "power": {
+  "alarm_day": null,
+  "named": null
+ }
+}

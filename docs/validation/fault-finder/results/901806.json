@@ -1,0 +1,30 @@
+{
+ "case": {
+  "seed": 901806,
+  "plant": 9018,
+  "cycling": true,
+  "fault": "exhaust_t",
+  "size": -9.300760813455568,
+  "onset_day": 84,
+  "wash_every_days": 33,
+  "dusty": false,
+  "filter_every_days": 67
+ },
+ "nis": 4.60573850696828,
+ "finder": {
+  "alarm_day": 143,
+  "named": "exhaust_t"
+ },
+ "network": {
+  "alarm_day": 142,
+  "named": "exhaust_t"
+ },
+ "patterns": {
+  "alarm_day": 214,
+  "named": "fuel"
+ },
+ "power": {
+  "alarm_day": null,
+  "named": null
+ }
+}

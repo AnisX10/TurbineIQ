@@ -1,0 +1,194 @@
+{
+ "finder": {
+  "healthy_years": 400,
+  "healthy_years_with_alarm": 19,
+  "faults": {
+   "vane": {
+    "years": 200,
+    "found": 142,
+    "named_right": 140,
+    "alarm_before_the_fault": 4,
+    "median_days_to_find": 10.0
+   },
+   "exhaust_t": {
+    "years": 200,
+    "found": 67,
+    "named_right": 55,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 42.0
+   },
+   "discharge_t": {
+    "years": 100,
+    "found": 31,
+    "named_right": 18,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 46.0
+   },
+   "discharge_p": {
+    "years": 100,
+    "found": 78,
+    "named_right": 62,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 18.0
+   },
+   "fuel": {
+    "years": 100,
+    "found": 87,
+    "named_right": 81,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 11.0
+   },
+   "output": {
+    "years": 100,
+    "found": 36,
+    "named_right": 28,
+    "alarm_before_the_fault": 3,
+    "median_days_to_find": 22.0
+   }
+  }
+ },
+ "network": {
+  "healthy_years": 400,
+  "healthy_years_with_alarm": 18,
+  "faults": {
+   "vane": {
+    "years": 200,
+    "found": 136,
+    "named_right": 133,
+    "alarm_before_the_fault": 4,
+    "median_days_to_find": 11.0
+   },
+   "exhaust_t": {
+    "years": 200,
+    "found": 74,
+    "named_right": 65,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 37.5
+   },
+   "discharge_t": {
+    "years": 100,
+    "found": 33,
+    "named_right": 18,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 36.0
+   },
+   "discharge_p": {
+    "years": 100,
+    "found": 77,
+    "named_right": 64,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 19.0
+   },
+   "fuel": {
+    "years": 100,
+    "found": 89,
+    "named_right": 82,
+    "alarm_before_the_fault": 1,
+    "median_days_to_find": 11.0
+   },
+   "output": {
+    "years": 100,
+    "found": 35,
+    "named_right": 31,
+    "alarm_before_the_fault": 2,
+    "median_days_to_find": 22.0
+   }
+  }
+ },
+ "patterns": {
+  "healthy_years": 400,
+  "healthy_years_with_alarm": 22,
+  "faults": {
+   "vane": {
+    "years": 200,
+    "found": 126,
+    "named_right": 124,
+    "alarm_before_the_fault": 2,
+    "median_days_to_find": 8.0
+   },
+   "exhaust_t": {
+    "years": 200,
+    "found": 50,
+    "named_right": 27,
+    "alarm_before_the_fault": 1,
+    "median_days_to_find": 38.5
+   },
+   "discharge_t": {
+    "years": 100,
+    "found": 23,
+    "named_right": 12,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 33.0
+   },
+   "discharge_p": {
+    "years": 100,
+    "found": 68,
+    "named_right": 63,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 17.0
+   },
+   "fuel": {
+    "years": 100,
+    "found": 86,
+    "named_right": 86,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 12.0
+   },
+   "output": {
+    "years": 100,
+    "found": 33,
+    "named_right": 23,
+    "alarm_before_the_fault": 2,
+    "median_days_to_find": 21.0
+   }
+  }
+ },
+ "power": {
+  "healthy_years": 400,
+  "healthy_years_with_alarm": 11,
+  "faults": {
+   "vane": {
+    "years": 200,
+    "found": 23,
+    "named_right": 0,
+    "alarm_before_the_fault": 2,
+    "median_days_to_find": 39.0
+   },
+   "exhaust_t": {
+    "years": 200,
+    "found": 6,
+    "named_right": 0,
+    "alarm_before_the_fault": 4,
+    "median_days_to_find": 21.0
+   },
+   "discharge_t": {
+    "years": 100,
+    "found": 0,
+    "named_right": 0,
+    "alarm_before_the_fault": 1,
+    "median_days_to_find": null
+   },
+   "discharge_p": {
+    "years": 100,
+    "found": 2,
+    "named_right": 0,
+    "alarm_before_the_fault": 2,
+    "median_days_to_find": 36.5
+   },
+   "fuel": {
+    "years": 100,
+    "found": 2,
+    "named_right": 0,
+    "alarm_before_the_fault": 2,
+    "median_days_to_find": 50.0
+   },
+   "output": {
+    "years": 100,
+    "found": 1,
+    "named_right": 0,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 4.0
+   }
+  }
+ }
+}

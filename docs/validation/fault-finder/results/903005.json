@@ -1,0 +1,30 @@
+{
+ "case": {
+  "seed": 903005,
+  "plant": 9030,
+  "cycling": false,
+  "fault": "exhaust_t",
+  "size": 4.904963495720764,
+  "onset_day": 63,
+  "wash_every_days": 71,
+  "dusty": false,
+  "filter_every_days": 148
+ },
+ "nis": 5.269875469613734,
+ "finder": {
+  "alarm_day": null,
+  "named": null
+ },
+ "network": {
+  "alarm_day": null,
+  "named": null
+ },
+ "patterns": {
+  "alarm_day": null,
+  "named": null
+ },
+ "power": {
+  "alarm_day": null,
+  "named": null
+ }
+}
