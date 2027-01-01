@@ -1,0 +1,219 @@
+{
+ "finder": {
+  "healthy_years": 90,
+  "healthy_years_with_alarm": 5,
+  "faults": {
+   "vane": {
+    "years": 60,
+    "found": 38,
+    "named_right": 38,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 7.0
+   },
+   "exhaust_t": {
+    "years": 60,
+    "found": 23,
+    "named_right": 18,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 51.0
+   },
+   "discharge_t": {
+    "years": 22,
+    "found": 3,
+    "named_right": 1,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 67.0
+   },
+   "discharge_p": {
+    "years": 22,
+    "found": 13,
+    "named_right": 11,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 16.0
+   },
+   "fuel": {
+    "years": 23,
+    "found": 20,
+    "named_right": 16,
+    "alarm_before_the_fault": 1,
+    "median_days_to_find": 20.0
+   },
+   "output": {
+    "years": 23,
+    "found": 9,
+    "named_right": 8,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 47.0
+   }
+  }
+ },
+ "network": {
+  "healthy_years": 90,
+  "healthy_years_with_alarm": 6,
+  "faults": {
+   "vane": {
+    "years": 60,
+    "found": 35,
+    "named_right": 32,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 7.0
+   },
+   "exhaust_t": {
+    "years": 60,
+    "found": 26,
+    "named_right": 26,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 35.0
+   },
+   "discharge_t": {
+    "years": 22,
+    "found": 6,
+    "named_right": 1,
+    "alarm_before_the_fault": 1,
+    "median_days_to_find": 72.0
+   },
+   "discharge_p": {
+    "years": 22,
+    "found": 13,
+    "named_right": 12,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 13.0
+   },
+   "fuel": {
+    "years": 23,
+    "found": 21,
+    "named_right": 17,
+    "alarm_before_the_fault": 1,
+    "median_days_to_find": 15.0
+   },
+   "output": {
+    "years": 23,
+    "found": 10,
+    "named_right": 7,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 45.0
+   }
+  }
+ },
+ "patterns": {
+  "healthy_years": 90,
+  "healthy_years_with_alarm": 5,
+  "faults": {
+   "vane": {
+    "years": 60,
+    "found": 38,
+    "named_right": 37,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 5.5
+   },
+   "exhaust_t": {
+    "years": 60,
+    "found": 17,
+    "named_right": 13,
+    "alarm_before_the_fault": 2,
+    "median_days_to_find": 45.0
+   },
+   "discharge_t": {
+    "years": 22,
+    "found": 4,
+    "named_right": 1,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 33.0
+   },
+   "discharge_p": {
+    "years": 22,
+    "found": 13,
+    "named_right": 13,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 17.0
+   },
+   "fuel": {
+    "years": 23,
+    "found": 18,
+    "named_right": 18,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 24.0
+   },
+   "output": {
+    "years": 23,
+    "found": 8,
+    "named_right": 4,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 34.5
+   }
+  }
+ },
+ "power": {
+  "healthy_years": 90,
+  "healthy_years_with_alarm": 4,
+  "faults": {
+   "vane": {
+    "years": 60,
+    "found": 4,
+    "named_right": 0,
+    "alarm_before_the_fault": 1,
+    "median_days_to_find": 27.5
+   },
+   "exhaust_t": {
+    "years": 60,
+    "found": 1,
+    "named_right": 0,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": 28.0
+   },
+   "discharge_t": {
+    "years": 22,
+    "found": 0,
+    "named_right": 0,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": null
+   },
+   "discharge_p": {
+    "years": 22,
+    "found": 0,
+    "named_right": 0,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": null
+   },
+   "fuel": {
+    "years": 23,
+    "found": 0,
+    "named_right": 0,
+    "alarm_before_the_fault": 1,
+    "median_days_to_find": null
+   },
+   "output": {
+    "years": 23,
+    "found": 0,
+    "named_right": 0,
+    "alarm_before_the_fault": 0,
+    "median_days_to_find": null
+   }
+  }
+ },
+ "crashed": 3,
+ "finder_minus_power_found": [
+  0.4666666666666667,
+  0.38333333333333336,
+  0.5583333333333333
+ ],
+ "finder_minus_patterns_found_and_named": [
+  0.02857142857142857,
+  -0.01904761904761905,
+  0.0761904761904762
+ ],
+ "network_minus_finder_found_and_named": [
+  0.014285714285714285,
+  -0.023809523809523808,
+  0.05238095238095238
+ ],
+ "rules": {
+  "1 false alarms": true,
+  "2 vane faults found": true,
+  "3 named right": true,
+  "4 more than the power alarm": true
+ },
+ "verdict": "pass",
+ "classifier_beats_patterns": false,
+ "network_beats_finder": false
+}
