@@ -36,6 +36,7 @@ Start with the [architecture overview](architecture/OVERVIEW.md), then the [real
 | [Estimator that tracks the fouling rate](validation/estimator-v2/README.md) | Passed its one test on 30 new simulated plants: 25 inside the band against 22 |
 | [Hybrid prediction](validation/hybrid/README.md) | Physics with a small learned correction on UCI 551, 7 and 30 days ahead (exploratory) |
 | [Fouling forecast](validation/fouling-forecast/README.md) | Fouling and extra fuel 7 and 30 days ahead on simulated plants (exploratory) |
+| [Fault finder](validation/fault-finder/README.md) | Faults hidden behind fouling: passed its one test on 300 simulated plant-years, but finds vane faults reliably only on plants that change load |
 | [Synthetic scenarios](validation/SYNTHETIC_SCENARIOS.md) | Seeded scenario bank used by the earlier workbench |
 | Raw results | [real-data/](validation/real-data/), [gate5/](validation/gate5/), [gate5-site/](validation/gate5-site/) |
 
