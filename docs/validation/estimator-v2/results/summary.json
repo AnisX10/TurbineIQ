@@ -1,0 +1,47 @@
+{
+ "plants": 30,
+ "present": {
+  "inside_band": 22,
+  "false_alarms": 0,
+  "crashed": 0,
+  "mean_largest_error_pts": {
+   "compressor_flow_delta": 0.22650000000000003,
+   "compressor_efficiency_delta": 0.24116666666666664,
+   "turbine_efficiency_delta": 0.05826666666666666
+  },
+  "worst_error_pts": 0.417,
+  "mean_final_flow_error_pts": 0.11796666666666665,
+  "drift_flagged_at_k": 3.6
+ },
+ "tracking": {
+  "inside_band": 25,
+  "false_alarms": 0,
+  "crashed": 0,
+  "mean_largest_error_pts": {
+   "compressor_flow_delta": 0.16656666666666664,
+   "compressor_efficiency_delta": 0.19653333333333334,
+   "turbine_efficiency_delta": 0.059766666666666655
+  },
+  "worst_error_pts": 0.368,
+  "mean_final_flow_error_pts": -0.0333,
+  "drift_flagged_at_k": 3.6
+ },
+ "change_in_largest_error_pts": {
+  "compressor_flow_delta": {
+   "mean": -0.05993333333333333,
+   "low": -0.0805327178394423,
+   "high": -0.03933394882722436
+  },
+  "compressor_efficiency_delta": {
+   "mean": -0.04463333333333333,
+   "low": -0.06446632430941845,
+   "high": -0.0248003423572482
+  },
+  "turbine_efficiency_delta": {
+   "mean": 0.0015000000000000007,
+   "low": -0.003362444266317003,
+   "high": 0.006362444266317004
+  }
+ },
+ "verdict": "pass"
+}

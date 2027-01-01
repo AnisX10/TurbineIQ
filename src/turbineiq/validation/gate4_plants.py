@@ -37,6 +37,7 @@ import numpy as np
 
 from turbineiq.engineering.ge6b03 import ModelAssumptions
 from turbineiq.plant.degradation import DegradationRates
+from turbineiq.twin.estimator import EstimatorConfig
 
 from .gate4 import run_scenario
 
@@ -61,7 +62,9 @@ def draw_plant(seed: int) -> dict[str, float]:
     return {name: float(rng.uniform(*bounds)) for name, bounds in RANGES.items()}
 
 
-def run_plant(seed: int, arm: str, hours: int = 336) -> dict:
+def run_plant(
+    seed: int, arm: str, hours: int = 336, estimator_config: EstimatorConfig | None = None
+) -> dict:
     started = time.time()
     plant = draw_plant(seed)
     assumptions = ModelAssumptions(**{k: v for k, v in plant.items() if k in MODEL_KEYS})
@@ -74,6 +77,7 @@ def run_plant(seed: int, arm: str, hours: int = 336) -> dict:
             seed=seed,
             plant_assumptions=assumptions if arm == "mismatch" else None,
             fouled_rates=rates,
+            estimator_config=estimator_config,
         )
         row["result"] = asdict(result)
     except Exception as error:  # noqa: BLE001 - a failed plant is reported, not dropped

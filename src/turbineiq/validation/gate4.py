@@ -36,7 +36,13 @@ from turbineiq.engineering.offdesign import Ge6b03OffDesign
 from turbineiq.plant.degradation import DegradationRates
 from turbineiq.plant.sensors import SensorModel
 from turbineiq.plant.simulator import RUNNING, PlantSimulator
-from turbineiq.twin.estimator import BASELINING, HEALTH_PARAMETERS, UPDATED, HealthEstimator
+from turbineiq.twin.estimator import (
+    BASELINING,
+    HEALTH_PARAMETERS,
+    UPDATED,
+    EstimatorConfig,
+    HealthEstimator,
+)
 
 # Gate band, in percentage points of each health delta, after the 24 h settling
 # period and outside the 12 h after a wash.
@@ -83,12 +89,14 @@ def run_scenario(
     seed: int = 41,
     plant_assumptions: ModelAssumptions | None = None,
     fouled_rates: DegradationRates = ACCELERATED,
+    estimator_config: EstimatorConfig | None = None,
 ) -> ScenarioResult:
     """Run one scenario.
 
     ``plant_assumptions`` replaces the simulated plant's model assumptions (the twin
-    keeps its own) and ``fouled_rates`` the fouling after the baseline; the defaults
-    are the gate as frozen in Phase 4.
+    keeps its own), ``fouled_rates`` the fouling after the baseline and
+    ``estimator_config`` the estimator's settings; the defaults are the gate as frozen in
+    Phase 4.
     """
 
     logging.disable(logging.WARNING)
@@ -112,7 +120,7 @@ def run_scenario(
             seed=seed, drift_per_hour=drift, drift_start_h=BASELINE_H if use_baseline else 0.0
         ),
     )
-    estimator = HealthEstimator()
+    estimator = HealthEstimator(config=estimator_config)
     if use_baseline:
         estimator.begin_baseline(BASELINE_H)
     else:

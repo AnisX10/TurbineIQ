@@ -1,0 +1,88 @@
+name: Estimator test on 30 plants
+
+# The one test in docs/validation/estimator-v2/PROTOCOL.md. It starts on a push to the working
+# branch whose head commit message starts with "[estimator-test-run]", and refuses to start once
+# results are on the branch. If a job fails for a reason outside the code, re-run the failed job.
+on:
+  push:
+    branches: [claude/project-thread-o3ysa4]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: estimator-test
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  OUT: docs/validation/estimator-v2/results
+
+jobs:
+  plant:
+    if: startsWith(github.event.head_commit.message, '[estimator-test-run]')
+    name: plant ${{ matrix.seed }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [7001, 7002, 7003, 7004, 7005, 7006, 7007, 7008, 7009, 7010,
+               7011, 7012, 7013, 7014, 7015, 7016, 7017, 7018, 7019, 7020,
+               7021, 7022, 7023, 7024, 7025, 7026, 7027, 7028, 7029, 7030]
+    steps:
+      - uses: actions/checkout@v4
+      - run: test ! -e "$OUT" || { echo "already run"; exit 1; }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - run: >
+          python -W ignore -m turbineiq.validation.gate4_tracking run --out out
+          --seeds ${{ matrix.seed }} --workers 4 ${{ matrix.seed == 7001 && '--drift' || '' }}
+      - run: rm out/summary.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.seed }}
+          path: out
+          overwrite: true
+
+  summary:
+    needs: plant
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # the results
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e ".[twin]" -c docs/validation/research/adaptivity-constraints.txt
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ env.OUT }}
+          pattern: part-*
+          merge-multiple: true
+      - name: Apply the rules and commit the results
+        run: |
+          test "$(ls "$OUT"/*.json | wc -l)" -eq 62
+          python -W ignore -m turbineiq.validation.gate4_tracking report --out "$OUT"
+          {
+            echo "commit: $GITHUB_SHA"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "finished: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            python --version
+            python -m pip freeze --exclude-editable
+          } > "$OUT/ENV.txt"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$OUT"
+          git commit -m "Estimator test on 30 plants: results"
+          git fetch origin "$GITHUB_REF_NAME"
+          git rebase FETCH_HEAD
+          git push origin "HEAD:${GITHUB_REF_NAME}"

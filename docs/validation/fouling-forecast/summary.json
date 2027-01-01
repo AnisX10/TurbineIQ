@@ -1,0 +1,88 @@
+{
+ "fuel_pct_per_unit_flow_and_efficiency": [
+  -20.48280425067994,
+  -77.74251130937438
+ ],
+ "horizons": {
+  "7d": {
+   "damping_h": 150.0,
+   "fuel_error_by_damping": {
+    "75.0": 0.12814808834135502,
+    "150.0": 0.11429768071005192,
+    "300.0": 0.12260909847068532,
+    "600.0": 0.13467386139739468,
+    "900.0": 0.14032540487489797,
+    "1200.0": 0.14350754825973078,
+    "2400.0": 0.14872845051832634
+   },
+   "range_factors": [
+    1.1568532551605404,
+    1.1503462609428117
+   ],
+   "constant": {
+    "forecasts": 4560,
+    "flow_error_pts": 0.13620916177523423,
+    "flow_error_if_unchanged_pts": 0.28344387186069286,
+    "flow_coverage": 0.9017543859649123,
+    "fuel_error_pct": 0.10802830035833301,
+    "fuel_error_if_unchanged_pct": 0.21875865223239843,
+    "fuel_error_average_plant_pct": 0.09452449404739262,
+    "fuel_bias_pct": -0.056081123167319426,
+    "fuel_coverage": 0.9166666666666666,
+    "plants_better_than_unchanged": 30
+   },
+   "dust_season": {
+    "forecasts": 4560,
+    "flow_error_pts": 0.1450344823015984,
+    "flow_error_if_unchanged_pts": 0.30028358483576595,
+    "flow_coverage": 0.8789473684210526,
+    "fuel_error_pct": 0.11741517770441963,
+    "fuel_error_if_unchanged_pct": 0.23187257741302136,
+    "fuel_error_average_plant_pct": 0.14130959175047347,
+    "fuel_bias_pct": -0.03279054300281926,
+    "fuel_coverage": 0.8903508771929824,
+    "plants_better_than_unchanged": 30
+   }
+  },
+  "30d": {
+   "damping_h": 600.0,
+   "fuel_error_by_damping": {
+    "75.0": 0.7598376826159984,
+    "150.0": 0.6037037670781316,
+    "300.0": 0.4163556505294312,
+    "600.0": 0.39512018061396803,
+    "900.0": 0.4639047536001725,
+    "1200.0": 0.5218725283977869,
+    "2400.0": 0.6452427791438123
+   },
+   "range_factors": [
+    1.2676859166190857,
+    1.2616344099784584
+   ],
+   "constant": {
+    "forecasts": 1800,
+    "flow_error_pts": 0.36996094703009785,
+    "flow_error_if_unchanged_pts": 1.230079108034127,
+    "flow_coverage": 0.9716666666666667,
+    "fuel_error_pct": 0.2850961123492185,
+    "fuel_error_if_unchanged_pct": 0.9544693603108908,
+    "fuel_error_average_plant_pct": 0.2812048976126442,
+    "fuel_bias_pct": -0.10563117767427598,
+    "fuel_coverage": 0.9794444444444445,
+    "plants_better_than_unchanged": 30
+   },
+   "dust_season": {
+    "forecasts": 1800,
+    "flow_error_pts": 0.685889599929079,
+    "flow_error_if_unchanged_pts": 1.2663965692410164,
+    "flow_coverage": 0.7811111111111111,
+    "fuel_error_pct": 0.5331180324123456,
+    "fuel_error_if_unchanged_pct": 0.9814456719622222,
+    "fuel_error_average_plant_pct": 0.42113358691017955,
+    "fuel_bias_pct": 0.2326910045054986,
+    "fuel_coverage": 0.805,
+    "plants_better_than_unchanged": 28
+   }
+  }
+ }
+}
