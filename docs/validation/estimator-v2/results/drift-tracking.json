@@ -1,0 +1,35 @@
+{
+ "seed": "drift",
+ "result": {
+  "scenario": "ttxm_drift",
+  "hours": 336,
+  "updates": 281,
+  "max_abs_error_pts": {
+   "compressor_flow_delta": 0.709,
+   "compressor_efficiency_delta": 0.243,
+   "turbine_efficiency_delta": 0.501
+  },
+  "rms_error_pts": {
+   "compressor_flow_delta": 0.477,
+   "compressor_efficiency_delta": 0.135,
+   "turbine_efficiency_delta": 0.271
+  },
+  "final_error_pts": {
+   "compressor_flow_delta": -0.694,
+   "compressor_efficiency_delta": -0.106,
+   "turbine_efficiency_delta": -0.501
+  },
+  "final_truth_pts": {
+   "compressor_flow_delta": -1.296,
+   "compressor_efficiency_delta": -0.938,
+   "turbine_efficiency_delta": -0.018
+  },
+  "alarm_hour": 120,
+  "alarm_drift_k": 3.6,
+  "alarm_suspect": null,
+  "false_alarm": false,
+  "gated": true,
+  "passed": true
+ },
+ "estimator": "tracking"
+}
