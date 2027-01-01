@@ -1,0 +1,47 @@
+{
+ "seed": 7020,
+ "arm": "mismatch",
+ "plant": {
+  "compressor_isentropic_efficiency": 0.8427890165244257,
+  "speed_flow_sensitivity": 0.45732885899902126,
+  "combustor_pressure_ratio": 0.9552479609357634,
+  "combustor_heat_efficiency": 0.994722230608814,
+  "fouling_flow_asymptote": -0.030419740788599495,
+  "fouling_efficiency_asymptote": -0.030092700130519276,
+  "fouling_time_constant_h": 324.18664229244416,
+  "wash_residual_fraction": 0.09425069510788578
+ },
+ "result": {
+  "scenario": "degradation_wash",
+  "hours": 336,
+  "updates": 281,
+  "max_abs_error_pts": {
+   "compressor_flow_delta": 0.192,
+   "compressor_efficiency_delta": 0.328,
+   "turbine_efficiency_delta": 0.062
+  },
+  "rms_error_pts": {
+   "compressor_flow_delta": 0.066,
+   "compressor_efficiency_delta": 0.154,
+   "turbine_efficiency_delta": 0.043
+  },
+  "final_error_pts": {
+   "compressor_flow_delta": -0.039,
+   "compressor_efficiency_delta": 0.054,
+   "turbine_efficiency_delta": -0.029
+  },
+  "final_truth_pts": {
+   "compressor_flow_delta": -1.005,
+   "compressor_efficiency_delta": -1.025,
+   "turbine_efficiency_delta": -0.018
+  },
+  "alarm_hour": null,
+  "alarm_drift_k": null,
+  "alarm_suspect": null,
+  "false_alarm": false,
+  "gated": true,
+  "passed": false
+ },
+ "seconds": 287,
+ "estimator": "tracking"
+}
