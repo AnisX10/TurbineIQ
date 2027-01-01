@@ -181,6 +181,12 @@ the band**; the largest error is 0.43 points. The four failures fail with a matc
 cause, and the twin tends to report too little fouling. Table and raw results:
 [`docs/validation/gate4-plants/`](../validation/gate4-plants/README.md).
 
+### Tracking the fouling rate
+
+The random walk lags behind steady fouling, so it reports too little. `tracking_config()` adds the two fouling rates as
+states. On 30 new plants it kept 25 inside the band, against 22, and passed rules fixed before the run:
+[`docs/validation/estimator-v2/`](../validation/estimator-v2/README.md). Off by default.
+
 ## Solver robustness fix
 
 While testing, the off-design solve was found to depend on Python's hash
